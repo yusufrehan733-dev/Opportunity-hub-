@@ -279,6 +279,171 @@ function isAcademyOrAgencyOrCompanyDemand(
   ];
   return blockedOrgTerms.some(term => combined.includes(term));
 }
+async function fetchJson(
+  url: string,
+  extraHeaders?: Record<string, string>
+): Promise<Record<string, unknown>> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "application/json",
+        ...(extraHeaders || {})
+      },
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} for ${url}`);
+    }
+
+    return (await response.json()) as Record<string, unknown>;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function getCountry(text: string): string {
+  const t = ` ${clean(text).toLowerCase()} `;
+
+  const countryMap: Array<[string, string[]]> = [
+    ["United States", [" united states ", " usa ", " u.s. ", " new york ", " california ", " texas ", " florida ", " chicago "]],
+    ["United Kingdom", [" united kingdom ", " uk ", " u.k. ", " london ", " manchester ", " birmingham ", " scotland "]],
+    ["Canada", [" canada ", " toronto ", " vancouver ", " montreal "]],
+    ["Australia", [" australia ", " sydney ", " melbourne "]],
+    ["Pakistan", [" pakistan ", " rawalpindi ", " islamabad ", " lahore ", " karachi "]],
+    ["India", [" india ", " mumbai ", " delhi ", " bangalore ", " bengaluru ", " hyderabad "]],
+    ["United Arab Emirates", [" uae ", " dubai ", " abu dhabi ", " sharjah "]],
+    ["Saudi Arabia", [" saudi arabia ", " riyadh ", " jeddah "]],
+    ["Germany", [" germany ", " berlin ", " munich "]],
+    ["France", [" france ", " paris "]]
+  ];
+
+  for (const [country, patterns] of countryMap) {
+    if (patterns.some(p => t.includes(p))) {
+      return country;
+    }
+  }
+
+  return "Remote / Global";
+}
+
+function isAcademyOrOrganization(
+  name: string,
+  bio: string,
+  url: string
+): boolean {
+  const combined = ` ${clean(`${name} ${bio} ${url}`).toLowerCase()} `;
+  const orgTerms = [
+    " academy ",
+    " institute ",
+    " university ",
+    " college ",
+    " school ",
+    " madrasa ",
+    " madrassa ",
+    " agency ",
+    " studio ",
+    " inc.",
+    " llc ",
+    " ltd ",
+    " corp ",
+    " foundation ",
+    " center ",
+    " centre ",
+    " platform ",
+    " marketplace "
+  ];
+  return orgTerms.some(term => combined.includes(term));
+}
+
+function isCourseBookOrArticleSpam(text: string): boolean {
+  const t = ` ${stripAllTags(text).toLowerCase()} `;
+  const spamTerms = [
+    " buy my course ",
+    " enroll now ",
+    " limited spots course ",
+    " free webinar ",
+    " crypto signal ",
+    " forex signal ",
+    " get rich ",
+    " make $",
+    " passive income course "
+  ];
+  return spamTerms.some(term => t.includes(term));
+}
+
+function detectSkillNeeded(text: string, role?: SaasRole): string {
+  const t = ` ${clean(text).toLowerCase()} `;
+
+  if (
+    t.includes(" quran ") ||
+    t.includes(" tajweed ") ||
+    t.includes(" arabic ") ||
+    t.includes(" urdu ") ||
+    t.includes(" islamic ")
+  ) {
+    return "Languages & Islamic Studies Teaching";
+  }
+
+  if (
+    t.includes(" legal ") ||
+    t.includes(" contract ") ||
+    t.includes(" paralegal ") ||
+    t.includes(" lawyer ") ||
+    t.includes(" attorney ")
+  ) {
+    return "Freelancing & Business";
+  }
+
+  if (
+    t.includes(" history ") ||
+    t.includes(" historian ") ||
+    t.includes(" math ") ||
+    t.includes(" physics ") ||
+    t.includes(" chemistry ") ||
+    t.includes(" biology ") ||
+    t.includes(" science ") ||
+    t.includes(" english ") ||
+    t.includes(" esl ") ||
+    t.includes(" ielts ") ||
+    t.includes(" tutor ") ||
+    t.includes(" teacher ") ||
+    t.includes(" phonics ") ||
+    t.includes(" reading ") ||
+    role === "teacher"
+  ) {
+    return "Education & Teaching";
+  }
+
+  if (
+    t.includes(" coach ") ||
+    t.includes(" coaching ") ||
+    t.includes(" mentor ") ||
+    role === "coach"
+  ) {
+    return "Coaching & Mentorship";
+  }
+
+  if (
+    t.includes(" writer ") ||
+    t.includes(" editor ") ||
+    t.includes(" designer ") ||
+    t.includes(" developer ") ||
+    t.includes(" freelance ") ||
+    t.includes(" translation ") ||
+    t.includes(" translator ") ||
+    role === "freelancer"
+  ) {
+    return "Writing, Design & Freelance Services";
+  }
+
+  return "Freelancing & Business";
+                  }
 function stripTrailingPunctuation(token: string): string {
   let out = token.trim();
   const endChars = [".", ",", ";", "!", "?", ")", "]", "}", ">", '"', "'"];
@@ -653,6 +818,73 @@ async function isUrlReachableAndActive(url: string): Promise<boolean> {
   }
 }
 
+async function collectFreshDemandFromBlueskyPosts(
+  queries: string[],
+  sourceName: string
+): Promise<SearchResult[]> {
+  const collected: SearchResult[] = [];
+  const seen = new Set<string>();
+
+  const batches = await Promise.all(
+    queries.map(async q => {
+      try {
+        const url =
+          "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=" +
+          encodeURIComponent(q) +
+          "&sort=latest&limit=25";
+        const data = await fetchJson(url);
+        return Array.isArray(data?.posts) ? data.posts : [];
+      } catch (error) {
+        console.error(`[${sourceName}] Bluesky post search failed:`, q, error);
+        return [];
+      }
+    })
+  );
+
+  for (const post of batches.flat() as Array<Record<string, unknown>>) {
+    const record = (post?.record as Record<string, unknown>) || {};
+    const author = (post?.author as Record<string, unknown>) || {};
+    const bodyText = stripAllTags(record?.text || "");
+    const createdAt = clean(record?.createdAt || post?.indexedAt || "");
+    const handle = clean(author?.handle || "");
+    const displayName = clean(author?.displayName || handle || "");
+    const uri = clean(post?.uri || "");
+    const rkey = uri.split("/").pop() || "";
+
+    if (!bodyText || !handle || !rkey) continue;
+    if (!isFreshWithin72Hours(createdAt)) continue;
+    if (isAcademyOrAgencyOrCompanyDemand(displayName, bodyText, "")) continue;
+    if (isCourseBookOrArticleSpam(bodyText)) continue;
+    if (isArticleOrSupplyJobText(bodyText, "")) continue;
+
+    const postUrl = `https://bsky.app/profile/${handle}/post/${rkey}`;
+    const extracted = extractDirectContactFromBio(bodyText);
+    const contactUrl = extracted.contactUrl || postUrl;
+    const email = extracted.email;
+
+    const dedupeKey = `${postUrl.toLowerCase()}|${bodyText.slice(0, 50).toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    collected.push({
+      title: bodyText.slice(0, 110),
+      link: contactUrl,
+      sourceUrl: postUrl,
+      contactUrl,
+      email,
+      author: displayName || handle,
+      country: getCountry(bodyText) || "Remote / Global",
+      description: bodyText,
+      snippet: bodyText,
+      publishedAt: createdAt,
+      source: sourceName,
+      sourceType: "bsky-demand-post"
+    });
+  }
+
+  return collected.slice(0, MAX_RESULTS_PER_SOURCE);
+}
+
 async function collectFreshDemandFromMastodon(
   queries: string[],
   sourceName: string
@@ -666,7 +898,7 @@ async function collectFreshDemandFromMastodon(
         const url =
           "https://mastodon.social/api/v2/search?q=" +
           encodeURIComponent(q) +
-          "&type=statuses&limit=25";
+          "&type=statuses&limit=20";
         const data = await fetchJson(url);
         return Array.isArray(data?.statuses) ? data.statuses : [];
       } catch (error) {
@@ -718,18 +950,33 @@ async function collectFreshDemandFromMastodon(
 }
 
 async function collectRedditDemandTeachers(): Promise<SearchResult[]> {
-  return collectFreshDemandFromMastodon(DEMAND_TEACHER_QUERIES, "Demand Teachers");
+  const [bsky, masto] = await Promise.all([
+    collectFreshDemandFromBlueskyPosts(DEMAND_TEACHER_QUERIES, "Demand Teachers"),
+    collectFreshDemandFromMastodon(DEMAND_TEACHER_QUERIES, "Demand Teachers")
+  ]);
+  return [...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
 async function collectRedditDemandCoaches(): Promise<SearchResult[]> {
-  return collectFreshDemandFromMastodon(DEMAND_COACH_QUERIES, "Demand Coaches");
+  const [bsky, masto] = await Promise.all([
+    collectFreshDemandFromBlueskyPosts(DEMAND_COACH_QUERIES, "Demand Coaches"),
+    collectFreshDemandFromMastodon(DEMAND_COACH_QUERIES, "Demand Coaches")
+  ]);
+  return [...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
 async function collectRedditDemandFreelancers(): Promise<SearchResult[]> {
-  return collectFreshDemandFromMastodon(
-    DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES,
-    "Demand Translation Writing Legal"
-  );
+  const [bsky, masto] = await Promise.all([
+    collectFreshDemandFromBlueskyPosts(
+      DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES,
+      "Demand Translation Writing Legal"
+    ),
+    collectFreshDemandFromMastodon(
+      DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES,
+      "Demand Translation Writing Legal"
+    )
+  ]);
+  return [...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
 async function collectBlueskySubjectAndFreelanceLeads(
@@ -887,8 +1134,7 @@ async function collectBingSaaSFreelancers(): Promise<SearchResult[]> {
 
 async function collectBingSaaSCoaches(): Promise<SearchResult[]> {
   return collectSaaSByRole("coach", "SaaS Coaches");
-  }
-async function collectAllSources(): Promise<{
+    async function collectAllSources(): Promise<{
   results: SearchResult[];
   errors: Array<{ source: string; error: string }>;
 }> {
@@ -1137,8 +1383,8 @@ async function insertProcessedLead(
     duplicate: false,
     error: `${firstTry.error.message} | ${secondTry.error.message}`
   };
-  }
-export default async function handler(
+          }
+  export default async function handler(
   req: VercelRequest,
   res: VercelResponse
 ) {
@@ -1196,7 +1442,13 @@ export default async function handler(
         found: results.length,
         accepted: processed.length,
         inserted: insertedCount,
+        duplicate: duplicateCount,
         duplicates: duplicateCount,
+        stale: 0,
+        wrongType: 0,
+        noContact: 0,
+        noSkill: 0,
+        blocked: Math.max(0, results.length - processed.length),
         insertErrors: insertErrorCount,
         insertedByType
       },
@@ -1213,4 +1465,4 @@ export default async function handler(
       message
     });
   }
-      }
+  }
