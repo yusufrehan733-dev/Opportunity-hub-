@@ -278,7 +278,7 @@ function isAcademyOrAgencyOrCompanyDemand(
     " we are hiring "
   ];
   return blockedOrgTerms.some(term => combined.includes(term));
-}
+  }
 async function fetchJson(
   url: string,
   extraHeaders?: Record<string, string>
@@ -443,7 +443,7 @@ function detectSkillNeeded(text: string, role?: SaasRole): string {
   }
 
   return "Freelancing & Business";
-                  }
+      }
 function stripTrailingPunctuation(token: string): string {
   let out = token.trim();
   const endChars = [".", ",", ";", "!", "?", ")", "]", "}", ">", '"', "'"];
@@ -818,10 +818,99 @@ async function isUrlReachableAndActive(url: string): Promise<boolean> {
   }
 }
 
+async function fetchJsonArray(url: string): Promise<Array<Record<string, unknown>>> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "application/json"
+      },
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      return [];
+    }
+
+    const data = await response.json();
+    return Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function collectFreshDemandFromMastodonTags(
+  tags: string[],
+  sourceName: string
+): Promise<SearchResult[]> {
+  const collected: SearchResult[] = [];
+  const seen = new Set<string>();
+
+  const batches = await Promise.all(
+    tags.map(tag =>
+      fetchJsonArray(
+        `https://mastodon.social/api/v1/timelines/tag/${encodeURIComponent(tag)}?limit=40`
+      )
+    )
+  );
+
+  for (const status of batches.flat()) {
+    const account = (status?.account as Record<string, unknown>) || {};
+    const bodyText = stripAllTags(String(status?.content || ""));
+    const createdAt = clean(status?.created_at || "");
+    const statusUrl = cleanUrl(String(status?.url || status?.uri || ""));
+    const acct = clean(account?.acct || account?.username || "");
+    const displayName = clean(account?.display_name || acct || "");
+
+    if (!bodyText || !statusUrl) continue;
+    if (!isFreshWithin72Hours(createdAt)) continue;
+    if (isAcademyOrAgencyOrCompanyDemand(displayName, bodyText, statusUrl)) continue;
+    if (isCourseBookOrArticleSpam(bodyText)) continue;
+    if (isArticleOrSupplyJobText(bodyText, statusUrl)) continue;
+
+    const extracted = extractDirectContactFromBio(bodyText);
+    const contactUrl = extracted.contactUrl || statusUrl;
+    const email = extracted.email;
+
+    const dedupeKey = `${statusUrl.toLowerCase()}|${bodyText.slice(0, 50).toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    collected.push({
+      title: bodyText.slice(0, 110),
+      link: contactUrl,
+      sourceUrl: statusUrl,
+      contactUrl,
+      email,
+      author: displayName || acct,
+      country: getCountry(bodyText) || "Remote / Global",
+      description: bodyText,
+      snippet: bodyText,
+      publishedAt: createdAt,
+      source: sourceName,
+      sourceType: "mastodon-tag-timeline"
+    });
+  }
+
+  return collected.slice(0, MAX_RESULTS_PER_SOURCE);
+}
+
 async function collectFreshDemandFromBlueskyPosts(
   queries: string[],
   sourceName: string
 ): Promise<SearchResult[]> {
+  const token = clean(process.env.BLUESKY_ACCESS_TOKEN || "");
+  const endpointBase = token
+    ? "https://bsky.social/xrpc/app.bsky.feed.searchPosts"
+    : "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts";
+  const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+
   const collected: SearchResult[] = [];
   const seen = new Set<string>();
 
@@ -829,13 +918,10 @@ async function collectFreshDemandFromBlueskyPosts(
     queries.map(async q => {
       try {
         const url =
-          "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=" +
-          encodeURIComponent(q) +
-          "&sort=latest&limit=25";
-        const data = await fetchJson(url);
+          `${endpointBase}?q=` + encodeURIComponent(q) + "&sort=latest&limit=25";
+        const data = await fetchJson(url, headers);
         return Array.isArray(data?.posts) ? data.posts : [];
-      } catch (error) {
-        console.error(`[${sourceName}] Bluesky post search failed:`, q, error);
+      } catch {
         return [];
       }
     })
@@ -885,74 +971,13 @@ async function collectFreshDemandFromBlueskyPosts(
   return collected.slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
-async function collectFreshDemandFromMastodon(
-  queries: string[],
-  sourceName: string
-): Promise<SearchResult[]> {
-  const collected: SearchResult[] = [];
-  const seen = new Set<string>();
-
-  const batches = await Promise.all(
-    queries.map(async q => {
-      try {
-        const url =
-          "https://mastodon.social/api/v2/search?q=" +
-          encodeURIComponent(q) +
-          "&type=statuses&limit=20";
-        const data = await fetchJson(url);
-        return Array.isArray(data?.statuses) ? data.statuses : [];
-      } catch (error) {
-        console.error(`[${sourceName}] Mastodon search failed:`, q, error);
-        return [];
-      }
-    })
-  );
-
-  for (const status of batches.flat() as Array<Record<string, unknown>>) {
-    const account = (status?.account as Record<string, unknown>) || {};
-    const bodyText = stripAllTags(String(status?.content || ""));
-    const createdAt = clean(status?.created_at || "");
-    const statusUrl = cleanUrl(String(status?.url || status?.uri || ""));
-    const acct = clean(account?.acct || account?.username || "");
-    const displayName = clean(account?.display_name || acct || "");
-
-    if (!bodyText || !statusUrl) continue;
-    if (!isFreshWithin72Hours(createdAt)) continue;
-    if (isAcademyOrAgencyOrCompanyDemand(displayName, bodyText, statusUrl)) continue;
-    if (isCourseBookOrArticleSpam(bodyText)) continue;
-    if (isArticleOrSupplyJobText(bodyText, statusUrl)) continue;
-
-    const extracted = extractDirectContactFromBio(bodyText);
-    const contactUrl = extracted.contactUrl || statusUrl;
-    const email = extracted.email;
-
-    const dedupeKey = `${statusUrl.toLowerCase()}|${bodyText.slice(0, 50).toLowerCase()}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    collected.push({
-      title: bodyText.slice(0, 110),
-      link: contactUrl,
-      sourceUrl: statusUrl,
-      contactUrl,
-      email,
-      author: displayName || acct,
-      country: getCountry(bodyText) || "Remote / Global",
-      description: bodyText,
-      snippet: bodyText,
-      publishedAt: createdAt,
-      source: sourceName,
-      sourceType: "mastodon-status"
-    });
-  }
-
-  return collected.slice(0, MAX_RESULTS_PER_SOURCE);
-}
-
 async function collectRedditDemandTeachers(): Promise<SearchResult[]> {
   const [bsky, masto] = await Promise.all([
     collectFreshDemandFromBlueskyPosts(DEMAND_TEACHER_QUERIES, "Demand Teachers"),
-    collectFreshDemandFromMastodon(DEMAND_TEACHER_QUERIES, "Demand Teachers")
+    collectFreshDemandFromMastodonTags(
+      ["tutor", "tutoring", "teacher", "arabic", "quran"],
+      "Demand Teachers"
+    )
   ]);
   return [...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
@@ -960,7 +985,10 @@ async function collectRedditDemandTeachers(): Promise<SearchResult[]> {
 async function collectRedditDemandCoaches(): Promise<SearchResult[]> {
   const [bsky, masto] = await Promise.all([
     collectFreshDemandFromBlueskyPosts(DEMAND_COACH_QUERIES, "Demand Coaches"),
-    collectFreshDemandFromMastodon(DEMAND_COACH_QUERIES, "Demand Coaches")
+    collectFreshDemandFromMastodonTags(
+      ["coach", "coaching", "careercoach", "lifecoach", "mentor"],
+      "Demand Coaches"
+    )
   ]);
   return [...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
@@ -971,8 +999,8 @@ async function collectRedditDemandFreelancers(): Promise<SearchResult[]> {
       DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES,
       "Demand Translation Writing Legal"
     ),
-    collectFreshDemandFromMastodon(
-      DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES,
+    collectFreshDemandFromMastodonTags(
+      ["freelance", "writer", "editor", "translator", "copywriter", "hiring"],
       "Demand Translation Writing Legal"
     )
   ]);
@@ -1134,7 +1162,8 @@ async function collectBingSaaSFreelancers(): Promise<SearchResult[]> {
 
 async function collectBingSaaSCoaches(): Promise<SearchResult[]> {
   return collectSaaSByRole("coach", "SaaS Coaches");
-    async function collectAllSources(): Promise<{
+    }
+async function collectAllSources(): Promise<{
   results: SearchResult[];
   errors: Array<{ source: string; error: string }>;
 }> {
@@ -1384,7 +1413,7 @@ async function insertProcessedLead(
     error: `${firstTry.error.message} | ${secondTry.error.message}`
   };
           }
-  export default async function handler(
+export default async function handler(
   req: VercelRequest,
   res: VercelResponse
 ) {
@@ -1465,4 +1494,4 @@ async function insertProcessedLead(
       message
     });
   }
-  }
+            }
