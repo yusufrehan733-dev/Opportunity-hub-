@@ -49,29 +49,29 @@ const USER_AGENT =
   "Mozilla/5.0 (compatible; OpportunityHubBot/1.0; +https://opportunity-hub-umber.vercel.app)";
 
 const DEMAND_TEACHER_QUERIES = [
-  "looking for a quran tutor",
-  "need a quran teacher",
-  "looking for an arabic tutor",
-  "looking for a math tutor",
-  "looking for an english tutor",
-  "looking for a tutor"
+  "looking for quran tutor",
+  "need quran teacher",
+  "looking for arabic tutor",
+  "looking for math tutor",
+  "looking for english tutor",
+  "looking for tutor"
 ];
 
 const DEMAND_COACH_QUERIES = [
-  "looking for a career coach",
-  "looking for a business coach",
-  "looking for a life coach",
-  "looking for an executive coach",
-  "looking for a coach"
+  "looking for career coach",
+  "looking for business coach",
+  "looking for life coach",
+  "looking for executive coach",
+  "looking for coach"
 ];
 
 const DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES = [
-  "looking for a translator",
+  "looking for translator",
   "need arabic translation",
-  "looking for a freelance writer",
-  "need a freelance writer",
-  "need a copywriter",
-  "looking for an editor",
+  "looking for freelance writer",
+  "need freelance writer",
+  "need copywriter",
+  "looking for editor",
   "need contract review"
 ];
 function getSupabaseClient() {
@@ -151,6 +151,27 @@ function stripAllTags(input: string): string {
   }
 
   return clean(out);
+}
+
+function normalizeWords(input: string): string {
+  const plain = stripAllTags(input).toLowerCase();
+  let out = "";
+  let prevSpace = true;
+
+  for (let i = 0; i < plain.length; i++) {
+    const ch = plain[i];
+    const isWordChar =
+      (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch === "'";
+    if (isWordChar) {
+      out += ch;
+      prevSpace = false;
+    } else if (!prevSpace) {
+      out += " ";
+      prevSpace = true;
+    }
+  }
+
+  return ` ${out.trim()} `;
 }
 
 function cleanUrl(rawUrl: string): string {
@@ -245,7 +266,7 @@ function isAcademyOrAgencyOrCompanyDemand(
   text: string,
   url: string
 ): boolean {
-  const combined = ` ${stripAllTags(`${author} ${text} ${url}`).toLowerCase()} `;
+  const combined = normalizeWords(`${author} ${text} ${url}`);
   const blockedOrgTerms = [
     " academy ",
     " institute ",
@@ -262,7 +283,7 @@ function isAcademyOrAgencyOrCompanyDemand(
     " law firm ",
     " attorneys ",
     " studio ",
-    " inc.",
+    " inc ",
     " llc ",
     " ltd ",
     " corp ",
@@ -308,11 +329,11 @@ async function fetchJson(
 }
 
 function getCountry(text: string): string {
-  const t = ` ${clean(text).toLowerCase()} `;
+  const t = normalizeWords(text);
 
   const countryMap: Array<[string, string[]]> = [
-    ["United States", [" united states ", " usa ", " u.s. ", " new york ", " california ", " texas ", " florida ", " chicago "]],
-    ["United Kingdom", [" united kingdom ", " uk ", " u.k. ", " london ", " manchester ", " birmingham ", " scotland "]],
+    ["United States", [" united states ", " usa ", " us ", " new york ", " california ", " texas ", " florida ", " chicago "]],
+    ["United Kingdom", [" united kingdom ", " uk ", " london ", " manchester ", " birmingham ", " scotland "]],
     ["Canada", [" canada ", " toronto ", " vancouver ", " montreal "]],
     ["Australia", [" australia ", " sydney ", " melbourne "]],
     ["Pakistan", [" pakistan ", " rawalpindi ", " islamabad ", " lahore ", " karachi "]],
@@ -337,7 +358,7 @@ function isAcademyOrOrganization(
   bio: string,
   url: string
 ): boolean {
-  const combined = ` ${clean(`${name} ${bio} ${url}`).toLowerCase()} `;
+  const combined = normalizeWords(`${name} ${bio} ${url}`);
   const orgTerms = [
     " academy ",
     " institute ",
@@ -348,7 +369,7 @@ function isAcademyOrOrganization(
     " madrassa ",
     " agency ",
     " studio ",
-    " inc.",
+    " inc ",
     " llc ",
     " ltd ",
     " corp ",
@@ -362,7 +383,7 @@ function isAcademyOrOrganization(
 }
 
 function isCourseBookOrArticleSpam(text: string): boolean {
-  const t = ` ${stripAllTags(text).toLowerCase()} `;
+  const t = normalizeWords(text);
   const spamTerms = [
     " buy my course ",
     " enroll now ",
@@ -371,14 +392,13 @@ function isCourseBookOrArticleSpam(text: string): boolean {
     " crypto signal ",
     " forex signal ",
     " get rich ",
-    " make $",
     " passive income course "
   ];
   return spamTerms.some(term => t.includes(term));
 }
 
 function detectSkillNeeded(text: string, role?: SaasRole): string {
-  const t = ` ${clean(text).toLowerCase()} `;
+  const t = normalizeWords(text);
 
   if (
     t.includes(" quran ") ||
@@ -443,7 +463,7 @@ function detectSkillNeeded(text: string, role?: SaasRole): string {
   }
 
   return "Freelancing & Business";
-}
+    }
 function stripTrailingPunctuation(token: string): string {
   let out = token.trim();
   const endChars = [".", ",", ";", "!", "?", ")", "]", "}", ">", '"', "'"];
@@ -584,13 +604,13 @@ function isRealPersonName(name: string): boolean {
 }
 
 function isBookCourseOrProductPage(text: string, url: string): boolean {
-  const combined = ` ${stripAllTags(`${text} ${url}`).toLowerCase()} `;
+  const combined = normalizeWords(`${text} ${url}`);
 
   const productDocAndBookTerms = [
-    " show hn",
-    " launch hn",
+    " show hn ",
+    " launch hn ",
     " ebook ",
-    " e-book ",
+    " e book ",
     " print version ",
     " cover of the book ",
     " show me a sample ",
@@ -610,7 +630,6 @@ function isBookCourseOrProductPage(text: string, url: string): boolean {
     " add to cart ",
     " checkout ",
     " refund ",
-    " your-email@example.com ",
     " operations manual ",
     " documentation ",
     " sdk ",
@@ -619,36 +638,26 @@ function isBookCourseOrProductPage(text: string, url: string): boolean {
     " neui ",
     " swiphtnum ",
     " aisma ",
-    " twinkle, twinkle ",
-    " little star ",
-    " stanza ",
-    " lyrics ",
-    " n-gram ",
-    " copyright filter ",
-    " recitation detector ",
     " sql ",
-    " self-joins ",
-    " anti-join ",
-    " self-anti-join ",
-    " llm-generated ",
+    " self joins ",
+    " anti join ",
+    " self anti join ",
+    " llm generated ",
     " procedural language ",
     " syntax reference ",
-    " #font ",
     " font ",
     " monospaced ",
-    " #monospaced ",
     " bitmap ",
-    " #bitmap ",
     " glyph ",
-    " #ttf ",
-    " #otf "
+    " ttf ",
+    " otf "
   ];
 
   return productDocAndBookTerms.some(term => combined.includes(term));
 }
 
 function isSelfPromoProviderPost(text: string): boolean {
-  const t = ` ${stripAllTags(text).toLowerCase()} `;
+  const t = normalizeWords(text);
   const selfPromoTerms = [
     " i am a tutor ",
     " i'm a tutor ",
@@ -673,23 +682,16 @@ function isSelfPromoProviderPost(text: string): boolean {
 }
 
 function isGenuineServiceDemand(text: string): boolean {
-  const t = ` ${stripAllTags(text).toLowerCase()} `;
+  const t = normalizeWords(text);
 
   const buyerRequestSignals = [
-    " looking for a ",
-    " looking for an ",
-    " looking for someone ",
-    " need a ",
-    " need an ",
-    " need someone ",
-    " seeking a ",
-    " seeking an ",
-    " anyone know a ",
-    " anyone know an ",
-    " recommendation for a ",
-    " recommendations for a ",
-    " hire a ",
-    " hire an ",
+    " looking for ",
+    " need ",
+    " seeking ",
+    " anyone know ",
+    " recommendation for ",
+    " recommendations for ",
+    " hire ",
     " looking to hire ",
     " want to hire "
   ];
@@ -697,6 +699,7 @@ function isGenuineServiceDemand(text: string): boolean {
   const targetServiceRoles = [
     " tutor ",
     " tutors ",
+    " tutoring ",
     " teacher ",
     " teachers ",
     " quran ",
@@ -704,6 +707,7 @@ function isGenuineServiceDemand(text: string): boolean {
     " arabic ",
     " coach ",
     " coaches ",
+    " coaching ",
     " mentor ",
     " translator ",
     " translation ",
@@ -721,7 +725,7 @@ function isGenuineServiceDemand(text: string): boolean {
 }
 
 function isArticleOrSupplyJobText(text: string, url: string): boolean {
-  const combined = ` ${stripAllTags(`${text} ${url}`).toLowerCase()} `;
+  const combined = normalizeWords(`${text} ${url}`);
 
   if (isBookCourseOrProductPage(text, url)) {
     return true;
@@ -732,31 +736,30 @@ function isArticleOrSupplyJobText(text: string, url: string): boolean {
   }
 
   const blockedUrlOrTextPatterns = [
-    " medium.com ",
-    " substack.com ",
-    " dev.to ",
-    " hashnode. ",
-    " /blog ",
-    " /blogs ",
-    " /article ",
-    " /articles ",
-    " /guide ",
-    " /guides ",
-    " /tutorial ",
-    " /news ",
-    " /careers ",
-    " /jobs ",
-    " greenhouse.io ",
-    " lever.co ",
-    " ashbyhq.com ",
-    " workdayjobs.com ",
-    " linkedin.com/jobs ",
-    " indeed.com ",
-    " remotive.com ",
-    " jobicy.com ",
+    " medium com ",
+    " substack com ",
+    " dev to ",
+    " hashnode ",
+    " blog ",
+    " blogs ",
     " article ",
+    " articles ",
+    " guide ",
+    " guides ",
+    " tutorial ",
+    " news ",
+    " careers ",
+    " jobs ",
+    " greenhouse io ",
+    " lever co ",
+    " ashbyhq com ",
+    " workdayjobs com ",
+    " linkedin com jobs ",
+    " indeed com ",
+    " remotive com ",
+    " jobicy com ",
     " essay ",
-    " op-ed ",
+    " op ed ",
     " press release ",
     " benchmark ",
     " case study ",
@@ -768,8 +771,8 @@ function isArticleOrSupplyJobText(text: string, url: string): boolean {
     " we're seeking ",
     " we are seeking ",
     " business developer ",
-    " full-time ",
-    " part-time ",
+    " full time ",
+    " part time ",
     " base salary ",
     " salary ",
     " equity ",
@@ -1421,7 +1424,7 @@ async function insertProcessedLead(
     duplicate: false,
     error: `${firstTry.error.message} | ${secondTry.error.message}`
   };
-    }
+                                           }
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse
@@ -1503,4 +1506,4 @@ export default async function handler(
       message
     });
   }
-            }
+      }
