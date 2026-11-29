@@ -278,7 +278,7 @@ function isAcademyOrAgencyOrCompanyDemand(
     " we are hiring "
   ];
   return blockedOrgTerms.some(term => combined.includes(term));
-}
+    }
 async function fetchJson(
   url: string,
   extraHeaders?: Record<string, string>
@@ -632,7 +632,16 @@ function isBookCourseOrProductPage(text: string, url: string): boolean {
     " self-anti-join ",
     " llm-generated ",
     " procedural language ",
-    " syntax reference "
+    " syntax reference ",
+    " #font ",
+    " font ",
+    " monospaced ",
+    " #monospaced ",
+    " bitmap ",
+    " #bitmap ",
+    " glyph ",
+    " #ttf ",
+    " #otf "
   ];
 
   return productDocAndBookTerms.some(term => combined.includes(term));
@@ -1412,7 +1421,7 @@ async function insertProcessedLead(
     duplicate: false,
     error: `${firstTry.error.message} | ${secondTry.error.message}`
   };
-     }
+    }
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse
@@ -1494,4 +1503,4 @@ export default async function handler(
       message
     });
   }
-    }
+            }
