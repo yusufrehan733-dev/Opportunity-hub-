@@ -278,7 +278,7 @@ function isAcademyOrAgencyOrCompanyDemand(
     " we are hiring "
   ];
   return blockedOrgTerms.some(term => combined.includes(term));
-  }
+}
 async function fetchJson(
   url: string,
   extraHeaders?: Record<string, string>
@@ -443,7 +443,7 @@ function detectSkillNeeded(text: string, role?: SaasRole): string {
   }
 
   return "Freelancing & Business";
-      }
+}
 function stripTrailingPunctuation(token: string): string {
   let out = token.trim();
   const endChars = [".", ",", ";", "!", "?", ")", "]", "}", ">", '"', "'"];
@@ -1412,7 +1412,7 @@ async function insertProcessedLead(
     duplicate: false,
     error: `${firstTry.error.message} | ${secondTry.error.message}`
   };
-          }
+     }
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse
@@ -1494,4 +1494,4 @@ export default async function handler(
       message
     });
   }
-            }
+    }
