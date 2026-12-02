@@ -112,13 +112,6 @@ function addDays(
   );
   return result.toISOString();
 }
-
-/*
- * IMPORTANT:
- * We deliberately do NOT select users.active here.
- * Status is calculated from trial_end/subscription_end.
- */
-
 function getStatus(user: any) {
   const now = new Date();
 
