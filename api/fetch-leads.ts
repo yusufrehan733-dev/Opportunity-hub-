@@ -31,8 +31,6 @@ interface ProcessedLead {
   skill_needed: string;
   niche: string;
   country: string;
-  budget_range: string;
-  salary_range: string;
   contact_email: string;
   contact_url: string;
   source: string;
@@ -140,7 +138,7 @@ function getSupabaseClient() {
       persistSession: false
     }
   });
-    }
+}
 const BLOCKED_HANDLES_AND_DOMAINS: RegExp[] = [
   /\bthemerl\.bsky\.social\b/i,
   /\bmerl\.reading\.ac\.uk\b/i,
@@ -378,7 +376,7 @@ function classifySkillAndNiche(text: string): { skill: string; niche: string; ta
   }
 
   return { skill: "Tutoring & Freelance Services", niche: "Education & Services", tags: ["tutor", "freelance"] };
-  }
+}
 const SAAS_MASTODON_INSTANCES = [
   "https://mastodon.social",
   "https://fosstodon.org",
@@ -508,7 +506,7 @@ async function fetchMastodonSaasAndSupplyResults(): Promise<SearchResult[]> {
   }
 
   return results;
-          }
+}
 const DEMAND_MASTODON_INSTANCES = [
   "https://mastodon.social",
   "https://mas.to",
@@ -735,7 +733,7 @@ async function fetchRedditDemandResults(nowMs = Date.now()): Promise<SearchResul
   }
 
   return results;
-          }
+        }
 function normalizeSearchResultToLead(item: SearchResult, nowMs = Date.now()): ProcessedLead | null {
   const leadType: LeadType =
     item.forceLeadType ??
@@ -757,7 +755,8 @@ function normalizeSearchResultToLead(item: SearchResult, nowMs = Date.now()): Pr
     authorHandle: item.authorHandle ?? "",
     sourceType: item.sourceType ?? "",
     searchQuery: item.searchQuery ?? "",
-    snippet: item.snippet ?? ""
+    snippet: item.snippet ?? "",
+    budgetRange: leadType === "Demand" ? extractBudgetOrRate(combinedText) : "Service / Subscription"
   };
 
   return {
@@ -767,8 +766,6 @@ function normalizeSearchResultToLead(item: SearchResult, nowMs = Date.now()): Pr
     skill_needed: classification.skill,
     niche: classification.niche,
     country: (item.country || "Global / Remote").trim(),
-    budget_range: leadType === "Demand" ? extractBudgetOrRate(combinedText) : "Service / Subscription",
-    salary_range: "N/A",
     contact_email: (item.email || extractEmail(combinedText)).trim(),
     contact_url: (item.contactUrl || extractContactUrl(combinedText, sourceUrl)).trim(),
     source: item.source,
