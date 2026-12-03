@@ -19,6 +19,7 @@ interface SearchResult {
   searchQuery?: string;
   publishedAt?: string;
   saasRole?: SaasRole;
+  forceLeadType?: LeadType;
 }
 
 interface ProcessedLead {
@@ -50,30 +51,42 @@ const USER_AGENT =
 
 const DEMAND_TEACHER_QUERIES = [
   "looking for quran tutor",
+  "need a quran tutor",
   "need quran teacher",
   "looking for arabic tutor",
   "looking for math tutor",
   "looking for english tutor",
-  "looking for tutor"
+  "looking for a tutor",
+  "need a tutor"
 ];
 
 const DEMAND_COACH_QUERIES = [
-  "looking for career coach",
+  "looking for a career coach",
   "looking for business coach",
-  "looking for life coach",
+  "looking for a life coach",
   "looking for executive coach",
-  "looking for coach"
+  "looking for a coach",
+  "need a coach"
 ];
 
 const DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES = [
-  "looking for translator",
+  "looking for a translator",
   "need arabic translation",
-  "looking for freelance writer",
-  "need freelance writer",
-  "need copywriter",
-  "looking for editor",
+  "looking for a freelance writer",
+  "need a freelance writer",
+  "need a copywriter",
+  "looking for an editor",
   "need contract review"
 ];
+
+const SAAS_PRODUCT_QUERIES = [
+  "ai tutoring platform saas",
+  "online coaching software saas",
+  "freelance invoice software saas",
+  "translation management saas",
+  "lms saas for tutors"
+];
+
 function getSupabaseClient() {
   const supabaseUrl =
     process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -90,7 +103,6 @@ function getSupabaseClient() {
     }
   });
 }
-
 function clean(value: unknown): string {
   const raw = String(value ?? "");
   let out = "";
@@ -273,6 +285,7 @@ function isAcademyOrAgencyOrCompanyDemand(
     " university ",
     " college ",
     " school ",
+    " schools ",
     " madrasa ",
     " madrassa ",
     " agency ",
@@ -296,36 +309,13 @@ function isAcademyOrAgencyOrCompanyDemand(
     " our team ",
     " our agency ",
     " our school ",
-    " we are hiring "
+    " our schools ",
+    " we are hiring ",
+    " we're hiring ",
+    " join our team ",
+    " now hiring "
   ];
   return blockedOrgTerms.some(term => combined.includes(term));
-    }
-async function fetchJson(
-  url: string,
-  extraHeaders?: Record<string, string>
-): Promise<Record<string, unknown>> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: "application/json",
-        ...(extraHeaders || {})
-      },
-      signal: controller.signal
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} for ${url}`);
-    }
-
-    return (await response.json()) as Record<string, unknown>;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function getCountry(text: string): string {
@@ -392,7 +382,9 @@ function isCourseBookOrArticleSpam(text: string): boolean {
     " crypto signal ",
     " forex signal ",
     " get rich ",
-    " passive income course "
+    " passive income course ",
+    " new teaching from ",
+    " let go and let god "
   ];
   return spamTerms.some(term => t.includes(term));
 }
@@ -463,7 +455,8 @@ function detectSkillNeeded(text: string, role?: SaasRole): string {
   }
 
   return "Freelancing & Business";
-    }
+}
+
 function stripTrailingPunctuation(token: string): string {
   let out = token.trim();
   const endChars = [".", ",", ";", "!", "?", ")", "]", "}", ">", '"', "'"];
@@ -632,25 +625,7 @@ function isBookCourseOrProductPage(text: string, url: string): boolean {
     " refund ",
     " operations manual ",
     " documentation ",
-    " sdk ",
-    " bashbots ",
-    " combat programming game ",
-    " neui ",
-    " swiphtnum ",
-    " aisma ",
-    " sql ",
-    " self joins ",
-    " anti join ",
-    " self anti join ",
-    " llm generated ",
-    " procedural language ",
-    " syntax reference ",
-    " font ",
-    " monospaced ",
-    " bitmap ",
-    " glyph ",
-    " ttf ",
-    " otf "
+    " sdk "
   ];
 
   return productDocAndBookTerms.some(term => combined.includes(term));
@@ -681,65 +656,27 @@ function isSelfPromoProviderPost(text: string): boolean {
   return selfPromoTerms.some(term => t.includes(term));
 }
 
-function isGenuineServiceDemand(text: string): boolean {
-  const t = normalizeWords(text);
-
-  const buyerRequestSignals = [
-    " looking for ",
-    " need ",
-    " seeking ",
-    " anyone know ",
-    " recommendation for ",
-    " recommendations for ",
-    " hire ",
-    " looking to hire ",
-    " want to hire "
-  ];
-
-  const targetServiceRoles = [
-    " tutor ",
-    " tutors ",
-    " tutoring ",
-    " teacher ",
-    " teachers ",
-    " quran ",
-    " tajweed ",
-    " arabic ",
-    " coach ",
-    " coaches ",
-    " coaching ",
-    " mentor ",
-    " translator ",
-    " translation ",
-    " writer ",
-    " copywriter ",
-    " editor ",
-    " legal ",
-    " contract "
-  ];
-
-  return (
-    buyerRequestSignals.some(sig => t.includes(sig)) &&
-    targetServiceRoles.some(role => t.includes(role))
-  );
-}
-
-function isArticleOrSupplyJobText(text: string, url: string): boolean {
+function isSocialOrArticleNoise(text: string, url: string): boolean {
   const combined = normalizeWords(`${text} ${url}`);
-
-  if (isBookCourseOrProductPage(text, url)) {
-    return true;
-  }
-
-  if (isSelfPromoProviderPost(text)) {
-    return true;
-  }
-
-  const blockedUrlOrTextPatterns = [
+  const noiseTerms = [
+    " let go and let god ",
+    " new teaching from ",
+    " losing streak ",
+    " power play ",
+    " penalty kill ",
+    " tdor ",
+    " trans day of remembrance ",
+    " groupworthy ",
+    " shared truth ",
+    " you don't have to maintain contact ",
+    " wordpress com ",
+    " blogspot com ",
     " medium com ",
     " substack com ",
     " dev to ",
     " hashnode ",
+    " nytimes com ",
+    " athletic ",
     " blog ",
     " blogs ",
     " article ",
@@ -779,12 +716,119 @@ function isArticleOrSupplyJobText(text: string, url: string): boolean {
     " benefits package ",
     " equal opportunity employer "
   ];
+  return noiseTerms.some(term => combined.includes(term));
+}
 
-  if (blockedUrlOrTextPatterns.some(pat => combined.includes(pat))) {
-    return true;
+function isGenuineIndividualDemand(text: string, url: string): boolean {
+  if (isSocialOrArticleNoise(text, url)) {
+    return false;
+  }
+  if (isBookCourseOrProductPage(text, url) || isSelfPromoProviderPost(text)) {
+    return false;
   }
 
-  return !isGenuineServiceDemand(text);
+  const t = normalizeWords(text);
+
+  const individualRequesterSignals = [
+    " looking for ",
+    " i need ",
+    " we need ",
+    " need a ",
+    " need an ",
+    " seeking ",
+    " anyone know ",
+    " recommendation for ",
+    " recommendations for ",
+    " recommend a ",
+    " recommend an ",
+    " hire a ",
+    " hire an ",
+    " looking to hire ",
+    " want to hire ",
+    " paying for "
+  ];
+
+  const targetIndividualHelpRoles = [
+    " tutor ",
+    " tutors ",
+    " tutoring ",
+    " teacher ",
+    " teachers ",
+    " quran ",
+    " tajweed ",
+    " arabic ",
+    " coach ",
+    " coaches ",
+    " coaching ",
+    " mentor ",
+    " translator ",
+    " translation ",
+    " writer ",
+    " copywriter ",
+    " editor ",
+    " editors ",
+    " legal ",
+    " contract "
+  ];
+
+  return (
+    individualRequesterSignals.some(sig => t.includes(sig)) &&
+    targetIndividualHelpRoles.some(role => t.includes(role))
+  );
+                }
+async function fetchJson(
+  url: string,
+  extraHeaders?: Record<string, string>
+): Promise<Record<string, unknown>> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "application/json",
+        ...(extraHeaders || {})
+      },
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} for ${url}`);
+    }
+
+    return (await response.json()) as Record<string, unknown>;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchJsonArray(url: string): Promise<Array<Record<string, unknown>>> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "application/json"
+      },
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      return [];
+    }
+
+    const data = await response.json();
+    return Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function isUrlReachableAndActive(url: string): Promise<boolean> {
@@ -830,33 +874,6 @@ async function isUrlReachableAndActive(url: string): Promise<boolean> {
   }
 }
 
-async function fetchJsonArray(url: string): Promise<Array<Record<string, unknown>>> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: "application/json"
-      },
-      signal: controller.signal
-    });
-
-    if (!response.ok) {
-      return [];
-    }
-
-    const data = await response.json();
-    return Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function collectFreshDemandFromMastodonTags(
   tags: string[],
   sourceName: string
@@ -884,7 +901,7 @@ async function collectFreshDemandFromMastodonTags(
     if (!isFreshWithin72Hours(createdAt)) continue;
     if (isAcademyOrAgencyOrCompanyDemand(displayName, bodyText, statusUrl)) continue;
     if (isCourseBookOrArticleSpam(bodyText)) continue;
-    if (isArticleOrSupplyJobText(bodyText, statusUrl)) continue;
+    if (!isGenuineIndividualDemand(bodyText, statusUrl)) continue;
 
     const extracted = extractDirectContactFromBio(bodyText);
     const contactUrl = extracted.contactUrl || statusUrl;
@@ -906,7 +923,8 @@ async function collectFreshDemandFromMastodonTags(
       snippet: bodyText,
       publishedAt: createdAt,
       source: sourceName,
-      sourceType: "mastodon-tag-timeline"
+      sourceType: "mastodon-tag-timeline",
+      forceLeadType: "Demand"
     });
   }
 
@@ -953,7 +971,7 @@ async function collectFreshDemandFromBlueskyPosts(
     if (!isFreshWithin72Hours(createdAt)) continue;
     if (isAcademyOrAgencyOrCompanyDemand(displayName, bodyText, "")) continue;
     if (isCourseBookOrArticleSpam(bodyText)) continue;
-    if (isArticleOrSupplyJobText(bodyText, "")) continue;
+    if (!isGenuineIndividualDemand(bodyText, "")) continue;
 
     const postUrl = `https://bsky.app/profile/${handle}/post/${rkey}`;
     const extracted = extractDirectContactFromBio(bodyText);
@@ -976,14 +994,15 @@ async function collectFreshDemandFromBlueskyPosts(
       snippet: bodyText,
       publishedAt: createdAt,
       source: sourceName,
-      sourceType: "bsky-demand-post"
+      sourceType: "bsky-demand-post",
+      forceLeadType: "Demand"
     });
   }
 
   return collected.slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
-async function collectRedditDemandTeachers(): Promise<SearchResult[]> {
+async function collectDemandTeachers(): Promise<SearchResult[]> {
   const [bsky, masto] = await Promise.all([
     collectFreshDemandFromBlueskyPosts(DEMAND_TEACHER_QUERIES, "Demand Teachers"),
     collectFreshDemandFromMastodonTags(
@@ -994,7 +1013,7 @@ async function collectRedditDemandTeachers(): Promise<SearchResult[]> {
   return [...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
-async function collectRedditDemandCoaches(): Promise<SearchResult[]> {
+async function collectDemandCoaches(): Promise<SearchResult[]> {
   const [bsky, masto] = await Promise.all([
     collectFreshDemandFromBlueskyPosts(DEMAND_COACH_QUERIES, "Demand Coaches"),
     collectFreshDemandFromMastodonTags(
@@ -1005,21 +1024,21 @@ async function collectRedditDemandCoaches(): Promise<SearchResult[]> {
   return [...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
-async function collectRedditDemandFreelancers(): Promise<SearchResult[]> {
+async function collectDemandFreelancers(): Promise<SearchResult[]> {
   const [bsky, masto] = await Promise.all([
     collectFreshDemandFromBlueskyPosts(
       DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES,
       "Demand Translation Writing Legal"
     ),
     collectFreshDemandFromMastodonTags(
-      ["freelance", "writer", "editor", "translator", "copywriter", "hiring"],
+      ["freelance", "writer", "editor", "translator", "copywriter"],
       "Demand Translation Writing Legal"
     )
   ]);
   return [...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
-async function collectBlueskySubjectAndFreelanceLeads(
+async function collectSupplyProfilesFromBluesky(
   role: SaasRole,
   sourceName: string
 ): Promise<SearchResult[]> {
@@ -1029,25 +1048,14 @@ async function collectBlueskySubjectAndFreelanceLeads(
       "tajweed tutor",
       "arabic tutor",
       "urdu tutor",
-      "french tutor",
       "english tutor",
       "math tutor",
-      "physics tutor",
-      "chemistry tutor",
-      "biology tutor",
-      "history tutor",
-      "psychology tutor",
       "private tutor",
       "kids tutor",
-      "painting instructor",
       "esl tutor",
       "ielts tutor",
       "reading tutor",
-      "phonics teacher",
-      "science tutor",
-      "exam prep tutor",
-      "music teacher",
-      "art teacher"
+      "phonics teacher"
     ],
     freelancer: [
       "freelance writer",
@@ -1057,11 +1065,9 @@ async function collectBlueskySubjectAndFreelanceLeads(
       "freelance editor",
       "proofreader",
       "translator",
-      "wordpress developer",
       "web designer",
       "graphic designer",
-      "illustrator",
-      "virtual assistant"
+      "illustrator"
     ],
     coach: [
       "career coach",
@@ -1071,11 +1077,7 @@ async function collectBlueskySubjectAndFreelanceLeads(
       "academic coach",
       "writing coach",
       "wellness coach",
-      "health coach",
-      "mindset coach",
-      "interview coach",
-      "parenting coach",
-      "productivity coach"
+      "mindset coach"
     ]
   };
 
@@ -1086,7 +1088,7 @@ async function collectBlueskySubjectAndFreelanceLeads(
     (queriesByRole[role] || []).map(async q => {
       try {
         const data = await fetchJson(
-          `https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${encodeURIComponent(q)}&limit=50`
+          `https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${encodeURIComponent(q)}&limit=40`
         );
         const actors = Array.isArray(data?.actors) ? data.actors : [];
         return actors as Array<Record<string, unknown>>;
@@ -1100,22 +1102,25 @@ async function collectBlueskySubjectAndFreelanceLeads(
   for (const actor of batches.flat()) {
     const displayName = clean(actor?.displayName || actor?.handle || "");
     const bio = clean(actor?.description || "");
+    const handle = clean(actor?.handle || "");
     if (!bio || !isRealPersonName(displayName)) continue;
     if (isCourseBookOrArticleSpam(bio)) continue;
     if (isAcademyOrOrganization(displayName, bio, "")) continue;
 
     const extracted = extractDirectContactFromBio(bio);
-    if (!extracted.email && !extracted.contactUrl) continue;
+    const fallbackProfileUrl = handle ? `https://bsky.app/profile/${handle}` : "";
+    const contactUrl = extracted.contactUrl || fallbackProfileUrl;
+    if (!extracted.email && !contactUrl) continue;
 
-    const key = (extracted.email || extracted.contactUrl).toLowerCase();
+    const key = (extracted.email || contactUrl).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
 
     rawCandidates.push({
       title: `${displayName} — ${bio.slice(0, 80)}`,
-      link: extracted.contactUrl || `mailto:${extracted.email}`,
-      sourceUrl: extracted.contactUrl || `mailto:${extracted.email}`,
-      contactUrl: extracted.contactUrl,
+      link: contactUrl || `mailto:${extracted.email}`,
+      sourceUrl: contactUrl || `mailto:${extracted.email}`,
+      contactUrl,
       email: extracted.email,
       author: displayName,
       country: getCountry(bio) || "Remote / Global",
@@ -1123,13 +1128,13 @@ async function collectBlueskySubjectAndFreelanceLeads(
       snippet: bio,
       source: sourceName,
       sourceType: "social-profile",
-      saasRole: role
+      saasRole: role,
+      forceLeadType: "Supply"
     });
   }
 
   const verified: SearchResult[] = [];
-  const checkCap = role === "coach" ? 6 : 8;
-  const toCheck = rawCandidates.slice(0, checkCap);
+  const toCheck = rawCandidates.slice(0, 10);
 
   await Promise.all(
     toCheck.map(async item => {
@@ -1147,175 +1152,168 @@ async function collectBlueskySubjectAndFreelanceLeads(
   return verified;
 }
 
-async function collectSaaSByRole(
-  role: SaasRole,
-  sourceName: string
-): Promise<SearchResult[]> {
-  const rows = await collectBlueskySubjectAndFreelanceLeads(role, sourceName);
-  const merged = new Map<string, SearchResult>();
+async function collectSaasToolsFromHackerNews(): Promise<SearchResult[]> {
+  const seen = new Set<string>();
+  const results: SearchResult[] = [];
 
-  for (const row of rows) {
-    const key = clean(row.email || row.contactUrl || row.link || "").toLowerCase();
-    if (key && !merged.has(key)) {
-      merged.set(key, row);
-    }
-  }
-
-  return Array.from(merged.values()).slice(0, MAX_RESULTS_PER_SOURCE);
-}
-
-async function collectBingSaaSTeachers(): Promise<SearchResult[]> {
-  return collectSaaSByRole("teacher", "SaaS Teachers");
-}
-
-async function collectBingSaaSFreelancers(): Promise<SearchResult[]> {
-  return collectSaaSByRole("freelancer", "SaaS Freelancers");
-}
-
-async function collectBingSaaSCoaches(): Promise<SearchResult[]> {
-  return collectSaaSByRole("coach", "SaaS Coaches");
-    }
-async function collectAllSources(): Promise<{
-  results: SearchResult[];
-  errors: Array<{ source: string; error: string }>;
-}> {
-  const collectors: Array<{ name: string; fn: () => Promise<SearchResult[]> }> = [
-    { name: "Demand Teachers", fn: collectRedditDemandTeachers },
-    { name: "Demand Coaches", fn: collectRedditDemandCoaches },
-    { name: "Demand Translation Writing Legal", fn: collectRedditDemandFreelancers },
-    { name: "SaaS Teachers", fn: collectBingSaaSTeachers },
-    { name: "SaaS Freelancers", fn: collectBingSaaSFreelancers },
-    { name: "SaaS Coaches", fn: collectBingSaaSCoaches }
-  ];
-
-  const settled = await Promise.all(
-    collectors.map(async item => {
+  const batches = await Promise.all(
+    SAAS_PRODUCT_QUERIES.map(async q => {
       try {
-        const rows = await item.fn();
-        return {
-          name: item.name,
-          rows,
-          error: ""
-        };
-      } catch (err: unknown) {
-        const msg =
-          err && typeof err === "object" && "message" in err
-            ? String((err as { message?: string }).message || "Unknown collector error")
-            : "Unknown collector error";
-        return {
-          name: item.name,
-          rows: [] as SearchResult[],
-          error: clean(msg)
-        };
+        const data = await fetchJson(
+          `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=10`
+        );
+        return Array.isArray(data?.hits)
+          ? (data.hits as Array<Record<string, unknown>>)
+          : [];
+      } catch {
+        return [];
       }
     })
   );
 
-  const results: SearchResult[] = [];
-  const errors: Array<{ source: string; error: string }> = [];
+  for (const hit of batches.flat()) {
+    const title = clean(hit?.title || "");
+    const url = cleanUrl(String(hit?.url || ""));
+    const author = clean(hit?.author || "HN Founder");
+    if (!title || !url || isParkedOrJunkUrl(url)) continue;
+    if (isSocialOrArticleNoise(title, url)) continue;
 
-  for (const entry of settled) {
-    if (entry.error) {
-      errors.push({ source: entry.name, error: entry.error });
-    }
-    results.push(...entry.rows);
+    const key = url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    results.push({
+      title,
+      link: url,
+      sourceUrl: url,
+      contactUrl: url,
+      author,
+      country: "Remote / Global",
+      description: title,
+      snippet: title,
+      source: "Hacker News SaaS",
+      sourceType: "hn-story",
+      forceLeadType: "SaaS"
+    });
   }
 
-  return { results, errors };
+  return results.slice(0, 12);
 }
 
-function inferLeadType(item: SearchResult): LeadType {
-  if (item.saasRole) return "SaaS";
-  const src = clean(item.source).toLowerCase();
-  if (src.includes("saas")) return "SaaS";
-  if (src.includes("supply")) return "Supply";
-  return "Demand";
-}
+async function collectAllSources(): Promise<{
+  results: SearchResult[];
+  errors: string[];
+}> {
+  const errors: string[] = [];
+  const tasks: Array<{ name: string; fn: () => Promise<SearchResult[]> }> = [
+    { name: "Demand Teachers", fn: collectDemandTeachers },
+    { name: "Demand Coaches", fn: collectDemandCoaches },
+    { name: "Demand Translation Writing Legal", fn: collectDemandFreelancers },
+    {
+      name: "Supply Teachers",
+      fn: () => collectSupplyProfilesFromBluesky("teacher", "Supply Teachers")
+    },
+    {
+      name: "Supply Coaches",
+      fn: () => collectSupplyProfilesFromBluesky("coach", "Supply Coaches")
+    },
+    {
+      name: "Supply Freelancers",
+      fn: () =>
+        collectSupplyProfilesFromBluesky("freelancer", "Supply Freelancers")
+    },
+    { name: "SaaS Tools", fn: collectSaasToolsFromHackerNews }
+  ];
 
-function isRecentDemand(rawDate?: string): boolean {
-  const val = clean(rawDate || "");
-  if (!val) return true;
-  const parsed = Date.parse(val);
-  if (Number.isNaN(parsed)) return true;
-  const age = Date.now() - parsed;
-  return age >= -60000 && age <= MAX_DEMAND_AGE_MS;
+  const settled = await Promise.allSettled(tasks.map(t => t.fn()));
+  const allResults: SearchResult[] = [];
+
+  settled.forEach((outcome, idx) => {
+    const label = tasks[idx].name;
+    if (outcome.status === "fulfilled") {
+      allResults.push(...outcome.value);
+    } else {
+      errors.push(`${label}: ${String(outcome.reason || "failed")}`);
+    }
+  });
+
+  return { results: allResults, errors };
+      }
+function classifyLeadType(item: SearchResult): LeadType {
+  if (item.forceLeadType) {
+    return item.forceLeadType;
+  }
+  const text = `${item.title} ${item.description ?? ""} ${item.snippet ?? ""}`;
+  if (isGenuineIndividualDemand(text, item.sourceUrl || item.link)) {
+    return "Demand";
+  }
+  if (item.sourceType === "social-profile" || item.saasRole) {
+    return "Supply";
+  }
+  return "SaaS";
 }
 
 function processCollectedResults(results: SearchResult[]): ProcessedLead[] {
-  const seen = new Set<string>();
   const processed: ProcessedLead[] = [];
+  const seenKeys = new Set<string>();
 
   for (const item of results) {
-    const leadType = inferLeadType(item);
-    const title = clean(item.title || item.author || "Opportunity");
-    const description = clean(item.description || item.snippet || title);
-    const contactEmail = clean(item.email || "");
-    const contactUrl = cleanUrl(item.contactUrl || "");
-    const sourceUrl = cleanUrl(item.sourceUrl || item.link || contactUrl || "");
-    const hasDirectContact =
-      (contactEmail && isValidDirectEmail(contactEmail)) ||
-      (contactUrl && isDirectContactUrl(contactUrl));
+    if (processed.length >= MAX_INSERT_PER_RUN) break;
 
-    if (!title || !hasDirectContact) {
-      continue;
-    }
+    const leadType = classifyLeadType(item);
+    const fullText = clean(
+      `${item.title} ${item.description ?? ""} ${item.snippet ?? ""}`
+    );
+    if (!fullText) continue;
 
     if (leadType === "Demand") {
-      if (!isRecentDemand(item.publishedAt)) {
-        continue;
-      }
       if (
         isAcademyOrAgencyOrCompanyDemand(
-          clean(item.author || ""),
-          `${title} ${description}`,
-          contactUrl || sourceUrl
+          item.author || "",
+          fullText,
+          item.sourceUrl || item.link
         )
       ) {
         continue;
       }
-      if (isArticleOrSupplyJobText(`${title} ${description}`, contactUrl || sourceUrl)) {
+      if (!isGenuineIndividualDemand(fullText, item.sourceUrl || item.link)) {
         continue;
       }
     }
 
-    const country =
-      clean(item.country || "") ||
-      getCountry(`${title} ${description}`) ||
-      "Remote / Global";
-    const skillNeeded = detectSkillNeeded(`${title} ${description}`, item.saasRole);
+    const skillNeeded = detectSkillNeeded(fullText, item.saasRole);
+    const contactUrl = cleanUrl(item.contactUrl || item.link || "");
+    const sourceUrl = cleanUrl(item.sourceUrl || item.link || contactUrl);
+    const contactEmail = clean(item.email || "");
 
-    const dedupeKey = `${leadType}|${(contactEmail || contactUrl).toLowerCase()}|${title.toLowerCase()}`;
-    if (seen.has(dedupeKey)) {
-      continue;
-    }
-    seen.add(dedupeKey);
+    const dedupeKey = `${leadType}|${(sourceUrl || contactUrl || contactEmail).toLowerCase()}|${fullText
+      .slice(0, 60)
+      .toLowerCase()}`;
+    if (!sourceUrl && !contactUrl && !contactEmail) continue;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
 
     processed.push({
       lead_type: leadType,
-      title,
-      description,
+      title: clean(item.title).slice(0, 120) || fullText.slice(0, 110),
+      description: fullText.slice(0, 1200),
       skill_needed: skillNeeded,
       niche: skillNeeded,
-      country,
+      country: item.country || getCountry(fullText),
       budget_range: "",
       salary_range: "",
       contact_email: contactEmail,
-      contact_url: contactUrl,
-      source: clean(item.source || "Collector"),
+      contact_url: contactUrl || sourceUrl,
+      source: item.source,
       source_url: sourceUrl || contactUrl,
-      published_at: clean(item.publishedAt || "") || new Date().toISOString(),
+      published_at: item.publishedAt || new Date().toISOString(),
       status: "new",
       tags: [leadType.toLowerCase(), skillNeeded.toLowerCase()],
       raw_data: {
-        sourceType: clean(item.sourceType || ""),
-        searchQuery: clean(item.searchQuery || ""),
-        author: clean(item.author || "")
+        author: clean(item.author || ""),
+        sourceType: clean(item.sourceType || "")
       }
     });
-
-    if (processed.length >= MAX_INSERT_PER_RUN) {
-      break;
-    }
   }
 
   return processed;
@@ -1336,6 +1334,16 @@ async function insertProcessedLead(
   const authorName = clean(lead.raw_data?.author || "");
 
   if (lead.lead_type === "SaaS") {
+    const existingSaas = await supabase
+      .from("saas_leads")
+      .select("id")
+      .eq("source_url", lead.source_url || lead.contact_url)
+      .limit(1);
+
+    if (existingSaas.data && existingSaas.data.length > 0) {
+      return { inserted: false, duplicate: true };
+    }
+
     const saasPayload: Record<string, string> = {
       name: authorName || lead.title,
       platform: lead.source,
@@ -1358,13 +1366,49 @@ async function insertProcessedLead(
     return { inserted: false, duplicate: false, error: error.message };
   }
 
-  const existing = await supabase
+  if (lead.lead_type === "Supply") {
+    const existingSupply = await supabase
+      .from("supply_leads")
+      .select("id")
+      .eq("source_url", lead.source_url || lead.contact_url)
+      .limit(1);
+
+    if (existingSupply.data && existingSupply.data.length > 0) {
+      return { inserted: false, duplicate: true };
+    }
+
+    const supplyPayload: Record<string, string> = {
+      name: authorName || lead.title,
+      provider_name: authorName || lead.title,
+      source: lead.source,
+      skill_offered: lead.skill_needed,
+      niche: lead.skill_needed,
+      category: lead.skill_needed,
+      title: lead.title,
+      description: lead.description,
+      country: lead.country,
+      contact_email: lead.contact_email || "",
+      contact_url: lead.contact_url || lead.source_url,
+      source_url: lead.source_url || lead.contact_url,
+      status: lead.status || "new"
+    };
+
+    const { error } = await supabase.from("supply_leads").insert(supplyPayload);
+    if (!error) return { inserted: true, duplicate: false };
+    const msg = String(error.message || "").toLowerCase();
+    if (msg.includes("duplicate") || msg.includes("unique")) {
+      return { inserted: false, duplicate: true };
+    }
+    return { inserted: false, duplicate: false, error: error.message };
+  }
+
+  const existingDemand = await supabase
     .from("demand_leads")
     .select("id")
-    .eq("title", lead.title)
+    .eq("source_url", lead.source_url || lead.contact_url)
     .limit(1);
 
-  if (existing.data && existing.data.length > 0) {
+  if (existingDemand.data && existingDemand.data.length > 0) {
     return { inserted: false, duplicate: true };
   }
 
@@ -1418,13 +1462,19 @@ async function insertProcessedLead(
     return { inserted: false, duplicate: true };
   }
 
-  console.error("[Insert Error - demand_leads]", firstTry.error.message, "|", secondTry.error.message);
+  console.error(
+    "[Insert Error - demand_leads]",
+    firstTry.error.message,
+    "|",
+    secondTry.error.message
+  );
   return {
     inserted: false,
     duplicate: false,
     error: `${firstTry.error.message} | ${secondTry.error.message}`
   };
-                                           }
+}
+
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse
