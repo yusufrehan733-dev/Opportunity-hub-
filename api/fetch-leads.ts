@@ -515,7 +515,7 @@ function detectSkillNeeded(text: string, role?: SaasRole): string {
   }
 
   return "Education & General Subjects";
-        }
+       }
 function stripTrailingPunctuation(token: string): string {
   let out = token.trim();
   const endChars = [".", ",", ";", "!", "?", ")", "]", "}", ">", '"', "'"];
@@ -719,6 +719,36 @@ function isSelfPromoProviderPost(text: string): boolean {
 function isSocialOrArticleNoise(text: string, url: string): boolean {
   const combined = normalizeWords(`${text} ${url}`);
   const noiseTerms = [
+    " cnn com ",
+    " reuters com ",
+    " apnews com ",
+    " bbc com ",
+    " bbc co uk ",
+    " theguardian com ",
+    " washingtonpost com ",
+    " wsj com ",
+    " foxnews com ",
+    " msnbc com ",
+    " npr org ",
+    " politico com ",
+    " aljazeera com ",
+    " nytimes com ",
+    " supreme court ",
+    " scotus ",
+    " execution ",
+    " firing squad ",
+    " death penalty ",
+    " emergency appeal ",
+    " shooter ",
+    " gunman ",
+    " shooting ",
+    " congress ",
+    " senate ",
+    " president ",
+    " election ",
+    " midterm ",
+    " sanctions ",
+    " war crimes ",
     " let go and let god ",
     " new teaching from ",
     " losing streak ",
@@ -747,7 +777,6 @@ function isSocialOrArticleNoise(text: string, url: string): boolean {
     " substack com ",
     " dev to ",
     " hashnode ",
-    " nytimes com ",
     " athletic ",
     " blog ",
     " blogs ",
@@ -809,7 +838,10 @@ function isGenuineIndividualDemand(text: string, url: string): boolean {
     " need a ",
     " need an ",
     " need someone ",
-    " seeking ",
+    " seeking a ",
+    " seeking an ",
+    " seeking someone ",
+    " seeking help ",
     " anyone know ",
     " recommendation for ",
     " recommendations for ",
@@ -1222,7 +1254,7 @@ async function collectFreshDemandFromBlueskyPosts(
   }
 
   return collected.slice(0, MAX_RESULTS_PER_SOURCE);
-}
+  }
 async function collectDemandTeachers(): Promise<SearchResult[]> {
   const [reddit, bsky, masto] = await Promise.all([
     collectFreshDemandFromPullPushReddit(
@@ -1245,7 +1277,7 @@ async function collectDemandTeachers(): Promise<SearchResult[]> {
         "tajweed",
         "tafseer",
         "sharia",
-        "law",
+        "lawtutor",
         "sociology",
         "psychology",
         "anthropology",
@@ -1596,7 +1628,7 @@ async function collectAllSources(): Promise<{
       fn: () =>
         collectBlueskySubjectAndFreelanceLeads("freelancer", "People Freelancers")
     }
-   ];
+  ];
 
   const settled = await Promise.allSettled(tasks.map(t => t.fn()));
   const allResults: SearchResult[] = [];
@@ -1611,7 +1643,7 @@ async function collectAllSources(): Promise<{
   });
 
   return { results: allResults, errors };
-        }
+       }
 function classifyLeadType(item: SearchResult): LeadType {
   if (item.forceLeadType) {
     return item.forceLeadType;
@@ -1929,4 +1961,4 @@ export default async function handler(
       message
     });
   }
-      }
+    }
