@@ -42,31 +42,48 @@ interface ProcessedLead {
 }
 
 const REQUEST_TIMEOUT_MS = 9000;
-const MAX_RESULTS_PER_SOURCE = 35;
-const MAX_INSERT_PER_RUN = 150;
+const MAX_RESULTS_PER_SOURCE = 45;
+const MAX_INSERT_PER_RUN = 180;
 const MAX_DEMAND_AGE_MS = 21 * 24 * 60 * 60 * 1000;
 
 const USER_AGENT =
   "Mozilla/5.0 (compatible; OpportunityHubBot/1.0; +https://opportunity-hub-umber.vercel.app)";
 
 const DEMAND_TEACHER_QUERIES = [
+  "looking for an arabic tutor",
+  "looking for arabic tutor",
+  "need an arabic teacher",
+  "need arabic tutor",
   "looking for quran tutor",
   "need quran teacher",
   "looking for tafseer teacher",
-  "need tafseer tutor",
   "looking for tajweed teacher",
-  "looking for arabic tutor",
-  "need arabic teacher",
-  "looking for english tutor",
-  "need english teacher",
+  "looking for sharia tutor",
+  "need help with sharia",
+  "looking for usul al-din",
+  "usul al din teacher",
+  "looking for law tutor",
+  "need a law tutor",
+  "looking for sociology tutor",
+  "need a sociology tutor",
+  "looking for psychology tutor",
+  "need a psychology tutor",
+  "looking for anthropology tutor",
+  "need an anthropology tutor",
+  "looking for world history tutor",
+  "need a history tutor",
+  "looking for geography tutor",
+  "need a geography tutor",
+  "looking for a math tutor",
+  "need a math tutor",
+  "looking for an english tutor",
+  "need an english tutor",
   "looking for urdu tutor",
-  "need urdu teacher",
   "looking for french tutor",
-  "need french teacher",
-  "looking for math tutor",
-  "looking for science tutor",
   "looking for a tutor",
-  "need a private tutor"
+  "need a tutor",
+  "anyone know a good tutor",
+  "recommendations for a tutor"
 ];
 
 const DEMAND_COACH_QUERIES = [
@@ -74,14 +91,16 @@ const DEMAND_COACH_QUERIES = [
   "looking for business coach",
   "looking for a life coach",
   "looking for executive coach",
+  "looking for academic coach",
   "looking for writing coach",
-  "looking for language coach",
   "need a coach"
 ];
 
 const DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES = [
   "looking for a translator",
   "need arabic translation",
+  "need english to arabic",
+  "need arabic to english",
   "need urdu translation",
   "need french translation",
   "looking for a freelance writer",
@@ -90,26 +109,8 @@ const DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES = [
   "need a copywriter",
   "looking for an editor",
   "looking for a proofreader",
+  "need legal writing",
   "need contract review"
-];
-
-const SAAS_NICHE_QUERIES = [
-  "tutor",
-  "tutoring",
-  "language learning",
-  "arabic",
-  "education",
-  "lms",
-  "coaching",
-  "coach",
-  "freelance",
-  "invoicing",
-  "invoice",
-  "writing",
-  "copywriting",
-  "translation",
-  "scheduling",
-  "booking"
 ];
 
 function getSupabaseClient() {
@@ -127,7 +128,7 @@ function getSupabaseClient() {
       persistSession: false
     }
   });
-  }
+}
 function clean(value: unknown): string {
   const raw = String(value ?? "");
   let out = "";
@@ -443,38 +444,52 @@ function detectSkillNeeded(text: string, role?: SaasRole): string {
   const t = normalizeWords(text);
 
   if (
+    t.includes(" arabic ") ||
     t.includes(" quran ") ||
     t.includes(" tajweed ") ||
     t.includes(" tafseer ") ||
     t.includes(" tafsir ") ||
-    t.includes(" arabic ") ||
-    t.includes(" urdu ") ||
-    t.includes(" islamic ")
+    t.includes(" usul al din ") ||
+    t.includes(" usul aldin ") ||
+    t.includes(" usul ad din ") ||
+    t.includes(" sharia ") ||
+    t.includes(" fiqh ") ||
+    t.includes(" islamic ") ||
+    t.includes(" urdu ")
   ) {
-    return "Languages & Islamic Studies Teaching";
+    return "Arabic, Quran & Islamic Studies";
   }
 
   if (
-    t.includes(" french ") ||
-    t.includes(" francais ") ||
-    t.includes(" spanish ") ||
-    t.includes(" german ") ||
+    t.includes(" sociology ") ||
+    t.includes(" psychology ") ||
+    t.includes(" anthropology ") ||
+    t.includes(" world history ") ||
+    t.includes(" history ") ||
+    t.includes(" geography ") ||
+    t.includes(" social science ") ||
+    t.includes(" law ") ||
+    t.includes(" legal ")
+  ) {
+    return "Humanities, Social Sciences & Law";
+  }
+
+  if (
+    t.includes(" math ") ||
+    t.includes(" mathematics ") ||
     t.includes(" english ") ||
     t.includes(" esl ") ||
     t.includes(" ielts ") ||
-    t.includes(" history ") ||
-    t.includes(" math ") ||
+    t.includes(" french ") ||
+    t.includes(" science ") ||
     t.includes(" physics ") ||
     t.includes(" chemistry ") ||
     t.includes(" biology ") ||
-    t.includes(" science ") ||
     t.includes(" tutor ") ||
     t.includes(" teacher ") ||
-    t.includes(" phonics ") ||
-    t.includes(" reading ") ||
     role === "teacher"
   ) {
-    return "Education & Teaching";
+    return "Education & General Subjects";
   }
 
   if (
@@ -496,11 +511,11 @@ function detectSkillNeeded(text: string, role?: SaasRole): string {
     t.includes(" translator ") ||
     role === "freelancer"
   ) {
-    return "Writing, Design & Freelance Services";
+    return "Writing, Translation & Freelance Services";
   }
 
-  return "Freelancing & Business";
-      }
+  return "Education & General Subjects";
+        }
 function stripTrailingPunctuation(token: string): string {
   let out = token.trim();
   const endChars = [".", ",", ";", "!", "?", ")", "]", "}", ">", '"', "'"];
@@ -678,6 +693,7 @@ function isBookCourseOrProductPage(text: string, url: string): boolean {
 function isSelfPromoProviderPost(text: string): boolean {
   const t = normalizeWords(text);
   const selfPromoTerms = [
+    " for hire ",
     " i am a tutor ",
     " i'm a tutor ",
     " i am a teacher ",
@@ -786,6 +802,7 @@ function isGenuineIndividualDemand(text: string, url: string): boolean {
   const t = normalizeWords(stripHashtagsText(text));
 
   const individualRequesterSignals = [
+    " hiring ",
     " looking for ",
     " i need ",
     " we need ",
@@ -802,7 +819,8 @@ function isGenuineIndividualDemand(text: string, url: string): boolean {
     " hire an ",
     " looking to hire ",
     " want to hire ",
-    " paying for "
+    " paying for ",
+    " help with "
   ];
 
   const targetIndividualHelpRoles = [
@@ -811,18 +829,24 @@ function isGenuineIndividualDemand(text: string, url: string): boolean {
     " tutoring ",
     " teacher ",
     " teachers ",
+    " arabic ",
     " quran ",
     " tajweed ",
     " tafseer ",
     " tafsir ",
-    " arabic ",
+    " sharia ",
+    " usul ",
+    " law ",
+    " legal ",
+    " sociology ",
+    " psychology ",
+    " anthropology ",
+    " history ",
+    " geography ",
+    " math ",
+    " english ",
     " urdu ",
     " french ",
-    " english ",
-    " esl ",
-    " ielts ",
-    " math ",
-    " science ",
     " coach ",
     " coaches ",
     " coaching ",
@@ -833,9 +857,7 @@ function isGenuineIndividualDemand(text: string, url: string): boolean {
     " copywriter ",
     " editor ",
     " editors ",
-    " proofreader ",
-    " legal ",
-    " contract "
+    " proofreader "
   ];
 
   return (
@@ -898,21 +920,33 @@ async function fetchJsonArray(url: string): Promise<Array<Record<string, unknown
   }
 }
 
-async function fetchXmlText(url: string): Promise<string> {
+async function getBlueskySessionToken(): Promise<string> {
+  const staticToken = clean(process.env.BLUESKY_ACCESS_TOKEN || "");
+  if (staticToken) return staticToken;
+
+  const identifier = clean(process.env.BLUESKY_HANDLE || "");
+  const password = clean(process.env.BLUESKY_APP_PASSWORD || "");
+  if (!identifier || !password) return "";
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml"
-      },
-      signal: controller.signal
-    });
+    const response = await fetch(
+      "https://bsky.social/xrpc/com.atproto.server.createSession",
+      {
+        method: "POST",
+        headers: {
+          "User-Agent": USER_AGENT,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ identifier, password }),
+        signal: controller.signal
+      }
+    );
     if (!response.ok) return "";
-    return await response.text();
+    const data = (await response.json()) as Record<string, unknown>;
+    return clean(data?.accessJwt || "");
   } catch {
     return "";
   } finally {
@@ -920,50 +954,136 @@ async function fetchXmlText(url: string): Promise<string> {
   }
 }
 
-function extractTagContent(block: string, tagName: string): string {
-  const openTag = `<${tagName}`;
-  const closeTag = `</${tagName}>`;
-  const startIdx = block.toLowerCase().indexOf(openTag.toLowerCase());
-  if (startIdx === -1) return "";
-  const contentStart = block.indexOf(">", startIdx);
-  if (contentStart === -1) return "";
-  const endIdx = block.toLowerCase().indexOf(closeTag.toLowerCase(), contentStart);
-  if (endIdx === -1) return "";
-  let inner = block.slice(contentStart + 1, endIdx).trim();
-  if (inner.startsWith("<![CDATA[") && inner.endsWith("]]>")) {
-    inner = inner.slice(9, -3).trim();
+async function isUrlReachableAndActive(url: string): Promise<boolean> {
+  const cleaned = cleanUrl(url);
+  if (!cleaned || !isDirectContactUrl(cleaned)) return false;
+
+  const lower = cleaned.toLowerCase();
+  if (
+    lower.includes("mastodon.social/") ||
+    lower.includes("mas.to/") ||
+    lower.includes("mstdn.social/") ||
+    lower.includes("bsky.app/profile/") ||
+    lower.includes("reddit.com/")
+  ) {
+    return true;
   }
-  return stripAllTags(inner);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1400);
+
+  try {
+    const response = await fetch(cleaned, {
+      method: "GET",
+      redirect: "follow",
+      headers: {
+        "User-Agent": USER_AGENT,
+        Range: "bytes=0-1024"
+      },
+      signal: controller.signal
+    });
+
+    if (!response.ok || response.status >= 400) {
+      return false;
+    }
+
+    const finalUrl = cleanUrl(response.url || cleaned);
+    if (finalUrl && isParkedOrJunkUrl(finalUrl)) {
+      return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-function extractHrefFromTag(tagText: string): string {
-  const lowerTag = tagText.toLowerCase();
-  const hrefIdx = lowerTag.indexOf("href=");
-  if (hrefIdx === -1) return "";
-  let pos = hrefIdx + 5;
-  while (pos < tagText.length && (tagText[pos] === " " || tagText[pos] === "\t")) {
-    pos++;
-  }
-  const quote = tagText[pos];
-  if (quote !== '"' && quote !== "'") return "";
-  const endQuote = tagText.indexOf(quote, pos + 1);
-  if (endQuote === -1) return "";
-  return cleanUrl(decodeEntities(tagText.slice(pos + 1, endQuote)));
-}
+async function collectFreshDemandFromPullPushReddit(
+  subreddits: string[],
+  queries: string[],
+  sourceName: string
+): Promise<SearchResult[]> {
+  const collected: SearchResult[] = [];
+  const seen = new Set<string>();
+  const afterSec = Math.floor((Date.now() - MAX_DEMAND_AGE_MS) / 1000);
 
-function extractAtomLink(block: string): string {
-  const lower = block.toLowerCase();
-  let pos = 0;
-  while (pos < block.length) {
-    const linkIdx = lower.indexOf("<link", pos);
-    if (linkIdx === -1) break;
-    const endTag = block.indexOf(">", linkIdx);
-    if (endTag === -1) break;
-    const hrefUrl = extractHrefFromTag(block.slice(linkIdx, endTag + 1));
-    if (hrefUrl) return hrefUrl;
-    pos = endTag + 1;
+  const urls: string[] = [];
+  for (const sub of subreddits) {
+    urls.push(
+      `https://api.pullpush.io/reddit/search/submission/?subreddit=${encodeURIComponent(sub)}&after=${afterSec}&size=35&sort=desc`
+    );
   }
-  return extractTagContent(block, "link");
+  for (const q of queries.slice(0, 6)) {
+    urls.push(
+      `https://api.pullpush.io/reddit/search/submission/?q=${encodeURIComponent(q)}&after=${afterSec}&size=25&sort=desc`
+    );
+  }
+
+  const responses = await Promise.all(
+    urls.map(async u => {
+      try {
+        return await fetchJson(u);
+      } catch {
+        return {};
+      }
+    })
+  );
+
+  for (const res of responses) {
+    const items = Array.isArray(res?.data)
+      ? (res.data as Array<Record<string, unknown>>)
+      : [];
+
+    for (const post of items) {
+      const title = stripAllTags(String(post?.title || ""));
+      const selftext = stripAllTags(String(post?.selftext || ""));
+      const author = clean(post?.author || "");
+      const permalink = clean(post?.permalink || "");
+      const createdUtc = Number(post?.created_utc || 0);
+
+      if (!title || !permalink || author === "[deleted]" || author === "AutoModerator") {
+        continue;
+      }
+
+      const fullText = clean(`${title} ${selftext}`);
+      const postUrl = permalink.startsWith("http")
+        ? cleanUrl(permalink)
+        : `https://www.reddit.com${permalink}`;
+
+      if (!postUrl) continue;
+      if (isAcademyOrAgencyOrCompanyDemand(author, fullText, postUrl)) continue;
+      if (isCourseBookOrArticleSpam(fullText)) continue;
+      if (!isGenuineIndividualDemand(fullText, postUrl)) continue;
+
+      const extracted = extractDirectContactFromBio(fullText);
+      const contactUrl = extracted.contactUrl || postUrl;
+      const dedupeKey = `${postUrl.toLowerCase()}|${title.slice(0, 50).toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      collected.push({
+        title: title.slice(0, 110),
+        link: contactUrl,
+        sourceUrl: postUrl,
+        contactUrl,
+        email: extracted.email,
+        author: author || "Reddit User",
+        country: getCountry(fullText) || "Remote / Global",
+        description: fullText,
+        snippet: fullText,
+        publishedAt: createdUtc
+          ? new Date(createdUtc * 1000).toISOString()
+          : new Date().toISOString(),
+        source: sourceName,
+        sourceType: "reddit-pullpush",
+        forceLeadType: "Demand"
+      });
+    }
+  }
+
+  return collected.slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
 async function collectFreshDemandFromMastodonTags(
@@ -1031,75 +1151,11 @@ async function collectFreshDemandFromMastodonTags(
   return collected.slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
-async function collectFreshDemandFromHackerNews(
-  queries: string[],
-  sourceName: string
-): Promise<SearchResult[]> {
-  const collected: SearchResult[] = [];
-  const seen = new Set<string>();
-  const minTimestamp = Math.floor((Date.now() - MAX_DEMAND_AGE_MS) / 1000);
-
-  const batches = await Promise.all(
-    queries.map(async q => {
-      try {
-        const url =
-          `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}` +
-          `&tags=(ask_hn,comment)&numericFilters=created_at_i>${minTimestamp}&hitsPerPage=25`;
-        const data = await fetchJson(url);
-        return Array.isArray(data?.hits)
-          ? (data.hits as Array<Record<string, unknown>>)
-          : [];
-      } catch {
-        return [];
-      }
-    })
-  );
-
-  for (const hit of batches.flat()) {
-    const objectId = clean(hit?.objectID || "");
-    const rawText = stripAllTags(
-      String(hit?.comment_text || hit?.story_text || hit?.title || "")
-    );
-    const author = clean(hit?.author || "HN User");
-    const createdAt = clean(hit?.created_at || "");
-    if (!objectId || !rawText) continue;
-
-    const hnUrl = `https://news.ycombinator.com/item?id=${objectId}`;
-    if (isAcademyOrAgencyOrCompanyDemand(author, rawText, hnUrl)) continue;
-    if (isCourseBookOrArticleSpam(rawText)) continue;
-    if (!isGenuineIndividualDemand(rawText, hnUrl)) continue;
-
-    const extracted = extractDirectContactFromBio(rawText);
-    const contactUrl = extracted.contactUrl || hnUrl;
-    const dedupeKey = `${hnUrl}|${rawText.slice(0, 50).toLowerCase()}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    collected.push({
-      title: rawText.slice(0, 110),
-      link: contactUrl,
-      sourceUrl: hnUrl,
-      contactUrl,
-      email: extracted.email,
-      author,
-      country: getCountry(rawText) || "Remote / Global",
-      description: rawText,
-      snippet: rawText,
-      publishedAt: createdAt,
-      source: sourceName,
-      sourceType: "hn-demand",
-      forceLeadType: "Demand"
-    });
-  }
-
-  return collected.slice(0, MAX_RESULTS_PER_SOURCE);
-}
-
 async function collectFreshDemandFromBlueskyPosts(
   queries: string[],
   sourceName: string
 ): Promise<SearchResult[]> {
-  const token = clean(process.env.BLUESKY_ACCESS_TOKEN || "");
+  const token = await getBlueskySessionToken();
   if (!token) {
     return [];
   }
@@ -1166,124 +1222,267 @@ async function collectFreshDemandFromBlueskyPosts(
   }
 
   return collected.slice(0, MAX_RESULTS_PER_SOURCE);
-  }
+}
 async function collectDemandTeachers(): Promise<SearchResult[]> {
-  const [bsky, masto, hn] = await Promise.all([
+  const [reddit, bsky, masto] = await Promise.all([
+    collectFreshDemandFromPullPushReddit(
+      ["Tutors", "learn_arabic", "islam", "languagelearning", "HomeworkHelp"],
+      [
+        "looking for arabic tutor",
+        "looking for quran tutor",
+        "looking for sociology tutor",
+        "looking for psychology tutor",
+        "looking for history tutor",
+        "looking for math tutor"
+      ],
+      "Demand Teachers"
+    ),
     collectFreshDemandFromBlueskyPosts(DEMAND_TEACHER_QUERIES, "Demand Teachers"),
     collectFreshDemandFromMastodonTags(
       [
-        "tutor",
-        "tutoring",
-        "teacher",
         "arabic",
         "quran",
         "tajweed",
         "tafseer",
+        "sharia",
+        "law",
+        "sociology",
+        "psychology",
+        "anthropology",
+        "history",
+        "geography",
+        "math",
+        "english",
         "urdu",
-        "french",
-        "english"
+        "tutor",
+        "tutoring",
+        "teacher",
+        "french"
       ],
-      "Demand Teachers"
-    ),
-    collectFreshDemandFromHackerNews(
-      ["looking for tutor", "arabic tutor", "quran", "french tutor", "english tutor"],
       "Demand Teachers"
     )
   ]);
-  return [...bsky, ...masto, ...hn].slice(0, MAX_RESULTS_PER_SOURCE);
+  return [...reddit, ...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
 async function collectDemandCoaches(): Promise<SearchResult[]> {
-  const [bsky, masto, hn] = await Promise.all([
+  const [reddit, bsky, masto] = await Promise.all([
+    collectFreshDemandFromPullPushReddit(
+      ["forhire", "freelance_forhire", "careerguidance"],
+      ["looking for a career coach", "looking for a coach", "need a life coach"],
+      "Demand Coaches"
+    ),
     collectFreshDemandFromBlueskyPosts(DEMAND_COACH_QUERIES, "Demand Coaches"),
     collectFreshDemandFromMastodonTags(
       ["coach", "coaching", "careercoach", "lifecoach", "mentor"],
       "Demand Coaches"
-    ),
-    collectFreshDemandFromHackerNews(
-      ["looking for a career coach", "looking for a coach", "executive coach"],
-      "Demand Coaches"
     )
   ]);
-  return [...bsky, ...masto, ...hn].slice(0, MAX_RESULTS_PER_SOURCE);
+  return [...reddit, ...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
 async function collectDemandFreelancers(): Promise<SearchResult[]> {
-  const [bsky, masto, hn] = await Promise.all([
+  const [reddit, bsky, masto] = await Promise.all([
+    collectFreshDemandFromPullPushReddit(
+      ["forhire", "freelance_forhire", "translator", "HireaWriter"],
+      [
+        "looking for a translator",
+        "arabic translation",
+        "looking for a freelance writer",
+        "looking for an editor"
+      ],
+      "Demand Translation Writing Legal"
+    ),
     collectFreshDemandFromBlueskyPosts(
       DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES,
       "Demand Translation Writing Legal"
     ),
     collectFreshDemandFromMastodonTags(
       [
-        "freelance",
+        "arabic",
+        "translation",
+        "translator",
         "writer",
         "editor",
-        "translator",
-        "translation",
+        "freelance",
         "copywriter",
         "proofreader"
       ],
       "Demand Translation Writing Legal"
-    ),
-    collectFreshDemandFromHackerNews(
-      ["looking for a translator", "looking for a freelance writer", "need copywriter"],
-      "Demand Translation Writing Legal"
     )
   ]);
-  return [...bsky, ...masto, ...hn].slice(0, MAX_RESULTS_PER_SOURCE);
+  return [...reddit, ...bsky, ...masto].slice(0, MAX_RESULTS_PER_SOURCE);
 }
 
-async function collectSupplyProfilesFromBluesky(
+async function collectMastodonPeopleProfiles(
   role: SaasRole,
   sourceName: string
 ): Promise<SearchResult[]> {
   const queriesByRole: Record<SaasRole, string[]> = {
     teacher: [
-      "quran tutor",
-      "tajweed tutor",
-      "tafseer teacher",
       "arabic tutor",
-      "urdu tutor",
-      "french tutor",
+      "quran teacher",
       "english tutor",
       "math tutor",
-      "science tutor",
+      "french tutor",
       "private tutor",
-      "esl tutor",
-      "ielts tutor"
+      "language teacher"
     ],
     freelancer: [
       "freelance writer",
-      "content writer",
       "copywriter",
-      "ghostwriter",
+      "translator",
       "freelance editor",
       "proofreader",
-      "arabic translator",
-      "urdu translator",
-      "french translator",
-      "translator"
+      "web designer"
     ],
     coach: [
       "career coach",
       "business coach",
       "life coach",
       "executive coach",
+      "writing coach"
+    ]
+  };
+
+  const instances = ["https://mastodon.social", "https://mas.to"];
+  const seen = new Set<string>();
+  const results: SearchResult[] = [];
+
+  const urls: string[] = [];
+  for (const instance of instances) {
+    for (const q of queriesByRole[role] || []) {
+      urls.push(
+        `${instance}/api/v2/search?q=${encodeURIComponent(q)}&type=accounts&limit=20`
+      );
+    }
+  }
+
+  const responses = await Promise.all(
+    urls.map(async u => {
+      try {
+        return await fetchJson(u);
+      } catch {
+        return {};
+      }
+    })
+  );
+
+  for (const res of responses) {
+    const accounts = Array.isArray(res?.accounts)
+      ? (res.accounts as Array<Record<string, unknown>>)
+      : [];
+
+    for (const acc of accounts) {
+      if (acc?.bot === true || acc?.group === true) continue;
+
+      const displayName = clean(acc?.display_name || acc?.username || "");
+      const bio = stripAllTags(String(acc?.note || ""));
+      const profileUrl = cleanUrl(String(acc?.url || ""));
+      if (!bio || !profileUrl || !isRealPersonName(displayName)) continue;
+      if (isCourseBookOrArticleSpam(bio)) continue;
+      if (isAcademyOrOrganization(displayName, bio, profileUrl)) continue;
+
+      const fields = Array.isArray(acc?.fields)
+        ? (acc.fields as Array<Record<string, unknown>>)
+        : [];
+      const fieldText = fields
+        .map(f => `${clean(f?.name || "")} ${stripAllTags(String(f?.value || ""))}`)
+        .join(" ");
+
+      const extracted = extractDirectContactFromBio(`${bio} ${fieldText}`);
+      const contactUrl = extracted.contactUrl || profileUrl;
+      const key = (extracted.email || contactUrl).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      results.push({
+        title: `${displayName} — ${bio.slice(0, 80)}`,
+        link: extracted.email ? `mailto:${extracted.email}` : contactUrl,
+        sourceUrl: profileUrl,
+        contactUrl,
+        email: extracted.email,
+        author: displayName,
+        country: getCountry(`${bio} ${fieldText}`) || "Remote / Global",
+        description: bio,
+        snippet: bio,
+        source: sourceName,
+        sourceType: "mastodon-profile",
+        saasRole: role,
+        forceLeadType: "SaaS"
+      });
+    }
+  }
+
+  return results.slice(0, 20);
+}
+
+async function collectBlueskySubjectAndFreelanceLeads(
+  role: SaasRole,
+  sourceName: string
+): Promise<SearchResult[]> {
+  const queriesByRole: Record<SaasRole, string[]> = {
+    teacher: [
+      "arabic tutor",
+      "arabic teacher",
+      "quran tutor",
+      "tajweed tutor",
+      "tafseer teacher",
+      "usul al din",
+      "sharia law",
+      "law tutor",
+      "sociology tutor",
+      "psychology tutor",
+      "anthropology tutor",
+      "world history tutor",
+      "geography tutor",
+      "math tutor",
+      "english tutor",
+      "urdu tutor",
+      "french tutor",
+      "esl tutor",
+      "ielts tutor",
+      "private tutor",
+      "kids tutor",
+      "science tutor"
+    ],
+    freelancer: [
+      "arabic translator",
+      "english to arabic translator",
+      "freelance writer",
+      "content writer",
+      "copywriter",
+      "ghostwriter",
+      "freelance editor",
+      "proofreader",
+      "translator",
+      "urdu translator",
+      "french translator",
+      "legal writer"
+    ],
+    coach: [
+      "arabic coach",
+      "career coach",
+      "business coach",
+      "life coach",
+      "executive coach",
       "academic coach",
       "writing coach",
-      "language coach"
+      "wellness coach",
+      "mindset coach",
+      "interview coach"
     ]
   };
 
   const seen = new Set<string>();
-  const rawCandidates: SearchResult[] = [];
+  const withDirectExternalContact: SearchResult[] = [];
+  const withProfileContact: SearchResult[] = [];
 
   const batches = await Promise.all(
     (queriesByRole[role] || []).map(async q => {
       try {
         const data = await fetchJson(
-          `https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${encodeURIComponent(q)}&limit=40`
+          `https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${encodeURIComponent(q)}&limit=50`
         );
         const actors = Array.isArray(data?.actors) ? data.actors : [];
         return actors as Array<Record<string, unknown>>;
@@ -1296,25 +1495,25 @@ async function collectSupplyProfilesFromBluesky(
 
   for (const actor of batches.flat()) {
     const displayName = clean(actor?.displayName || actor?.handle || "");
-    const bio = clean(actor?.description || "");
     const handle = clean(actor?.handle || "");
-    if (!bio || !isRealPersonName(displayName)) continue;
+    const bio = clean(actor?.description || "");
+    if (!bio || !handle || !isRealPersonName(displayName)) continue;
     if (isCourseBookOrArticleSpam(bio)) continue;
     if (isAcademyOrOrganization(displayName, bio, "")) continue;
 
+    const profileUrl = `https://bsky.app/profile/${handle}`;
     const extracted = extractDirectContactFromBio(bio);
-    const fallbackProfileUrl = handle ? `https://bsky.app/profile/${handle}` : "";
-    const contactUrl = extracted.contactUrl || fallbackProfileUrl;
-    if (!extracted.email && !contactUrl) continue;
+    const hasDirectContact = Boolean(extracted.email || extracted.contactUrl);
+    const contactUrl = extracted.contactUrl || profileUrl;
 
     const key = (extracted.email || contactUrl).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
 
-    rawCandidates.push({
+    const candidate: SearchResult = {
       title: `${displayName} — ${bio.slice(0, 80)}`,
-      link: contactUrl || `mailto:${extracted.email}`,
-      sourceUrl: contactUrl || `mailto:${extracted.email}`,
+      link: extracted.email ? `mailto:${extracted.email}` : contactUrl,
+      sourceUrl: profileUrl,
       contactUrl,
       email: extracted.email,
       author: displayName,
@@ -1324,228 +1523,55 @@ async function collectSupplyProfilesFromBluesky(
       source: sourceName,
       sourceType: "social-profile",
       saasRole: role,
-      forceLeadType: "Supply"
-    });
-  }
+      forceLeadType: "SaaS"
+    };
 
-  return rawCandidates.slice(0, 15);
-}
-
-function isRelevantNicheSaas(title: string, description: string, url: string): boolean {
-  const combined = normalizeWords(`${title} ${description} ${url}`);
-
-  const excludedDomains = [
-    " thin film ",
-    " optical ",
-    " coating ",
-    " physics ",
-    " chemistry ",
-    " biology ",
-    " quantum ",
-    " semiconductor ",
-    " firmware ",
-    " kernel ",
-    " compiler ",
-    " kubernetes ",
-    " terraform ",
-    " gpu ",
-    " cuda ",
-    " game engine ",
-    " video game ",
-    " crypto ",
-    " blockchain ",
-    " trading bot "
-  ];
-  if (excludedDomains.some(term => combined.includes(term))) {
-    return false;
-  }
-
-  const relevantSaasTerms = [
-    " tutor ",
-    " tutors ",
-    " tutoring ",
-    " teaching ",
-    " teacher ",
-    " teachers ",
-    " lms ",
-    " course ",
-    " courses ",
-    " education ",
-    " educational ",
-    " learning ",
-    " flashcard ",
-    " flashcards ",
-    " language ",
-    " languages ",
-    " quran ",
-    " arabic ",
-    " urdu ",
-    " french ",
-    " coach ",
-    " coaches ",
-    " coaching ",
-    " mentor ",
-    " mentoring ",
-    " freelance ",
-    " freelancer ",
-    " freelancers ",
-    " invoice ",
-    " invoices ",
-    " invoicing ",
-    " billing ",
-    " client portal ",
-    " crm ",
-    " proposal ",
-    " proposals ",
-    " contract ",
-    " contracts ",
-    " writing ",
-    " writer ",
-    " writers ",
-    " copywriting ",
-    " editor ",
-    " editing ",
-    " translation ",
-    " translator ",
-    " localization ",
-    " booking ",
-    " scheduling ",
-    " appointment ",
-    " calendar ",
-    " saas "
-  ];
-
-  return relevantSaasTerms.some(term => combined.includes(term));
-}
-
-function cleanShowHnTitle(rawTitle: string): string {
-  let t = clean(rawTitle);
-  const prefixes = ["Show HN:", "Launch HN:", "show hn:", "launch hn:"];
-  for (const p of prefixes) {
-    if (t.startsWith(p)) {
-      t = clean(t.slice(p.length));
-      break;
+    if (hasDirectContact) {
+      withDirectExternalContact.push(candidate);
+    } else {
+      withProfileContact.push(candidate);
     }
   }
-  return t;
-}
 
-async function collectSaasFromProductHuntFeed(): Promise<SearchResult[]> {
-  const xml = await fetchXmlText("https://www.producthunt.com/feed");
-  if (!xml) return [];
+  const prioritized = [
+    ...withDirectExternalContact.slice(0, 25),
+    ...withProfileContact.slice(0, 15)
+  ];
 
-  const results: SearchResult[] = [];
-  const seen = new Set<string>();
-  const lower = xml.toLowerCase();
-  let pos = 0;
-
-  while (pos < xml.length) {
-    const entryStart = lower.indexOf("<entry>", pos);
-    if (entryStart === -1) break;
-    const entryEnd = lower.indexOf("</entry>", entryStart);
-    if (entryEnd === -1) break;
-
-    const entry = xml.slice(entryStart, entryEnd + 8);
-    pos = entryEnd + 8;
-
-    const title = extractTagContent(entry, "title");
-    const summary =
-      extractTagContent(entry, "content") || extractTagContent(entry, "summary");
-    const url = extractAtomLink(entry);
-    const author = extractTagContent(entry, "name") || "Product Hunt Maker";
-    const publishedAt =
-      extractTagContent(entry, "published") || extractTagContent(entry, "updated");
-
-    if (!title || !url || isParkedOrJunkUrl(url)) continue;
-    if (!isRelevantNicheSaas(title, summary, url)) continue;
-
-    const key = url.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    results.push({
-      title: `${title}${summary ? ` — ${summary.slice(0, 90)}` : ""}`,
-      link: url,
-      sourceUrl: url,
-      contactUrl: url,
-      author,
-      country: "Remote / Global",
-      description: summary || title,
-      snippet: summary || title,
-      publishedAt,
-      source: "Product Hunt SaaS",
-      sourceType: "producthunt-feed",
-      forceLeadType: "SaaS"
-    });
-  }
-
-  return results.slice(0, 15);
-}
-
-async function collectSaasToolsFromHackerNews(): Promise<SearchResult[]> {
-  const seen = new Set<string>();
-  const results: SearchResult[] = [];
-
-  const batches = await Promise.all(
-    SAAS_NICHE_QUERIES.map(async q => {
-      try {
-        const url =
-          `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}` +
-          `&tags=show_hn&hitsPerPage=15`;
-        const data = await fetchJson(url);
-        return Array.isArray(data?.hits)
-          ? (data.hits as Array<Record<string, unknown>>)
-          : [];
-      } catch {
-        return [];
+  const verified: SearchResult[] = [];
+  await Promise.all(
+    prioritized.map(async item => {
+      if (item.email) {
+        verified.push(item);
+        return;
+      }
+      if ((item.contactUrl || "").includes("bsky.app/profile/")) {
+        verified.push(item);
+        return;
+      }
+      const ok = await isUrlReachableAndActive(item.contactUrl || item.link);
+      if (ok) {
+        verified.push(item);
+      } else if (item.sourceUrl) {
+        verified.push({
+          ...item,
+          contactUrl: item.sourceUrl,
+          link: item.sourceUrl
+        });
       }
     })
   );
 
-  for (const hit of batches.flat()) {
-    const rawTitle = clean(hit?.title || "");
-    const title = cleanShowHnTitle(rawTitle);
-    const storyText = stripAllTags(String(hit?.story_text || ""));
-    const url = cleanUrl(String(hit?.url || ""));
-    const author = clean(hit?.author || "HN Founder");
-    const createdAt = clean(hit?.created_at || "");
-
-    if (!title || !url || isParkedOrJunkUrl(url)) continue;
-    if (isSocialOrArticleNoise(title, url)) continue;
-    if (!isRelevantNicheSaas(title, storyText, url)) continue;
-
-    const key = url.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    const desc = storyText ? `${title} — ${storyText}` : title;
-
-    results.push({
-      title,
-      link: url,
-      sourceUrl: url,
-      contactUrl: url,
-      author,
-      country: "Remote / Global",
-      description: desc,
-      snippet: desc,
-      publishedAt: createdAt,
-      source: "Show HN SaaS",
-      sourceType: "show-hn-saas",
-      forceLeadType: "SaaS"
-    });
-  }
-
-  const phResults = await collectSaasFromProductHuntFeed();
-  for (const item of phResults) {
-    const key = (item.sourceUrl || item.link).toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      results.push(item);
+  const mastoProfiles = await collectMastodonPeopleProfiles(role, sourceName);
+  for (const mp of mastoProfiles) {
+    const k = (mp.email || mp.contactUrl || mp.sourceUrl || "").toLowerCase();
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      verified.push(mp);
     }
   }
 
-  return results.slice(0, 25);
+  return verified.slice(0, 40);
 }
 
 async function collectAllSources(): Promise<{
@@ -1558,20 +1584,19 @@ async function collectAllSources(): Promise<{
     { name: "Demand Coaches", fn: collectDemandCoaches },
     { name: "Demand Translation Writing Legal", fn: collectDemandFreelancers },
     {
-      name: "Supply Teachers",
-      fn: () => collectSupplyProfilesFromBluesky("teacher", "Supply Teachers")
+      name: "People Teachers",
+      fn: () => collectBlueskySubjectAndFreelanceLeads("teacher", "People Teachers")
     },
     {
-      name: "Supply Coaches",
-      fn: () => collectSupplyProfilesFromBluesky("coach", "Supply Coaches")
+      name: "People Coaches",
+      fn: () => collectBlueskySubjectAndFreelanceLeads("coach", "People Coaches")
     },
     {
-      name: "Supply Freelancers",
+      name: "People Freelancers",
       fn: () =>
-        collectSupplyProfilesFromBluesky("freelancer", "Supply Freelancers")
-    },
-    { name: "SaaS Tools", fn: collectSaasToolsFromHackerNews }
-  ];
+        collectBlueskySubjectAndFreelanceLeads("freelancer", "People Freelancers")
+    }
+   ];
 
   const settled = await Promise.allSettled(tasks.map(t => t.fn()));
   const allResults: SearchResult[] = [];
@@ -1596,9 +1621,9 @@ function classifyLeadType(item: SearchResult): LeadType {
     return "Demand";
   }
   if (item.sourceType === "social-profile" || item.saasRole) {
-    return "Supply";
+    return "SaaS";
   }
-  return "SaaS";
+  return "Supply";
 }
 
 function processCollectedResults(results: SearchResult[]): ProcessedLead[] {
