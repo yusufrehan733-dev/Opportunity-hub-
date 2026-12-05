@@ -160,7 +160,7 @@ function quickTag(text: string, fallbackTopic: string): { skill: string; niche: 
     return { skill: "Creative & Digital", niche: "Digital & Creative Skills" };
   }
   return { skill: fallbackTopic || "Teaching & Freelance", niche: "Online Teaching" };
-            }
+}
 async function fetchDemandLeads(
   nowIso: string,
   diagnostics: SourceDiag[]
@@ -264,7 +264,7 @@ async function fetchDemandLeads(
   });
 
   return leads;
-        }
+  }
 async function fetchSupplyLeads(
   nowIso: string,
   diagnostics: SourceDiag[]
@@ -321,7 +321,7 @@ async function fetchSupplyLeads(
   });
 
   return leads;
-        }
+                            }
 async function fetchSaasLeads(
   nowIso: string,
   diagnostics: SourceDiag[]
@@ -347,10 +347,15 @@ async function fetchSaasLeads(
     for (const r of rows) {
       const u = r.user;
       if (!u) continue;
-      const combined = cleanText(`${u.name ?? ""} ${u.username ?? ""} ${r.title ?? ""} ${r.description ?? ""}`);
+      const combined = cleanText(
+        `${u.name ?? ""} ${u.username ?? ""} ${r.title ?? ""} ${r.description ?? ""}`
+      );
       if (!combined || SPAM_OR_VOLUNTEER_RX.test(combined)) continue;
 
-      const profileUrl = findUrl(combined, u.website_url || (u.username ? `https://dev.to/${u.username}` : r.url || ""));
+      const profileUrl = findUrl(
+        combined,
+        u.website_url || (u.username ? `https://dev.to/${u.username}` : r.url || "")
+      );
       const handle = u.username ? `@${u.username}` : "";
       const key = `${handle}|${profileUrl}`.toLowerCase();
       if (!key || seen.has(key)) continue;
@@ -380,16 +385,31 @@ async function fetchSaasLeads(
   });
 
   return leads;
-}
+      }
 function dedupeByKey(items: RawLeadItem[]): RawLeadItem[] {
-  const map = new Map<string, RawLeadItem>();
+  const seenContactUrls = new Set<string>();
+  const seenSourceUrls = new Set<string>();
+  const seenSourceTitles = new Set<string>();
+  const out: RawLeadItem[] = [];
+
   for (const item of items) {
-    const key = `${item.leadType}|${item.sourceUrl.toLowerCase()}|${item.title.toLowerCase()}`;
-    if (!map.has(key)) {
-      map.set(key, item);
-    }
+    const contactKey = item.contactUrl.trim().toLowerCase();
+    const sourceUrlKey = item.sourceUrl.trim().toLowerCase();
+    const sourceTitleKey = `${item.source.trim().toLowerCase()}|${item.title
+      .trim()
+      .toLowerCase()}`;
+
+    if (contactKey && seenContactUrls.has(contactKey)) continue;
+    if (sourceUrlKey && seenSourceUrls.has(sourceUrlKey)) continue;
+    if (seenSourceTitles.has(sourceTitleKey)) continue;
+
+    if (contactKey) seenContactUrls.add(contactKey);
+    if (sourceUrlKey) seenSourceUrls.add(sourceUrlKey);
+    seenSourceTitles.add(sourceTitleKey);
+    out.push(item);
   }
-  return Array.from(map.values()).slice(0, MAX_LEADS_PER_RUN);
+
+  return out.slice(0, MAX_LEADS_PER_RUN);
 }
 
 export default async function handler(
@@ -419,6 +439,7 @@ export default async function handler(
     }
 
     const rowsToInsert = merged.map((item) => ({
+      external_id: `${item.leadType}:${item.source}:${item.sourceUrl}`.slice(0, 240),
       lead_type: item.leadType,
       title: item.title,
       description: item.description,
@@ -439,12 +460,25 @@ export default async function handler(
       }
     }));
 
+    let savedCount = 0;
+
     if (rowsToInsert.length > 0) {
       const supabase = getSupabase();
-      const { error } = await supabase
-        .from("leads")
-        .upsert(rowsToInsert, { onConflict: "source_url" });
-      if (error) {
+
+      for (const row of rowsToInsert) {
+        const { error } = await supabase
+          .from("leads")
+          .upsert(row, { onConflict: "external_id" });
+
+        if (!error) {
+          savedCount += 1;
+          continue;
+        }
+
+        if (error.code === "23505" || /duplicate key/i.test(error.message)) {
+          continue;
+        }
+
         throw new Error(`Supabase upsert error: ${error.message}`);
       }
     }
@@ -452,7 +486,7 @@ export default async function handler(
     res.status(200).json({
       ok: true,
       fetchedAt: nowIso,
-      insertedCount: rowsToInsert.length,
+      insertedCount: savedCount,
       byType,
       diagnostics,
       leads: rowsToInsert
@@ -461,4 +495,4 @@ export default async function handler(
     const message = err instanceof Error ? err.message : "Unknown error";
     res.status(500).json({ ok: false, error: message, diagnostics });
   }
-        }
+      }
