@@ -2,7 +2,6 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 
 type LeadType = "Demand" | "Supply" | "SaaS";
-type SaasRole = "teacher" | "freelancer" | "coach";
 
 interface SearchResult {
   title: string;
@@ -13,14 +12,13 @@ interface SearchResult {
   author?: string;
   authorHandle?: string;
   authorBio?: string;
-  country?: string;
   description?: string;
   snippet?: string;
+  country?: string;
   source: string;
   sourceType?: string;
   searchQuery?: string;
   publishedAt?: string;
-  saasRole?: SaasRole;
   forceLeadType?: LeadType;
 }
 
@@ -36,195 +34,89 @@ interface ProcessedLead {
   source: string;
   source_url: string;
   published_at: string;
-  status: string;
+  status: "new";
   tags: string[];
   raw_data: Record<string, string>;
 }
 
-const REQUEST_TIMEOUT_MS = 9000;
-const MAX_RESULTS_PER_SOURCE = 45;
-const MAX_INSERT_PER_RUN = 180;
+interface SourceDiagnostic {
+  source: string;
+  leadType: LeadType;
+  endpoint: string;
+  httpStatus: number | "timeout_or_network_error";
+  rawCount: number;
+  keptCount: number;
+}
+
+const REQUEST_TIMEOUT_MS = 7000;
 const MAX_DEMAND_AGE_MS = 72 * 60 * 60 * 1000;
+const MAX_INSERT_PER_RUN = 150;
+const BATCH_CONCURRENCY = 5;
 
 const USER_AGENT =
-  "Mozilla/5.0 (compatible; OpportunityHubBot/1.0; +https://opportunity-hub-umber.vercel.app)";
+  "Mozilla/5.0 (compatible; OpportunityHubFetcher/2.0; +https://opportunity-hub-umber.vercel.app)";
 
-const DEMAND_TEACHER_QUERIES = [
-  "looking for an arabic tutor",
-  "looking for arabic tutor",
-  "need an arabic teacher",
-  "need arabic tutor",
-  "looking for quran tutor",
-  "need quran teacher",
-  "looking for tafseer teacher",
-  "looking for tajweed teacher",
-  "looking for sharia tutor",
-  "need help with sharia",
-  "looking for usul al-din",
-  "usul al din teacher",
-  "looking for law tutor",
-  "need a law tutor",
-  "looking for sociology tutor",
-  "need a sociology tutor",
-  "looking for psychology tutor",
-  "need a psychology tutor",
-  "looking for anthropology tutor",
-  "need an anthropology tutor",
-  "looking for world history tutor",
-  "need a history tutor",
-  "looking for geography tutor",
-  "need a geography tutor",
-  "looking for a math tutor",
-  "need a math tutor",
-  "looking for an english tutor",
-  "need an english tutor",
-  "looking for urdu tutor",
-  "looking for french tutor",
-  "looking for french teacher",
-  "private lessons french",
-  "looking for a tutor",
-  "need a tutor",
-  "anyone know a good tutor",
-  "recommendations for a tutor"
+const COUNTRY_PATTERNS: Array<{ country: string; rx: RegExp }> = [
+  { country: "United States", rx: /\b(united states|usa|u\.s\.a\.?|new york|california|texas|florida|chicago|seattle)\b/i },
+  { country: "Canada", rx: /\b(canada|toronto|vancouver|montreal|ottawa|calgary)\b/i },
+  { country: "United Kingdom", rx: /\b(united kingdom|uk|u\.k\.|england|london|manchester|birmingham)\b/i },
+  { country: "United Arab Emirates", rx: /\b(united arab emirates|uae|dubai|abu dhabi|sharjah)\b/i },
+  { country: "Saudi Arabia", rx: /\b(saudi arabia|ksa|riyadh|jeddah|makkah|madinah)\b/i },
+  { country: "Qatar", rx: /\b(qatar|doha)\b/i },
+  { country: "Kuwait", rx: /\b(kuwait)\b/i },
+  { country: "Oman", rx: /\b(oman|muscat)\b/i },
+  { country: "Bahrain", rx: /\b(bahrain|manama)\b/i },
+  { country: "Australia", rx: /\b(australia|sydney|melbourne|brisbane|perth)\b/i },
+  { country: "Pakistan", rx: /\b(pakistan|islamabad|rawalpindi|lahore|karachi)\b/i },
+  { country: "India", rx: /\b(india|delhi|mumbai|bangalore|bengaluru|hyderabad)\b/i },
+  { country: "Bangladesh", rx: /\b(bangladesh|dhaka)\b/i },
+  { country: "Sweden", rx: /\b(sweden|stockholm)\b/i },
+  { country: "Norway", rx: /\b(norway|oslo)\b/i },
+  { country: "Denmark", rx: /\b(denmark|copenhagen)\b/i },
+  { country: "Finland", rx: /\b(finland|helsinki)\b/i },
+  { country: "Germany", rx: /\b(germany|berlin|munich)\b/i },
+  { country: "France", rx: /\b(france|paris|lyon)\b/i },
+  { country: "Turkey", rx: /\b(turkey|türkiye|istanbul|ankara)\b/i },
+  { country: "Egypt", rx: /\b(egypt|cairo)\b/i },
+  { country: "Malaysia", rx: /\b(malaysia|kuala lumpur)\b/i }
 ];
 
-const DEMAND_COACH_QUERIES = [
-  "looking for a career coach",
-  "looking for business coach",
-  "looking for a life coach",
-  "looking for executive coach",
-  "looking for academic coach",
-  "looking for writing coach",
-  "need a coach"
+const NICHE_QUERIES = [
+  "arabic tutor teacher",
+  "quran tajweed tafseer hadith teacher",
+  "sharia law fiqh usul al-din",
+  "english french punjabi urdu tutor",
+  "math physics chemistry biology sociology psychology",
+  "history geography kids painting cooking writing",
+  "wordpress web design graphic designer it",
+  "life coach career coach business coach"
 ];
 
-const DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES = [
-  "looking for a translator",
-  "need arabic translation",
-  "need english to arabic",
-  "need arabic to english",
-  "need urdu translation",
-  "need french translation",
-  "looking for a freelance writer",
-  "need a freelance writer",
-  "need a content writer",
-  "need a copywriter",
-  "looking for an editor",
-  "looking for a proofreader",
-  "need legal writing",
-  "need contract review"
-];
+const UNPAID_OR_SPAM_RX =
+  /\b(volunteer|volunteers|unpaid|pro\s*bono|free\s+(tutoring|lessons|translation|editing|work)|\$0|how to make money|passive income|get rich|side hustle guide|top \d+ (ways|tools|websites) to earn)\b/i;
 
-const SAAS_ACTOR_QUERIES = [
-  "arabic teacher tutor",
-  "quran tajweed teacher",
-  "french english urdu tutor",
-  "career business life coach",
-  "freelance translator editor writer"
-];
+const ARTICLE_GUIDE_RX =
+  /\b(ultimate guide|step-by-step guide|beginner'?s? guide|complete guide|what is\b|history of\b|tutorial:|how to start a blog|how to become a)\b/i;
+
+const DEMAND_ASK_RX =
+  /\b(looking for|need a|need an|seeking|hiring|anyone know a|recommend a|want to hire|searching for)\b.{0,90}\b(tutor|teacher|coach|translator|writer|editor|designer|developer|instructor|mentor|lessons?|session)\b/i;
+
+const SUPPLY_ORG_RX =
+  /\b(academy|school|college|university|institute|center|centre|agency|studio|company|hiring|vacancy|job opening|instructor needed|teacher needed|coach needed|writer needed)\b/i;
+
+const PRACTITIONER_PROFILE_RX =
+  /\b(teacher|tutor|coach|translator|writer|editor|designer|developer|instructor|mentor|freelancer|consultant)\b/i;
 
 function getSupabaseClient() {
-  const supabaseUrl =
-    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
   }
-
   return createClient(supabaseUrl, serviceRoleKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false
-    }
+    auth: { autoRefreshToken: false, persistSession: false }
   });
 }
-const BLOCKED_HANDLES_AND_DOMAINS: RegExp[] = [
-  /\bthemerl\.bsky\.social\b/i,
-  /\bmerl\.reading\.ac\.uk\b/i,
-  /\bpublicdomainrev\.bsky\.social\b/i,
-  /\bpublicdomainreview\.org\b/i,
-  /\btheonion\.com\b/i,
-  /\bglobaltetrahedron\.bsky\.social\b/i,
-  /\bsafety\.bsky\.app\b/i,
-  /\bbsky\.app\b/i,
-  /\b@?language_garage\b/i,
-  /\bthelanguagegarage\.com\b/i,
-  /\bdocs\.xfce\.org\b/i,
-  /\bwhynoai\.info\b/i,
-  /\bdeparturemono\.com\b/i,
-  /\bcnn\.com\b/i,
-  /\bturbovote\.org\b/i,
-  /\bccianet\.org\b/i
-];
-
-const INSTITUTIONAL_BIO_PATTERNS: RegExp[] = [
-  /\b(museum|online journal|not-for-profit|non-?profit|prints shop|news source|trust and safety|official account|moderation team)\b/i
-];
-
-const VOLUNTEER_OR_UNPAID_PATTERNS: RegExp[] = [
-  /\bvolunteers?\b/i,
-  /\blooking for volunteers\b/i,
-  /\balways looking for volunteers\b/i,
-  /\bunpaid\b/i,
-  /\bpro\s*bono\b/i,
-  /\bfree\s+(help|translation|review|editing|tutoring)\b/i,
-  /\b\$0\b/i
-];
-
-const OPENSOURCE_LOCALIZATION_PATTERNS: RegExp[] = [
-  /\bxfce\b.*\btranslat/i,
-  /\bxfce4-panel\b/i,
-  /#(translation|localisation|localization|noai)\b/i,
-  /\bneed someone fluent in the language to review\b/i,
-  /\bshared with a .* friend\b/i
-];
-
-const FONT_AND_TECH_ADVICE_PATTERNS: RegExp[] = [
-  /#(font|monospaced|monospacedfont|terminus|ttf|otf|terminal|editor|cleanvisuals)\b/i,
-  /\b(departure mono|qbasic|bitmap font|glyph shape|monospaced)\b/i,
-  /\blooking for #?recommendations?\b.*\b(font|theme|editor|terminal|ide|linux|distro)\b/i
-];
-
-const VOCAB_AND_LESSON_PATTERNS: RegExp[] = [
-  /#(learnfrench|frenchvocabulary)\b/i,
-  /\bhow to talk about\b/i,
-  /\bvisit .* to learn more\b/i,
-  /\bmaster (basic|intermediate|advanced) .* vocabulary\b/i
-];
-
-const HUMOR_AND_MEME_PATTERNS: RegExp[] = [
-  /\bneed a laugh\b/i,
-  /\blick the science\b/i,
-  /\bhilarious\b/i,
-  /\bomfg\b/i,
-  /\bscreenshot from tumbl/i,
-  /\bamerica['’]s finest news source\b/i
-];
-
-const NEWS_POLITICS_CRIME_PATTERNS: RegExp[] = [
-  /#(scotus|firingsquad|deathpenalty|nidalhasan|forthood|shooting|violence|unitedstates)\b/i,
-  /\b(execution|firing squad|supreme court appeal|gunman|reschedules .* execution)\b/i,
-  /\bseeking to (pause|overturn|block|halt|appeal|dismiss)\b/i,
-  /\b(midterm elections?|age assurance law|phishing attack|community guidelines)\b/i
-];
-
-const INSTITUTIONAL_EVENT_AND_PROMO_PATTERNS: RegExp[] = [
-  /#(givingtuesday|onthisday|otd|pdin2027|caturday|sundayreads|longreads)\b/i,
-  /\b(end-of-year fundraiser|donate chosen gifts|secret santa scheme|call for papers|symposium|submissions welcome|online shop|framed prints|t-shirts and mugs|cyber monday sale)\b/i,
-  /\babsolute units podcast\b/i
-];
-
-const DEMAND_CLIENT_INTENT_PATTERNS: RegExp[] = [
-  /\b(looking for|we're looking for|we are looking for|searching for|need|hiring|seeking|anyone know a good|recommendations for a)\b.{0,80}\b(editor|editors|teacher|teachers|tutor|tutors|coach|coaches|translator|translators|writer|writers|copywriter|proofreader|instructor|mentor|lessons?|session|sessions|contract review|legal writing)\b/i,
-  /\b(private lessons?|one-on-one|1-on-1|developmental editing|copy editing)\b/i,
-  /\b(i am paying|paying for|paid gig|budget|hourly rate)\b/i
-];
-
-const SELF_PROMO_PROVIDER_PATTERNS: RegExp[] = [
-  /\b(i am a|i'm a|we are)\s+(certified\s+|experienced\s+|native\s+)?(teacher|tutor|coach|translator|editor|writer)\b/i,
-  /\b(book a trial|dm me for lessons|offering lessons|accepting new students)\b/i
-];
 
 function stripHtml(raw: string): string {
   return raw
@@ -238,594 +130,476 @@ function stripHtml(raw: string): string {
     .trim();
 }
 
-async function fetchJsonWithTimeout<T>(url: string, headers: Record<string, string> = {}): Promise<T | null> {
+function extractEmail(text: string): string {
+  const m = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return m ? m[0].trim() : "";
+}
+
+function extractUrls(text: string): string[] {
+  return (text.match(/https?:\/\/[^\s)>\]"']+/gi) ?? []).map((u) =>
+    u.replace(/[.,;]+$/, "")
+  );
+}
+
+function extractContactUrl(text: string, fallbackUrl: string): string {
+  const urls = extractUrls(text);
+  const direct = urls.find((u) =>
+    /calendly|cal\.com|tidycal|acuity|mailto:|forms\.gle|typeform|linkedin|github|linktr\.ee|portfolio/i.test(
+      u
+    )
+  );
+  return direct || urls[0] || fallbackUrl.trim();
+}
+
+function detectCountry(text: string): string {
+  for (const item of COUNTRY_PATTERNS) {
+    if (item.rx.test(text)) return item.country;
+  }
+  return "Global / Remote";
+}
+
+function isFreshTimestamp(isoOrEpoch?: string | number, nowMs = Date.now()): boolean {
+  if (!isoOrEpoch) return false;
+  const ts =
+    typeof isoOrEpoch === "number" ? isoOrEpoch * 1000 : Date.parse(isoOrEpoch);
+  if (Number.isNaN(ts)) return false;
+  const age = nowMs - ts;
+  return age >= -5 * 60 * 1000 && age <= MAX_DEMAND_AGE_MS;
+}
+
+function hasReachableContact(item: SearchResult): boolean {
+  const text = `${item.description ?? ""} ${item.snippet ?? ""}`;
+  const email = (item.email || extractEmail(text)).trim();
+  const url = (item.contactUrl || item.sourceUrl || item.link || "").trim();
+  const handle = (item.authorHandle ?? "").trim();
+  return Boolean(email || /^https?:\/\//i.test(url) || handle.startsWith("@"));
+}
+
+function isCommonNoise(text: string): boolean {
+  return UNPAID_OR_SPAM_RX.test(text) || ARTICLE_GUIDE_RX.test(text);
+}
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let idx = 0;
+
+  async function next(): Promise<void> {
+    while (idx < items.length) {
+      const current = idx++;
+      out[current] = await worker(items[current]);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => next());
+  await Promise.all(workers);
+  return out;
+}
+
+async function fetchJsonTracked<T>(
+  source: string,
+  leadType: LeadType,
+  url: string,
+  diagnostics: SourceDiagnostic[]
+): Promise<{ data: T | null; diagIndex: number }> {
+  const diagIndex = diagnostics.length;
+  diagnostics.push({
+    source,
+    leadType,
+    endpoint: url,
+    httpStatus: "timeout_or_network_error",
+    rawCount: 0,
+    keptCount: 0
+  });
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
   try {
     const res = await fetch(url, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": USER_AGENT,
-        ...headers
-      },
+      headers: { Accept: "application/json", "User-Agent": USER_AGENT },
       signal: controller.signal
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
+    diagnostics[diagIndex].httpStatus = res.status;
+    if (!res.ok) return { data: null, diagIndex };
+    const json = (await res.json()) as T;
+    return { data: json, diagIndex };
   } catch {
-    return null;
+    diagnostics[diagIndex].httpStatus = "timeout_or_network_error";
+    return { data: null, diagIndex };
   } finally {
     clearTimeout(timer);
   }
 }
 
-function extractEmail(text: string): string {
-  const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-  return match ? match[0] : "";
-}
+function classifySkillAndNiche(text: string): {
+  skill: string;
+  niche: string;
+  tags: string[];
+} {
+  const l = text.toLowerCase();
 
-function extractUrls(text: string): string[] {
-  return text.match(/https?:\/\/[^\s)>\]"']+/gi) ?? [];
-}
-
-function extractContactUrl(text: string, fallbackUrl: string): string {
-  const urls = extractUrls(text);
-  const booking = urls.find((u) =>
-    /calendly|cal\.com|book|tidycal|acuity|ko-fi|buymeacoffee|linktr\.ee/i.test(u)
-  );
-  return booking || urls[0] || fallbackUrl;
-}
-
-function extractBudgetOrRate(text: string): string {
-  const match = text.match(/(\$\s?\d+(?:\s?[-–]\s?\$?\d+)?(?:\s?\/?\s?(?:hr|hour|word|page|month|session))?)/i);
-  return match ? match[1].trim() : "Negotiable / Not specified";
-}
-
-function isFreshDemandTimestamp(publishedAtIso?: string, nowMs = Date.now()): boolean {
-  if (!publishedAtIso) return false;
-  const ts = Date.parse(publishedAtIso);
-  if (Number.isNaN(ts)) return false;
-  const ageMs = nowMs - ts;
-  return ageMs >= -5 * 60 * 1000 && ageMs <= MAX_DEMAND_AGE_MS;
-}
-
-function isValidDemandResult(item: SearchResult, nowMs = Date.now()): boolean {
-  if (!isFreshDemandTimestamp(item.publishedAt, nowMs)) {
-    return false;
+  if (/\b(tajweed|qur'?an|hifz)\b/.test(l)) {
+    return { skill: "Tajweed & Quran", niche: "Islamic Sciences", tags: ["quran", "tajweed"] };
+  }
+  if (/\b(tafseer|tafsir)\b/.test(l)) {
+    return { skill: "Tafseer", niche: "Islamic Sciences", tags: ["tafseer", "islamic-studies"] };
+  }
+  if (/\b(hadith|hadees)\b/.test(l)) {
+    return { skill: "Hadith", niche: "Islamic Sciences", tags: ["hadith", "islamic-studies"] };
+  }
+  if (/\b(sharia|shariah|fiqh|usul al-?din|islamic law)\b/.test(l)) {
+    return { skill: "Sharia & Usul al-Din", niche: "Islamic Sciences", tags: ["sharia", "usul-al-din", "fiqh"] };
+  }
+  if (/\b(arabic|fus-?ha)\b/.test(l)) {
+    return { skill: "Arabic", niche: "Spoken Languages", tags: ["arabic", "language"] };
+  }
+  if (/\b(french|fran[cç]ais)\b/.test(l)) {
+    return { skill: "French", niche: "Spoken Languages", tags: ["french", "language"] };
+  }
+  if (/\b(punjabi)\b/.test(l)) {
+    return { skill: "Punjabi", niche: "Spoken Languages", tags: ["punjabi", "language"] };
+  }
+  if (/\b(urdu)\b/.test(l)) {
+    return { skill: "Urdu", niche: "Spoken Languages", tags: ["urdu", "language"] };
+  }
+  if (/\b(english|ielts|toefl)\b/.test(l)) {
+    return { skill: "English", niche: "Spoken Languages", tags: ["english", "language"] };
+  }
+  if (/\b(business coach|business coaching)\b/.test(l)) {
+    return { skill: "Business Coaching", niche: "Professional Coaching", tags: ["coaching", "business"] };
+  }
+  if (/\b(career coach|career coaching)\b/.test(l)) {
+    return { skill: "Career Coaching", niche: "Professional Coaching", tags: ["coaching", "career"] };
+  }
+  if (/\b(life coach|life coaching|coach|coaching)\b/.test(l)) {
+    return { skill: "Life Coaching", niche: "Professional Coaching", tags: ["coaching", "life"] };
+  }
+  if (/\b(wordpress|web design|ui\/?ux)\b/.test(l)) {
+    return { skill: "WordPress & Web Design", niche: "Digital Skills", tags: ["wordpress", "web-design"] };
+  }
+  if (/\b(virtual designer|graphic design|canva)\b/.test(l)) {
+    return { skill: "Virtual Designer", niche: "Digital Skills", tags: ["design", "digital-skills"] };
+  }
+  if (/\b(it support|helpdesk|cybersecurity|devops|software|python|javascript)\b/.test(l)) {
+    return { skill: "IT & Tech", niche: "Digital Skills", tags: ["it", "tech"] };
+  }
+  if (/\b(painting|acrylic|canvas|drawing|art)\b/.test(l)) {
+    return { skill: "Canvas Painting", niche: "Creative Skills", tags: ["painting", "art"] };
+  }
+  if (/\b(cooking|baking|culinary|recipe)\b/.test(l)) {
+    return { skill: "Cooking", niche: "Creative Skills", tags: ["cooking", "culinary"] };
+  }
+  if (/\b(writing|copywriter|editor|proofread|translat)\b/.test(l)) {
+    return { skill: "Writing & Translation", niche: "Online Services", tags: ["writing", "translation"] };
+  }
+  if (/\b(kids|children|montessori|phonics)\b/.test(l)) {
+    return { skill: "Children Learning", niche: "Online Teaching", tags: ["kids", "teaching"] };
+  }
+  if (/\b(math|mathematics|physics|chemistry|biology|sociology|psychology|history|geography)\b/.test(l)) {
+    return { skill: "Academic Tutoring", niche: "Science & Academics", tags: ["academics", "tutoring"] };
   }
 
-  const combined = `${item.title} ${item.description ?? ""} ${item.snippet ?? ""}`.trim();
-  if (!combined) return false;
-
-  const identityBlob = `${item.author ?? ""} ${item.authorHandle ?? ""} ${item.link} ${item.sourceUrl ?? ""} ${combined}`;
-  if (BLOCKED_HANDLES_AND_DOMAINS.some((rx) => rx.test(identityBlob))) {
-    return false;
-  }
-
-  const bio = item.authorBio ?? "";
-  if (bio && INSTITUTIONAL_BIO_PATTERNS.some((rx) => rx.test(bio))) {
-    return false;
-  }
-
-  const hashtagCount = (combined.match(/#[a-z0-9_]+/gi) ?? []).length;
-  if (hashtagCount >= 6) {
-    return false;
-  }
-
-  const noiseGroups = [
-    VOLUNTEER_OR_UNPAID_PATTERNS,
-    OPENSOURCE_LOCALIZATION_PATTERNS,
-    FONT_AND_TECH_ADVICE_PATTERNS,
-    VOCAB_AND_LESSON_PATTERNS,
-    HUMOR_AND_MEME_PATTERNS,
-    NEWS_POLITICS_CRIME_PATTERNS,
-    INSTITUTIONAL_EVENT_AND_PROMO_PATTERNS
-  ];
-
-  for (const group of noiseGroups) {
-    if (group.some((rx) => rx.test(combined))) {
-      return false;
-    }
-  }
-
-  if (SELF_PROMO_PROVIDER_PATTERNS.some((rx) => rx.test(combined))) {
-    return false;
-  }
-
-  return DEMAND_CLIENT_INTENT_PATTERNS.some((rx) => rx.test(combined));
-}
-
-function classifySkillAndNiche(text: string): { skill: string; niche: string; tags: string[] } {
-  const lower = text.toLowerCase();
-
-  if (/\b(quran|qur'an|tajweed|tafseer|sharia|shariah|usul al-din|usul al din|fiqh|aqidah)\b/.test(lower)) {
-    return { skill: "Quran & Islamic Studies", niche: "Education / Tutoring", tags: ["quran", "sharia", "tutor"] };
-  }
-  if (/\b(arabic|fus-ha|fusha)\b/.test(lower)) {
-    return { skill: "Arabic Language", niche: "Language Tutoring", tags: ["arabic", "language", "tutor"] };
-  }
-  if (/\b(french|fran[cç]ais|guadeloupe)\b/.test(lower)) {
-    return { skill: "French Language", niche: "Language Tutoring", tags: ["french", "language", "tutor"] };
-  }
-  if (/\b(urdu)\b/.test(lower)) {
-    return { skill: "Urdu Language", niche: "Language Tutoring", tags: ["urdu", "language", "tutor"] };
-  }
-  if (/\b(english|ielts|toefl)\b/.test(lower)) {
-    return { skill: "English Language", niche: "Language Tutoring", tags: ["english", "language", "tutor"] };
-  }
-  if (/\b(math|mathematics|calculus|algebra|statistics)\b/.test(lower)) {
-    return { skill: "Mathematics", niche: "Academic Tutoring", tags: ["math", "academic", "tutor"] };
-  }
-  if (/\b(sociology|psychology|anthropology|social science)\b/.test(lower)) {
-    return { skill: "Social Sciences", niche: "Academic Tutoring", tags: ["social-sciences", "tutor"] };
-  }
-  if (/\b(history|geography|humanities|philosophy|literature)\b/.test(lower)) {
-    return { skill: "Humanities", niche: "Academic Tutoring", tags: ["humanities", "tutor"] };
-  }
-  if (/\b(law|legal writing|contract review)\b/.test(lower)) {
-    return { skill: "Legal & Contract Writing", niche: "Legal / Consulting", tags: ["legal", "contracts"] };
-  }
-  if (/\b(coach|coaching|career coach|business coach|life coach|executive coach|academic coach|writing coach)\b/.test(lower)) {
-    return { skill: "Coaching & Mentoring", niche: "Coaching", tags: ["coaching", "mentor"] };
-  }
-  if (/\b(translat|interpreter)\b/.test(lower)) {
-    return { skill: "Translation", niche: "Translation & Localization", tags: ["translation", "language"] };
-  }
-  if (/\b(editor|proofreader|copywriter|content writer|freelance writer|editing)\b/.test(lower)) {
-    return { skill: "Writing & Editing", niche: "Editorial & Content", tags: ["editing", "writing"] };
-  }
-
-  return { skill: "Tutoring & Freelance Services", niche: "Education & Services", tags: ["tutor", "freelance"] };
-}
-const SAAS_MASTODON_INSTANCES = [
-  "https://mastodon.social",
-  "https://fosstodon.org",
-  "https://mas.to"
-];
-
-const SAAS_BLOCKED_HANDLES: RegExp[] = [
-  /^safety\.bsky\.app$/i,
-  /^bsky\.app$/i,
-  /^theonion\.com$/i
-];
-
-async function fetchBlueskySaasResults(): Promise<SearchResult[]> {
-  const results: SearchResult[] = [];
+  return { skill: "General Teaching & Freelance", niche: "Online Teaching", tags: ["opportunity"] };
+                           }
+async function collectDemandLeads(
+  nowMs: number,
+  diagnostics: SourceDiagnostic[]
+): Promise<SearchResult[]> {
+  const minEpochSec = Math.floor((nowMs - MAX_DEMAND_AGE_MS) / 1000);
+  const items: SearchResult[] = [];
   const seen = new Set<string>();
 
-  for (const query of SAAS_ACTOR_QUERIES) {
-    if (results.length >= MAX_RESULTS_PER_SOURCE) break;
+  await mapWithConcurrency(NICHE_QUERIES, BATCH_CONCURRENCY, async (q) => {
+    const hnUrl = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
+      q
+    )}&tags=(story,comment)&numericFilters=created_at_i>${minEpochSec}&hitsPerPage=15`;
 
-    const url = `https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${encodeURIComponent(
-      query
-    )}&limit=15`;
-    const payload = await fetchJsonWithTimeout<{
-      actors?: Array<{
-        did?: string;
-        handle?: string;
-        displayName?: string;
-        description?: string;
+    const { data: hnData, diagIndex: hnIdx } = await fetchJsonTracked<{
+      hits?: Array<{
+        objectID?: string;
+        title?: string;
+        story_title?: string;
+        comment_text?: string;
+        story_text?: string;
+        url?: string;
+        author?: string;
+        created_at_i?: number;
       }>;
-    }>(url);
+    }>("HN Algolia Demand", "Demand", hnUrl, diagnostics);
 
-    for (const actor of payload?.actors ?? []) {
-      const handle = (actor.handle ?? "").trim();
-      if (!handle || SAAS_BLOCKED_HANDLES.some((rx) => rx.test(handle))) continue;
+    const hnHits = hnData?.hits ?? [];
+    diagnostics[hnIdx].rawCount = hnHits.length;
 
-      const key = `bsky:${actor.did ?? handle}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      const bio = (actor.description ?? "").trim();
-      const profileUrl = `https://bsky.app/profile/${handle}`;
-
-      results.push({
-        title: actor.displayName?.trim() || handle,
-        link: profileUrl,
-        sourceUrl: profileUrl,
-        contactUrl: extractContactUrl(bio, profileUrl),
-        email: extractEmail(bio),
-        author: actor.displayName?.trim() || handle,
-        authorHandle: `@${handle}`,
-        authorBio: bio,
-        description: bio,
-        snippet: bio,
-        source: "Bluesky",
-        sourceType: "actor_profile",
-        searchQuery: query,
-        publishedAt: new Date().toISOString(),
-        forceLeadType: "SaaS"
-      });
-
-      if (results.length >= MAX_RESULTS_PER_SOURCE) break;
-    }
-  }
-
-  return results;
-}
-
-async function fetchMastodonSaasAndSupplyResults(): Promise<SearchResult[]> {
-  const results: SearchResult[] = [];
-  const seen = new Set<string>();
-
-  for (const instance of SAAS_MASTODON_INSTANCES) {
-    for (const query of SAAS_ACTOR_QUERIES) {
-      if (results.length >= MAX_RESULTS_PER_SOURCE) break;
-
-      const endpoint = `${instance}/api/v1/accounts/search?q=${encodeURIComponent(
-        query
-      )}&limit=10`;
-      const accounts = await fetchJsonWithTimeout<
-        Array<{
-          id?: string;
-          acct?: string;
-          username?: string;
-          display_name?: string;
-          note?: string;
-          url?: string;
-        }>
-      >(endpoint);
-
-      for (const acc of accounts ?? []) {
-        const acct = (acc.acct || acc.username || "").trim();
-        if (!acct) continue;
-
-        const key = `masto:${instance}:${acc.id ?? acct}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        const plainNote = stripHtml(acc.note ?? "");
-        const profileUrl = acc.url || `${instance}/@${acct}`;
-        const isSupply = /\b(available for hire|open for work|taking clients|portfolio|freelance)\b/i.test(
-          plainNote
-        );
-
-        results.push({
-          title: acc.display_name?.trim() || acct,
-          link: profileUrl,
-          sourceUrl: profileUrl,
-          contactUrl: extractContactUrl(plainNote, profileUrl),
-          email: extractEmail(plainNote),
-          author: acc.display_name?.trim() || acct,
-          authorHandle: acct.includes("@")
-            ? `@${acct}`
-            : `@${acct}@${new URL(instance).host}`,
-          authorBio: plainNote,
-          description: plainNote,
-          snippet: plainNote,
-          source: "Mastodon",
-          sourceType: "account_profile",
-          searchQuery: query,
-          publishedAt: new Date().toISOString(),
-          forceLeadType: isSupply ? "Supply" : "SaaS"
-        });
-
-        if (results.length >= MAX_RESULTS_PER_SOURCE) break;
-      }
-    }
-  }
-
-  return results;
-}
-const DEMAND_MASTODON_INSTANCES = [
-  "https://mastodon.social",
-  "https://mas.to",
-  "https://kolektiva.social",
-  "https://masto.ai"
-];
-
-function getAllDemandQueries(): string[] {
-  return [
-    ...DEMAND_TEACHER_QUERIES,
-    ...DEMAND_COACH_QUERIES,
-    ...DEMAND_TRANSLATION_WRITING_LEGAL_QUERIES
-  ];
-}
-
-async function fetchMastodonDemandResults(nowMs = Date.now()): Promise<SearchResult[]> {
-  const results: SearchResult[] = [];
-  const seen = new Set<string>();
-  const queries = getAllDemandQueries();
-
-  for (const instance of DEMAND_MASTODON_INSTANCES) {
-    for (const query of queries) {
-      if (results.length >= MAX_RESULTS_PER_SOURCE) break;
-
-      const endpoint = `${instance}/api/v2/search?q=${encodeURIComponent(
-        query
-      )}&type=statuses&limit=15`;
-      const payload = await fetchJsonWithTimeout<{
-        statuses?: Array<{
-          id?: string;
-          uri?: string;
-          url?: string;
-          created_at?: string;
-          content?: string;
-          account?: {
-            acct?: string;
-            username?: string;
-            display_name?: string;
-            note?: string;
-          };
-        }>;
-      }>(endpoint);
-
-      for (const status of payload?.statuses ?? []) {
-        const text = stripHtml(status.content ?? "");
-        const publishedAt = status.created_at ?? "";
-        const author =
-          status.account?.display_name?.trim() ||
-          status.account?.acct ||
-          status.account?.username ||
-          "Unknown";
-        const authorHandle = status.account?.acct || status.account?.username || "";
-        const authorBio = stripHtml(status.account?.note ?? "");
-        const link = status.url || status.uri || instance;
-
-        const candidate: SearchResult = {
-          title: text.slice(0, 110),
-          link,
-          sourceUrl: link,
-          contactUrl: extractContactUrl(text, link),
-          email: extractEmail(text),
-          author,
-          authorHandle: authorHandle.startsWith("@")
-            ? authorHandle
-            : `@${authorHandle}`,
-          authorBio,
-          description: text,
-          snippet: text.slice(0, 240),
-          source: "Mastodon",
-          sourceType: "status_post",
-          searchQuery: query,
-          publishedAt,
-          forceLeadType: "Demand"
-        };
-
-        if (!isValidDemandResult(candidate, nowMs)) continue;
-
-        const key = link || `masto:${status.id ?? text.slice(0, 80)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        results.push(candidate);
-        if (results.length >= MAX_RESULTS_PER_SOURCE) break;
-      }
-    }
-  }
-
-  return results;
-}
-
-async function fetchBlueskyDemandResults(nowMs = Date.now()): Promise<SearchResult[]> {
-  const results: SearchResult[] = [];
-  const seen = new Set<string>();
-  const queries = getAllDemandQueries();
-
-  for (const query of queries) {
-    if (results.length >= MAX_RESULTS_PER_SOURCE) break;
-
-    const endpoint = `https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=${encodeURIComponent(
-      query
-    )}&limit=15`;
-    const payload = await fetchJsonWithTimeout<{
-      posts?: Array<{
-        uri?: string;
-        cid?: string;
-        author?: {
-          handle?: string;
-          displayName?: string;
-          description?: string;
-        };
-        record?: {
-          text?: string;
-          createdAt?: string;
-        };
-      }>;
-    }>(endpoint);
-
-    for (const post of payload?.posts ?? []) {
-      const text = (post.record?.text ?? "").trim();
-      const publishedAt = post.record?.createdAt ?? "";
-      const handle = (post.author?.handle ?? "").trim();
-      const author = post.author?.displayName?.trim() || handle || "Unknown";
-      const rkey = post.uri?.split("/").pop() ?? post.cid ?? "";
-      const link = handle && rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
+    for (const h of hnHits) {
+      const text = stripHtml(h.comment_text || h.story_text || h.title || h.story_title || "");
+      const link =
+        h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "");
+      if (!text || !link || isCommonNoise(text) || !DEMAND_ASK_RX.test(text)) continue;
 
       const candidate: SearchResult = {
-        title: text.slice(0, 110),
+        title: (h.title || h.story_title || text).slice(0, 110),
         link,
         sourceUrl: link,
         contactUrl: extractContactUrl(text, link),
         email: extractEmail(text),
-        author,
-        authorHandle: handle ? `@${handle}` : "",
-        authorBio: post.author?.description ?? "",
+        author: h.author || "Direct Poster",
+        authorHandle: h.author ? `@${h.author}` : "",
         description: text,
-        snippet: text.slice(0, 240),
-        source: "Bluesky",
-        sourceType: "post",
-        searchQuery: query,
-        publishedAt,
+        snippet: text.slice(0, 220),
+        country: detectCountry(text),
+        source: "HN",
+        sourceType: "direct_request",
+        searchQuery: q,
+        publishedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : "",
         forceLeadType: "Demand"
       };
 
-      if (!isValidDemandResult(candidate, nowMs)) continue;
-
-      const key = link || post.uri || `bsky:${text.slice(0, 80)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      results.push(candidate);
-      if (results.length >= MAX_RESULTS_PER_SOURCE) break;
+      if (!isFreshTimestamp(candidate.publishedAt, nowMs) || !hasReachableContact(candidate)) {
+        continue;
+      }
+      if (seen.has(link)) continue;
+      seen.add(link);
+      items.push(candidate);
+      diagnostics[hnIdx].keptCount += 1;
     }
-  }
 
-  return results;
-}
+    const devUrl = `https://dev.to/api/articles/latest?per_page=20&tag=${encodeURIComponent(
+      q.split(" ")[0]
+    )}`;
+    const { data: devData, diagIndex: devIdx } = await fetchJsonTracked<
+      Array<{
+        id?: number;
+        title?: string;
+        description?: string;
+        url?: string;
+        published_at?: string;
+        user?: { name?: string; username?: string; website_url?: string };
+      }>
+    >("DEV.to Demand", "Demand", devUrl, diagnostics);
 
-async function fetchRedditDemandResults(nowMs = Date.now()): Promise<SearchResult[]> {
-  const results: SearchResult[] = [];
-  const seen = new Set<string>();
-  const queries = getAllDemandQueries().slice(0, 14);
+    const devArticles = Array.isArray(devData) ? devData : [];
+    diagnostics[devIdx].rawCount = devArticles.length;
 
-  for (const query of queries) {
-    if (results.length >= MAX_RESULTS_PER_SOURCE) break;
-
-    const endpoint = `https://www.reddit.com/search.json?q=${encodeURIComponent(
-      query
-    )}&sort=new&t=week&limit=15`;
-    const payload = await fetchJsonWithTimeout<{
-      data?: {
-        children?: Array<{
-          data?: {
-            id?: string;
-            title?: string;
-            selftext?: string;
-            author?: string;
-            subreddit?: string;
-            permalink?: string;
-            created_utc?: number;
-          };
-        }>;
-      };
-    }>(endpoint);
-
-    for (const child of payload?.data?.children ?? []) {
-      const post = child.data;
-      if (!post) continue;
-
-      const title = (post.title ?? "").trim();
-      const body = (post.selftext ?? "").trim();
-      const combinedText = `${title} ${body}`.trim();
-      const publishedAt = post.created_utc
-        ? new Date(post.created_utc * 1000).toISOString()
-        : "";
-      const link = post.permalink ? `https://www.reddit.com${post.permalink}` : "";
-      const author = post.author ?? "Unknown";
+    for (const a of devArticles) {
+      const text = `${a.title ?? ""} ${a.description ?? ""}`.trim();
+      const link = a.url || "";
+      if (!text || !link || isCommonNoise(text) || !DEMAND_ASK_RX.test(text)) continue;
 
       const candidate: SearchResult = {
-        title: title || combinedText.slice(0, 110),
+        title: (a.title || text).slice(0, 110),
         link,
         sourceUrl: link,
-        contactUrl: extractContactUrl(combinedText, link),
-        email: extractEmail(combinedText),
-        author,
-        authorHandle: post.subreddit ? `r/${post.subreddit}` : `u/${author}`,
-        description: combinedText,
-        snippet: combinedText.slice(0, 240),
-        source: "Reddit",
-        sourceType: "thread",
-        searchQuery: query,
-        publishedAt,
+        contactUrl: a.user?.website_url || extractContactUrl(text, link),
+        email: extractEmail(text),
+        author: a.user?.name || a.user?.username || "Direct Poster",
+        authorHandle: a.user?.username ? `@${a.user.username}` : "",
+        description: text,
+        snippet: text.slice(0, 220),
+        country: detectCountry(text),
+        source: "DEV.to",
+        sourceType: "direct_request",
+        searchQuery: q,
+        publishedAt: a.published_at || "",
         forceLeadType: "Demand"
       };
 
-      if (!isValidDemandResult(candidate, nowMs)) continue;
-
-      const key = link || `reddit:${post.id ?? combinedText.slice(0, 80)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      results.push(candidate);
-      if (results.length >= MAX_RESULTS_PER_SOURCE) break;
+      if (!isFreshTimestamp(candidate.publishedAt, nowMs) || !hasReachableContact(candidate)) {
+        continue;
+      }
+      if (seen.has(link)) continue;
+      seen.add(link);
+      items.push(candidate);
+      diagnostics[devIdx].keptCount += 1;
     }
-  }
+  });
 
-  return results;
+  return items;
+    }
+async function collectSupplyLeads(
+  nowMs: number,
+  diagnostics: SourceDiagnostic[]
+): Promise<SearchResult[]> {
+  const minEpochSec = Math.floor((nowMs - MAX_DEMAND_AGE_MS) / 1000);
+  const items: SearchResult[] = [];
+  const seen = new Set<string>();
+
+  await mapWithConcurrency(NICHE_QUERIES, BATCH_CONCURRENCY, async (q) => {
+    const url = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
+      `${q} hiring OR academy OR institute OR school`
+    )}&tags=story&numericFilters=created_at_i>${minEpochSec}&hitsPerPage=15`;
+
+    const { data, diagIndex } = await fetchJsonTracked<{
+      hits?: Array<{
+        objectID?: string;
+        title?: string;
+        story_text?: string;
+        url?: string;
+        author?: string;
+        created_at_i?: number;
+      }>;
+    }>("HN Algolia Supply", "Supply", url, diagnostics);
+
+    const hits = data?.hits ?? [];
+    diagnostics[diagIndex].rawCount = hits.length;
+
+    for (const h of hits) {
+      const text = stripHtml(`${h.title ?? ""} ${h.story_text ?? ""}`).trim();
+      const link =
+        h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "");
+      if (!text || !link || isCommonNoise(text) || !SUPPLY_ORG_RX.test(text)) continue;
+
+      const candidate: SearchResult = {
+        title: (h.title || text).slice(0, 110),
+        link,
+        sourceUrl: link,
+        contactUrl: extractContactUrl(text, link),
+        email: extractEmail(text),
+        author: h.author || "Hiring Organization",
+        authorHandle: h.author ? `@${h.author}` : "",
+        description: text,
+        snippet: text.slice(0, 220),
+        country: detectCountry(text),
+        source: "HN Supply",
+        sourceType: "org_opening",
+        searchQuery: q,
+        publishedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : "",
+        forceLeadType: "Supply"
+      };
+
+      if (!isFreshTimestamp(candidate.publishedAt, nowMs) || !hasReachableContact(candidate)) {
+        continue;
+      }
+      if (seen.has(link)) continue;
+      seen.add(link);
+      items.push(candidate);
+      diagnostics[diagIndex].keptCount += 1;
+    }
+  });
+
+  return items;
+}
+async function collectSaasLeads(
+  nowMs: number,
+  diagnostics: SourceDiagnostic[]
+): Promise<SearchResult[]> {
+  const items: SearchResult[] = [];
+  const seen = new Set<string>();
+
+  await mapWithConcurrency(NICHE_QUERIES, BATCH_CONCURRENCY, async (q) => {
+    const url = `https://dev.to/api/articles?per_page=20&tag=${encodeURIComponent(
+      q.split(" ")[0]
+    )}`;
+
+    const { data, diagIndex } = await fetchJsonTracked<
+      Array<{
+        id?: number;
+        title?: string;
+        description?: string;
+        url?: string;
+        published_at?: string;
+        user?: {
+          name?: string;
+          username?: string;
+          website_url?: string;
+        };
+      }>
+    >("DEV.to Practitioner SaaS", "SaaS", url, diagnostics);
+
+    const rows = Array.isArray(data) ? data : [];
+    diagnostics[diagIndex].rawCount = rows.length;
+
+    for (const r of rows) {
+      const u = r.user;
+      if (!u) continue;
+      const profileText = `${u.name ?? ""} ${u.username ?? ""} ${r.title ?? ""} ${r.description ?? ""}`.trim();
+      if (isCommonNoise(profileText) || !PRACTITIONER_PROFILE_RX.test(profileText)) continue;
+
+      const profileUrl = u.website_url || (u.username ? `https://dev.to/${u.username}` : r.url || "");
+      const email = extractEmail(profileText);
+      const handle = u.username ? `@${u.username}` : "";
+      const key = `${handle}|${profileUrl}`.toLowerCase();
+
+      if (!key || seen.has(key)) continue;
+
+      const candidate: SearchResult = {
+        title: (u.name || u.username || "Practitioner").trim(),
+        link: profileUrl,
+        sourceUrl: profileUrl,
+        contactUrl: profileUrl,
+        email,
+        author: u.name || u.username || "Practitioner",
+        authorHandle: handle,
+        description: `${u.name || u.username} — ${q} practitioner`,
+        snippet: (r.title || q).slice(0, 180),
+        country: detectCountry(profileText),
+        source: "DEV.to",
+        sourceType: "practitioner_profile",
+        searchQuery: q,
+        publishedAt: r.published_at || new Date(nowMs).toISOString(),
+        forceLeadType: "SaaS"
+      };
+
+      if (!hasReachableContact(candidate)) continue;
+      seen.add(key);
+      items.push(candidate);
+      diagnostics[diagIndex].keptCount += 1;
+    }
+  });
+
+  return items;
         }
-function normalizeSearchResultToLead(item: SearchResult, nowMs = Date.now()): ProcessedLead | null {
-  const leadType: LeadType =
-    item.forceLeadType ??
-    (item.sourceType === "actor_profile" ? "SaaS" : "Demand");
+function normalizeLead(item: SearchResult, nowMs: number): ProcessedLead | null {
+  const leadType: LeadType = item.forceLeadType ?? "Demand";
+  const text = `${item.title} ${item.description ?? ""} ${item.snippet ?? ""}`.trim();
+  if (!text || isCommonNoise(text) || !hasReachableContact(item)) return null;
 
-  const combinedText = `${item.title} ${item.description ?? ""} ${item.snippet ?? ""}`.trim();
-  if (!combinedText) return null;
-
-  if (leadType === "Demand" && !isValidDemandResult(item, nowMs)) {
-    return null;
-  }
-
-  const classification = classifySkillAndNiche(combinedText);
+  const { skill, niche, tags } = classifySkillAndNiche(`${text} ${item.searchQuery ?? ""}`);
   const sourceUrl = (item.sourceUrl || item.link || "").trim();
-  const publishedAt = item.publishedAt || new Date().toISOString();
-
-  const rawData: Record<string, string> = {
-    author: item.author ?? "",
-    authorHandle: item.authorHandle ?? "",
-    sourceType: item.sourceType ?? "",
-    searchQuery: item.searchQuery ?? "",
-    snippet: item.snippet ?? "",
-    budgetRange: leadType === "Demand" ? extractBudgetOrRate(combinedText) : "Service / Subscription"
-  };
+  const contactUrl = (item.contactUrl || extractContactUrl(text, sourceUrl)).trim();
+  const contactEmail = (item.email || extractEmail(text)).trim();
+  const country = (item.country || detectCountry(text)).trim() || "Global / Remote";
 
   return {
     lead_type: leadType,
-    title: (item.title || combinedText.slice(0, 110)).trim(),
-    description: combinedText,
-    skill_needed: classification.skill,
-    niche: classification.niche,
-    country: (item.country || "Global / Remote").trim(),
-    contact_email: (item.email || extractEmail(combinedText)).trim(),
-    contact_url: (item.contactUrl || extractContactUrl(combinedText, sourceUrl)).trim(),
+    title: item.title.slice(0, 120).trim(),
+    description: text.slice(0, 500).trim(),
+    skill_needed: skill,
+    niche,
+    country,
+    contact_email: contactEmail,
+    contact_url: contactUrl,
     source: item.source,
     source_url: sourceUrl,
-    published_at: publishedAt,
+    published_at: item.publishedAt || new Date(nowMs).toISOString(),
     status: "new",
-    tags: Array.from(new Set([leadType.toLowerCase(), item.source.toLowerCase(), ...classification.tags])),
-    raw_data: rawData
+    tags: Array.from(new Set([leadType.toLowerCase(), ...tags])),
+    raw_data: {
+      author: item.author ?? "",
+      authorHandle: item.authorHandle ?? "",
+      sourceType: item.sourceType ?? "",
+      searchQuery: item.searchQuery ?? "",
+      earningModel: "Uncapped / Direct"
+    }
   };
 }
 
-function deduplicateProcessedLeads(leads: ProcessedLead[]): ProcessedLead[] {
-  const seenKeys = new Set<string>();
-  const deduped: ProcessedLead[] = [];
+function deduplicateLeads(leads: ProcessedLead[]): ProcessedLead[] {
+  const seen = new Set<string>();
+  const out: ProcessedLead[] = [];
 
   for (const lead of leads) {
-    const urlKey = lead.source_url.trim().toLowerCase();
-    const titleKey = `${lead.lead_type.toLowerCase()}|${lead.title.trim().toLowerCase()}`;
-    const key = urlKey || titleKey;
-    if (!key || seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    deduped.push(lead);
+    const key = `${lead.lead_type}|${lead.source_url.toLowerCase()}|${lead.title.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(lead);
   }
 
-  return deduped;
+  return out;
 }
 
-async function upsertLeadsToSupabase(leads: ProcessedLead[]): Promise<{
-  insertedCount: number;
-  byType: Record<LeadType, number>;
-}> {
-  const byType: Record<LeadType, number> = {
-    Demand: 0,
-    Supply: 0,
-    SaaS: 0
-  };
-
-  for (const lead of leads) {
-    byType[lead.lead_type] += 1;
-  }
-
-  const boundedLeads = leads.slice(0, MAX_INSERT_PER_RUN);
-  if (boundedLeads.length === 0) {
-    return { insertedCount: 0, byType };
-  }
-
-  const supabase = getSupabaseClient();
-  const { error } = await supabase
-    .from("leads")
-    .upsert(boundedLeads, { onConflict: "source_url" });
-
-  if (error) {
-    throw new Error(`Supabase upsert failed: ${error.message}`);
-  }
-
-  return {
-    insertedCount: boundedLeads.length,
-    byType
-  };
-}
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse
@@ -836,64 +610,46 @@ export default async function handler(
   }
 
   const nowMs = Date.now();
+  const diagnostics: SourceDiagnostic[] = [];
 
   try {
-    const [
-      bskySaas,
-      mastoSaasSupply,
-      mastoDemand,
-      bskyDemand,
-      redditDemand
-    ] = await Promise.all([
-      fetchBlueskySaasResults(),
-      fetchMastodonSaasAndSupplyResults(),
-      fetchMastodonDemandResults(nowMs),
-      fetchBlueskyDemandResults(nowMs),
-      fetchRedditDemandResults(nowMs)
+    const [rawDemand, rawSupply, rawSaas] = await Promise.all([
+      collectDemandLeads(nowMs, diagnostics),
+      collectSupplyLeads(nowMs, diagnostics),
+      collectSaasLeads(nowMs, diagnostics)
     ]);
 
-    const rawCandidates: SearchResult[] = [
-      ...bskySaas,
-      ...mastoSaasSupply,
-      ...mastoDemand,
-      ...bskyDemand,
-      ...redditDemand
-    ];
+    const normalized = [...rawDemand, ...rawSupply, ...rawSaas]
+      .map((item) => normalizeLead(item, nowMs))
+      .filter((row): row is ProcessedLead => row !== null);
 
-    const normalized: ProcessedLead[] = [];
-    for (const item of rawCandidates) {
-      const lead = normalizeSearchResultToLead(item, nowMs);
-      if (lead) {
-        normalized.push(lead);
-      }
+    const deduped = deduplicateLeads(normalized).slice(0, MAX_INSERT_PER_RUN);
+
+    const byType: Record<LeadType, number> = { Demand: 0, Supply: 0, SaaS: 0 };
+    for (const row of deduped) {
+      byType[row.lead_type] += 1;
     }
 
-    const dedupedLeads = deduplicateProcessedLeads(normalized);
-    const { insertedCount, byType } = await upsertLeadsToSupabase(dedupedLeads);
+    if (deduped.length > 0) {
+      const supabase = getSupabaseClient();
+      const { error } = await supabase
+        .from("leads")
+        .upsert(deduped, { onConflict: "source_url" });
+      if (error) {
+        throw new Error(`Supabase upsert failed: ${error.message}`);
+      }
+    }
 
     res.status(200).json({
       ok: true,
       fetchedAt: new Date(nowMs).toISOString(),
-      maxDemandAgeHours: MAX_DEMAND_AGE_MS / (60 * 60 * 1000),
-      totalCandidates: rawCandidates.length,
-      dedupedCount: dedupedLeads.length,
-      insertedCount,
+      insertedCount: deduped.length,
       byType,
-      bySource: {
-        blueskySaas: bskySaas.length,
-        mastodonSaasOrSupply: mastoSaasSupply.length,
-        mastodonDemand: mastoDemand.length,
-        blueskyDemand: bskyDemand.length,
-        redditDemand: redditDemand.length
-      },
-      leads: dedupedLeads
+      diagnostics,
+      leads: deduped
     });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Unexpected error while fetching leads";
-    res.status(500).json({
-      ok: false,
-      error: message
-    });
+    const message = err instanceof Error ? err.message : "Unexpected fetch error";
+    res.status(500).json({ ok: false, error: message, diagnostics });
   }
-      }
+}
