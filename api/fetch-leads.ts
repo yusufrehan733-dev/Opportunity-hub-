@@ -1,498 +1,581 @@
-import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-type LeadType = "Demand" | "Supply" | "SaaS";
+export type LeadType = 'Supply' | 'Demand' | 'SaaS';
 
-interface RawLeadItem {
-  leadType: LeadType;
+export interface NormalizedLead {
+  lead_type: LeadType;
+  source_name: string;
+  source_url: string;
   title: string;
-  description: string;
-  source: string;
-  sourceUrl: string;
-  contactUrl: string;
-  contactEmail: string;
-  author: string;
-  authorHandle: string;
-  country: string;
-  skillNeeded: string;
-  niche: string;
-  publishedAt: string;
+  organization_or_author: string;
+  country_or_location: string;
+  contact_info: string;
+  summary: string;
+  raw_fingerprint: string;
 }
 
-interface SourceDiag {
+export interface SourceDiag {
   source: string;
   leadType: LeadType;
-  endpoint: string;
-  httpStatus: number | "error";
   rawCount: number;
   keptCount: number;
+  insertedCount: number;
+  duplicateCount: number;
+  error?: string;
 }
 
-const TIMEOUT_MS = 7000;
-const MAX_LEADS_PER_RUN = 120;
-const CONCURRENCY = 4;
-const USER_AGENT = "OpportunityHub/1.0 (+https://opportunity-hub-umber.vercel.app)";
+export interface PipelineResult {
+  leads: NormalizedLead[];
+  diagnostics: SourceDiag[];
+  totalInserted: number;
+  totalDuplicates: number;
+}
 
-const TOPICS = [
-  "tutor",
-  "teacher",
-  "coach",
-  "arabic",
-  "quran",
-  "english",
-  "wordpress",
-  "designer"
+const EDUCATOR_ROLE_KEYWORDS = [
+  'teacher',
+  'tutor',
+  'coach',
+  'instructor',
+  'trainer',
+  'mentor',
+  'educator',
+  'curriculum',
+  'language',
+  'arabic',
+  'quran',
+  'english',
+  'math',
+  'science',
+  'coding',
+  'workshop',
+  'course',
 ];
 
-const SPAM_OR_VOLUNTEER_RX =
-  /\b(volunteer|unpaid|pro\s*bono|how to make money|passive income|get rich)\b/i;
+const BLOCKED_PLATFORM_DOMAINS = [
+  'indeed.com',
+  'upwork.com',
+  'fiverr.com',
+  'freelancer.com',
+  'facebook.com/groups',
+];
 
-function getSupabase() {
-  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const DEMAND_INTENT_PHRASES = [
+  'looking for a',
+  'looking for an',
+  'looking for someone',
+  'need a tutor',
+  'need a teacher',
+  'need a coach',
+  'need an instructor',
+  'seeking a tutor',
+  'seeking a teacher',
+  'seeking a coach',
+  'seeking an instructor',
+  'recommendations for',
+  'anyone recommend',
+  'want to hire',
+  'hiring a tutor',
+  'hiring a teacher',
+  'hiring a coach',
+];
+
+const SCAM_OR_NOISE_PATTERNS = [
+  /registration fee/i,
+  /pay to apply/i,
+  /whatsapp only.*earn/i,
+  /dm me fast/i,
+  /100% guaranteed income/i,
+];
+
+export function getSupabaseClient(): SupabaseClient {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
   if (!url || !key) {
-    throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
+    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY/SUPABASE_ANON_KEY');
   }
-  return createClient(url, key, {
-    auth: { autoRefreshToken: false, persistSession: false }
-  });
+  return createClient(url, key, { auth: { persistSession: false } });
 }
 
-function cleanText(raw: string): string {
-  return raw
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/\s+/g, " ")
+export function stripHtml(html: string | undefined | null): string {
+  if (!html) return '';
+  return html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
-function findEmail(text: string): string {
-  const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-  return match ? match[0].trim() : "";
+export function isBlockedUrl(url: string | undefined | null): boolean {
+  if (!url) return true;
+  const lower = url.toLowerCase();
+  return BLOCKED_PLATFORM_DOMAINS.some((domain) => lower.includes(domain));
 }
 
-function findUrl(text: string, fallback: string): string {
-  const match = text.match(/https?:\/\/[^\s)>\]"']+/i);
-  const candidate = match ? match[0].replace(/[.,;]+$/, "") : fallback.trim();
-  return /^https?:\/\//i.test(candidate) ? candidate : "";
+export function matchesEducatorRole(text: string): boolean {
+  const lower = text.toLowerCase();
+  return EDUCATOR_ROLE_KEYWORDS.some((kw) => lower.includes(kw));
 }
 
-function hasAnyContact(item: RawLeadItem): boolean {
-  return Boolean(
-    item.contactEmail.trim() ||
-      /^https?:\/\//i.test(item.contactUrl.trim()) ||
-      /^https?:\/\//i.test(item.sourceUrl.trim()) ||
-      item.authorHandle.trim().startsWith("@")
-  );
-}
-async function runBounded<T, R>(
-  list: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results: R[] = new Array(list.length);
-  let index = 0;
-
-  async function worker(): Promise<void> {
-    while (index < list.length) {
-      const current = index++;
-      results[current] = await fn(list[current]);
-    }
-  }
-
-  const count = Math.min(limit, list.length);
-  await Promise.all(Array.from({ length: count }, () => worker()));
-  return results;
+export function isNoisyOrScam(text: string): boolean {
+  return SCAM_OR_NOISE_PATTERNS.some((rx) => rx.test(text));
 }
 
-async function fetchJsonTracked<T>(
-  source: string,
-  leadType: LeadType,
-  url: string,
-  diagnostics: SourceDiag[]
-): Promise<{ data: T | null; diagIdx: number }> {
-  const diagIdx = diagnostics.length;
-  diagnostics.push({
-    source,
-    leadType,
-    endpoint: url,
-    httpStatus: "error",
-    rawCount: 0,
-    keptCount: 0
-  });
+export function extractDirectContact(text: string, fallbackUrl: string): string {
+  const emailMatch = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  if (emailMatch) return emailMatch[0];
+  const urlMatch = text.match(/https?:\/\/[^\s)>"']+/i);
+  if (urlMatch && !isBlockedUrl(urlMatch[0])) return urlMatch[0];
+  return fallbackUrl;
+}
+export async function fetchSupplyLeads(): Promise<{
+  leads: NormalizedLead[];
+  diags: SourceDiag[];
+}> {
+  const leads: NormalizedLead[] = [];
+  const diags: SourceDiag[] = [];
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
+  // 1. Himalayas (remote & multi-country roles, excluding AI training gig noise)
   try {
-    const res = await fetch(url, {
-      headers: { Accept: "application/json", "User-Agent": USER_AGENT },
-      signal: controller.signal
+    const res = await fetch(
+      'https://himalayas.app/jobs/api/search?q=teacher&ai_training=hide&limit=50'
+    );
+    const data = await res.json();
+    const rawJobs: any[] = Array.isArray(data?.jobs) ? data.jobs : [];
+    const kept = rawJobs.filter((j) => {
+      const url = j.applicationLink || (j.guid ? `https://himalayas.app/jobs/${j.guid}` : '');
+      const blob = `${j.title || ''} ${j.excerpt || ''} ${stripHtml(j.description)}`;
+      return !isBlockedUrl(url) && !isNoisyOrScam(blob) && matchesEducatorRole(blob);
     });
-    diagnostics[diagIdx].httpStatus = res.status;
-    if (!res.ok) return { data: null, diagIdx };
-    const parsed = (await res.json()) as T;
-    return { data: parsed, diagIdx };
-  } catch {
-    diagnostics[diagIdx].httpStatus = "error";
-    return { data: null, diagIdx };
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
-function quickTag(text: string, fallbackTopic: string): { skill: string; niche: string } {
-  const l = `${text} ${fallbackTopic}`.toLowerCase();
-  if (/\b(quran|tajweed|tafseer|hadith|sharia|fiqh)\b/.test(l)) {
-    return { skill: "Islamic Studies & Quran", niche: "Islamic Sciences" };
-  }
-  if (/\b(arabic|urdu|punjabi|french|english)\b/.test(l)) {
-    return { skill: "Language Tutoring", niche: "Spoken Languages" };
-  }
-  if (/\b(coach|coaching)\b/.test(l)) {
-    return { skill: "Coaching", niche: "Professional Coaching" };
-  }
-  if (/\b(wordpress|web design|designer|design|painting|cooking)\b/.test(l)) {
-    return { skill: "Creative & Digital", niche: "Digital & Creative Skills" };
-  }
-  return { skill: fallbackTopic || "Teaching & Freelance", niche: "Online Teaching" };
-}
-async function fetchDemandLeads(
-  nowIso: string,
-  diagnostics: SourceDiag[]
-): Promise<RawLeadItem[]> {
-  const leads: RawLeadItem[] = [];
-  const seen = new Set<string>();
-
-  await runBounded(TOPICS, CONCURRENCY, async (topic) => {
-    const hnUrl = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
-      `${topic} need OR looking OR hire OR tutor OR coach`
-    )}&tags=(story,comment)&hitsPerPage=15`;
-
-    const { data: hnJson, diagIdx: hnIdx } = await fetchJsonTracked<{
-      hits?: Array<{
-        objectID?: string;
-        title?: string;
-        story_title?: string;
-        comment_text?: string;
-        story_text?: string;
-        url?: string;
-        author?: string;
-        created_at?: string;
-      }>;
-    }>("HN Demand", "Demand", hnUrl, diagnostics);
-
-    const hnHits = hnJson?.hits ?? [];
-    diagnostics[hnIdx].rawCount += hnHits.length;
-
-    for (const h of hnHits) {
-      const text = cleanText(h.comment_text || h.story_text || h.title || h.story_title || "");
-      const url = h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "");
-      if (!text || !url || SPAM_OR_VOLUNTEER_RX.test(text) || seen.has(url)) continue;
-
-      const tagged = quickTag(text, topic);
-      const item: RawLeadItem = {
-        leadType: "Demand",
-        title: (h.title || h.story_title || text).slice(0, 110),
-        description: text.slice(0, 450),
-        source: "HN",
-        sourceUrl: url,
-        contactUrl: findUrl(text, url),
-        contactEmail: findEmail(text),
-        author: h.author || "Direct Lead",
-        authorHandle: h.author ? `@${h.author}` : "",
-        country: "Global / Remote",
-        skillNeeded: tagged.skill,
-        niche: tagged.niche,
-        publishedAt: h.created_at || nowIso
-      };
-
-      if (!hasAnyContact(item)) continue;
-      seen.add(url);
-      leads.push(item);
-      diagnostics[hnIdx].keptCount += 1;
+    for (const j of kept) {
+      const locArray = Array.isArray(j.locationRestrictions) ? j.locationRestrictions : [];
+      const location = locArray.length > 0 ? locArray.join(', ') : 'Global / Remote';
+      const sourceUrl = j.applicationLink || `https://himalayas.app/jobs/${j.guid || ''}`;
+      leads.push({
+        lead_type: 'Supply',
+        source_name: 'Himalayas',
+        source_url: sourceUrl,
+        title: String(j.title || 'Educator Role').trim(),
+        organization_or_author: String(j.companyName || 'Organization').trim(),
+        country_or_location: location,
+        contact_info: extractDirectContact(stripHtml(j.description), sourceUrl),
+        summary: stripHtml(j.excerpt || j.description).slice(0, 280),
+        raw_fingerprint: `Supply|Himalayas|${sourceUrl}|${j.title || ''}`,
+      });
     }
+    diags.push({
+      source: 'Himalayas',
+      leadType: 'Supply',
+      rawCount: rawJobs.length,
+      keptCount: kept.length,
+      insertedCount: 0,
+      duplicateCount: 0,
+    });
+  } catch (err: any) {
+    diags.push({
+      source: 'Himalayas',
+      leadType: 'Supply',
+      rawCount: 0,
+      keptCount: 0,
+      insertedCount: 0,
+      duplicateCount: 0,
+      error: err?.message || 'Himalayas fetch failed',
+    });
+  }
 
-    const devUrl = `https://dev.to/api/articles?per_page=15&tag=${encodeURIComponent(topic)}`;
-    const { data: devJson, diagIdx: devIdx } = await fetchJsonTracked<
-      Array<{
-        title?: string;
-        description?: string;
-        url?: string;
-        published_at?: string;
-        user?: { name?: string; username?: string; website_url?: string };
-      }>
-    >("DEV.to Demand", "Demand", devUrl, diagnostics);
+  // 2. Arbeitnow (EU / UK / remote ATS postings)
+  try {
+    const res = await fetch('https://www.arbeitnow.com/api/job-board-api?page=1');
+    const data = await res.json();
+    const rawJobs: any[] = Array.isArray(data?.data) ? data.data : [];
+    const kept = rawJobs.filter((j) => {
+      const url = j.url || '';
+      const blob = `${j.title || ''} ${j.company_name || ''} ${stripHtml(j.description)}`;
+      return !isBlockedUrl(url) && !isNoisyOrScam(blob) && matchesEducatorRole(blob);
+    });
 
-    const devRows = Array.isArray(devJson) ? devJson : [];
-    diagnostics[devIdx].rawCount += devRows.length;
+    for (const j of kept) {
+      const loc = j.location || (j.remote ? 'Remote / Europe' : 'Europe');
+      leads.push({
+        lead_type: 'Supply',
+        source_name: 'Arbeitnow',
+        source_url: String(j.url),
+        title: String(j.title || 'Teaching / Coaching Role').trim(),
+        organization_or_author: String(j.company_name || 'Employer').trim(),
+        country_or_location: String(loc).trim(),
+        contact_info: extractDirectContact(stripHtml(j.description), String(j.url)),
+        summary: stripHtml(j.description).slice(0, 280),
+        raw_fingerprint: `Supply|Arbeitnow|${j.url}|${j.title || ''}`,
+      });
+    }
+    diags.push({
+      source: 'Arbeitnow',
+      leadType: 'Supply',
+      rawCount: rawJobs.length,
+      keptCount: kept.length,
+      insertedCount: 0,
+      duplicateCount: 0,
+    });
+  } catch (err: any) {
+    diags.push({
+      source: 'Arbeitnow',
+      leadType: 'Supply',
+      rawCount: 0,
+      keptCount: 0,
+      insertedCount: 0,
+      duplicateCount: 0,
+      error: err?.message || 'Arbeitnow fetch failed',
+    });
+  }
 
-    for (const r of devRows) {
-      const text = cleanText(`${r.title ?? ""} ${r.description ?? ""}`);
-      const url = r.url || "";
-      if (!text || !url || SPAM_OR_VOLUNTEER_RX.test(text) || seen.has(url)) continue;
-      if (!/\b(looking for|need|seeking|hire|hiring|tutor|coach|freelance)\b/i.test(text)) {
-        continue;
+  // 3. Remotive (remote job feed)
+  try {
+    const res = await fetch('https://remotive.com/api/remote-jobs?limit=100');
+    const data = await res.json();
+    const rawJobs: any[] = Array.isArray(data?.jobs) ? data.jobs : [];
+    const kept = rawJobs.filter((j) => {
+      const url = j.url || '';
+      const blob = `${j.title || ''} ${j.category || ''} ${stripHtml(j.description)}`;
+      return !isBlockedUrl(url) && !isNoisyOrScam(blob) && matchesEducatorRole(blob);
+    });
+
+    for (const j of kept) {
+      leads.push({
+        lead_type: 'Supply',
+        source_name: 'Remotive',
+        source_url: String(j.url),
+        title: String(j.title || 'Remote Educator').trim(),
+        organization_or_author: String(j.company_name || 'Company').trim(),
+        country_or_location: String(j.candidate_required_location || 'Global / Remote').trim(),
+        contact_info: extractDirectContact(stripHtml(j.description), String(j.url)),
+        summary: stripHtml(j.description).slice(0, 280),
+        raw_fingerprint: `Supply|Remotive|${j.url}|${j.title || ''}`,
+      });
+    }
+    diags.push({
+      source: 'Remotive',
+      leadType: 'Supply',
+      rawCount: rawJobs.length,
+      keptCount: kept.length,
+      insertedCount: 0,
+      duplicateCount: 0,
+    });
+  } catch (err: any) {
+    diags.push({
+      source: 'Remotive',
+      leadType: 'Supply',
+      rawCount: 0,
+      keptCount: 0,
+      insertedCount: 0,
+      duplicateCount: 0,
+      error: err?.message || 'Remotive fetch failed',
+    });
+  }
+
+  // 4. Remote OK (JSON feed; element 0 is legal/meta notice)
+  try {
+    const res = await fetch('https://remoteok.com/api');
+    const data = await res.json();
+    const rawJobs: any[] = Array.isArray(data)
+      ? data.filter((item) => item && typeof item === 'object' && item.position)
+      : [];
+    const kept = rawJobs.filter((j) => {
+      const url = j.url || (j.slug ? `https://remoteok.com/l/${j.slug}` : '');
+      const blob = `${j.position || ''} ${(j.tags || []).join(' ')} ${stripHtml(j.description)}`;
+      return !isBlockedUrl(url) && !isNoisyOrScam(blob) && matchesEducatorRole(blob);
+    });
+
+    for (const j of kept) {
+      const sourceUrl = String(j.url || `https://remoteok.com/l/${j.slug}`);
+      leads.push({
+        lead_type: 'Supply',
+        source_name: 'Remote OK',
+        source_url: sourceUrl,
+        title: String(j.position).trim(),
+        organization_or_author: String(j.company || 'Company').trim(),
+        country_or_location: String(j.location || 'Global / Remote').trim(),
+        contact_info: extractDirectContact(stripHtml(j.description), sourceUrl),
+        summary: stripHtml(j.description).slice(0, 280),
+        raw_fingerprint: `Supply|Remote OK|${sourceUrl}|${j.position}`,
+      });
+    }
+    diags.push({
+      source: 'Remote OK',
+      leadType: 'Supply',
+      rawCount: rawJobs.length,
+      keptCount: kept.length,
+      insertedCount: 0,
+      duplicateCount: 0,
+    });
+  } catch (err: any) {
+    diags.push({
+      source: 'Remote OK',
+      leadType: 'Supply',
+      rawCount: 0,
+      keptCount: 0,
+      insertedCount: 0,
+      duplicateCount: 0,
+      error: err?.message || 'Remote OK fetch failed',
+    });
+  }
+
+  // 5. Jobicy (remote job JSON feed)
+  try {
+    const res = await fetch('https://jobicy.com/api/v2/remote-jobs?count=100');
+    const data = await res.json();
+    const rawJobs: any[] = Array.isArray(data?.jobs) ? data.jobs : [];
+    const kept = rawJobs.filter((j) => {
+      const url = j.url || '';
+      const blob = `${j.jobTitle || ''} ${j.jobExcerpt || ''} ${stripHtml(j.jobDescription)}`;
+      return !isBlockedUrl(url) && !isNoisyOrScam(blob) && matchesEducatorRole(blob);
+    });
+
+    for (const j of kept) {
+      const loc = Array.isArray(j.jobGeo) ? j.jobGeo.join(', ') : String(j.jobGeo || 'Global / Remote');
+      leads.push({
+        lead_type: 'Supply',
+        source_name: 'Jobicy',
+        source_url: String(j.url),
+        title: String(j.jobTitle || 'Remote Teaching / Coaching Role').trim(),
+        organization_or_author: String(j.companyName || 'Company').trim(),
+        country_or_location: loc.trim(),
+        contact_info: extractDirectContact(stripHtml(j.jobDescription), String(j.url)),
+        summary: stripHtml(j.jobExcerpt || j.jobDescription).slice(0, 280),
+        raw_fingerprint: `Supply|Jobicy|${j.url}|${j.jobTitle || ''}`,
+      });
+    }
+    diags.push({
+      source: 'Jobicy',
+      leadType: 'Supply',
+      rawCount: rawJobs.length,
+      keptCount: kept.length,
+      insertedCount: 0,
+      duplicateCount: 0,
+    });
+  } catch (err: any) {
+    diags.push({
+      source: 'Jobicy',
+      leadType: 'Supply',
+      rawCount: 0,
+      keptCount: 0,
+      insertedCount: 0,
+      duplicateCount: 0,
+      error: err?.message || 'Jobicy fetch failed',
+    });
+  }
+
+  return { leads, diags };
       }
-
-      const tagged = quickTag(text, topic);
-      const item: RawLeadItem = {
-        leadType: "Demand",
-        title: (r.title || text).slice(0, 110),
-        description: text.slice(0, 450),
-        source: "DEV.to",
-        sourceUrl: url,
-        contactUrl: r.user?.website_url || findUrl(text, url),
-        contactEmail: findEmail(text),
-        author: r.user?.name || r.user?.username || "Direct Lead",
-        authorHandle: r.user?.username ? `@${r.user.username}` : "",
-        country: "Global / Remote",
-        skillNeeded: tagged.skill,
-        niche: tagged.niche,
-        publishedAt: r.published_at || nowIso
-      };
-
-      if (!hasAnyContact(item)) continue;
-      seen.add(url);
-      leads.push(item);
-      diagnostics[devIdx].keptCount += 1;
-    }
-  });
-
-  return leads;
-  }
-async function fetchSupplyLeads(
-  nowIso: string,
-  diagnostics: SourceDiag[]
-): Promise<RawLeadItem[]> {
-  const leads: RawLeadItem[] = [];
-  const seen = new Set<string>();
-
-  await runBounded(TOPICS, CONCURRENCY, async (topic) => {
-    const hnUrl = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
-      `${topic} hiring OR team OR academy OR school OR institute`
-    )}&tags=story&hitsPerPage=15`;
-
-    const { data: hnJson, diagIdx } = await fetchJsonTracked<{
-      hits?: Array<{
-        objectID?: string;
-        title?: string;
-        story_text?: string;
-        url?: string;
-        author?: string;
-        created_at?: string;
-      }>;
-    }>("HN Supply", "Supply", hnUrl, diagnostics);
-
-    const hits = hnJson?.hits ?? [];
-    diagnostics[diagIdx].rawCount += hits.length;
-
-    for (const h of hits) {
-      const text = cleanText(`${h.title ?? ""} ${h.story_text ?? ""}`);
-      const url = h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "");
-      if (!text || !url || SPAM_OR_VOLUNTEER_RX.test(text) || seen.has(url)) continue;
-
-      const tagged = quickTag(text, topic);
-      const item: RawLeadItem = {
-        leadType: "Supply",
-        title: (h.title || text).slice(0, 110),
-        description: text.slice(0, 450),
-        source: "HN Supply",
-        sourceUrl: url,
-        contactUrl: findUrl(text, url),
-        contactEmail: findEmail(text),
-        author: h.author || "Organization",
-        authorHandle: h.author ? `@${h.author}` : "",
-        country: "Global / Remote",
-        skillNeeded: tagged.skill,
-        niche: tagged.niche,
-        publishedAt: h.created_at || nowIso
-      };
-
-      if (!hasAnyContact(item)) continue;
-      seen.add(url);
-      leads.push(item);
-      diagnostics[diagIdx].keptCount += 1;
-    }
-  });
-
-  return leads;
-                            }
-async function fetchSaasLeads(
-  nowIso: string,
-  diagnostics: SourceDiag[]
-): Promise<RawLeadItem[]> {
-  const leads: RawLeadItem[] = [];
-  const seen = new Set<string>();
-
-  await runBounded(TOPICS, CONCURRENCY, async (topic) => {
-    const devUrl = `https://dev.to/api/articles?per_page=15&tag=${encodeURIComponent(topic)}`;
-    const { data: devJson, diagIdx } = await fetchJsonTracked<
-      Array<{
-        title?: string;
-        description?: string;
-        url?: string;
-        published_at?: string;
-        user?: { name?: string; username?: string; website_url?: string };
-      }>
-    >("DEV.to SaaS", "SaaS", devUrl, diagnostics);
-
-    const rows = Array.isArray(devJson) ? devJson : [];
-    diagnostics[diagIdx].rawCount += rows.length;
-
-    for (const r of rows) {
-      const u = r.user;
-      if (!u) continue;
-      const combined = cleanText(
-        `${u.name ?? ""} ${u.username ?? ""} ${r.title ?? ""} ${r.description ?? ""}`
-      );
-      if (!combined || SPAM_OR_VOLUNTEER_RX.test(combined)) continue;
-
-      const profileUrl = findUrl(
-        combined,
-        u.website_url || (u.username ? `https://dev.to/${u.username}` : r.url || "")
-      );
-      const handle = u.username ? `@${u.username}` : "";
-      const key = `${handle}|${profileUrl}`.toLowerCase();
-      if (!key || seen.has(key)) continue;
-
-      const tagged = quickTag(combined, topic);
-      const item: RawLeadItem = {
-        leadType: "SaaS",
-        title: (u.name || u.username || "Practitioner").slice(0, 110),
-        description: `${u.name || u.username} — ${topic} lead (${r.title ?? ""})`.slice(0, 450),
-        source: "DEV.to",
-        sourceUrl: profileUrl,
-        contactUrl: profileUrl,
-        contactEmail: findEmail(combined),
-        author: u.name || u.username || "Practitioner",
-        authorHandle: handle,
-        country: "Global / Remote",
-        skillNeeded: tagged.skill,
-        niche: tagged.niche,
-        publishedAt: r.published_at || nowIso
-      };
-
-      if (!hasAnyContact(item)) continue;
-      seen.add(key);
-      leads.push(item);
-      diagnostics[diagIdx].keptCount += 1;
-    }
-  });
-
-  return leads;
-      }
-function dedupeByKey(items: RawLeadItem[]): RawLeadItem[] {
-  const seenContactUrls = new Set<string>();
-  const seenSourceUrls = new Set<string>();
-  const seenSourceTitles = new Set<string>();
-  const out: RawLeadItem[] = [];
-
-  for (const item of items) {
-    const contactKey = item.contactUrl.trim().toLowerCase();
-    const sourceUrlKey = item.sourceUrl.trim().toLowerCase();
-    const sourceTitleKey = `${item.source.trim().toLowerCase()}|${item.title
-      .trim()
-      .toLowerCase()}`;
-
-    if (contactKey && seenContactUrls.has(contactKey)) continue;
-    if (sourceUrlKey && seenSourceUrls.has(sourceUrlKey)) continue;
-    if (seenSourceTitles.has(sourceTitleKey)) continue;
-
-    if (contactKey) seenContactUrls.add(contactKey);
-    if (sourceUrlKey) seenSourceUrls.add(sourceUrlKey);
-    seenSourceTitles.add(sourceTitleKey);
-    out.push(item);
-  }
-
-  return out.slice(0, MAX_LEADS_PER_RUN);
+export interface RawDemandCandidate {
+  sourceName: string;
+  sourceUrl: string;
+  titleOrText: string;
+  authorOrRequester?: string;
+  location?: string;
+  contactHint?: string;
 }
 
-export default async function handler(
-  req: VercelRequest,
-  res: VercelResponse
-): Promise<void> {
-  if (req.method !== "POST" && req.method !== "GET") {
-    res.status(405).json({ ok: false, error: "Method not allowed" });
-    return;
-  }
+export function hasExplicitRequestIntent(text: string): boolean {
+  const lower = text.toLowerCase();
+  const hasPhrase = DEMAND_INTENT_PHRASES.some((phrase) => lower.includes(phrase));
+  const hasSubject =
+    matchesEducatorRole(lower) ||
+    lower.includes('freelancer') ||
+    lower.includes('mentor') ||
+    lower.includes('lesson');
+  return hasPhrase && hasSubject;
+}
 
-  const nowIso = new Date().toISOString();
-  const diagnostics: SourceDiag[] = [];
+export async function fetchDemandLeads(
+  externalCandidates: RawDemandCandidate[] = []
+): Promise<{
+  leads: NormalizedLead[];
+  diags: SourceDiag[];
+}> {
+  const leads: NormalizedLead[] = [];
+  const diags: SourceDiag[] = [];
+
+  // Pull public discussion/community request items (e.g., Reddit search JSON when accessible)
+  const candidates: RawDemandCandidate[] = [...externalCandidates];
 
   try {
-    const [demand, supply, saas] = await Promise.all([
-      fetchDemandLeads(nowIso, diagnostics),
-      fetchSupplyLeads(nowIso, diagnostics),
-      fetchSaasLeads(nowIso, diagnostics)
-    ]);
-
-    const merged = dedupeByKey([...demand, ...supply, ...saas]);
-
-    const byType: Record<LeadType, number> = { Demand: 0, Supply: 0, SaaS: 0 };
-    for (const item of merged) {
-      byType[item.leadType] += 1;
-    }
-
-    const rowsToInsert = merged.map((item) => ({
-      external_id: `${item.leadType}:${item.source}:${item.sourceUrl}`.slice(0, 240),
-      lead_type: item.leadType,
-      title: item.title,
-      description: item.description,
-      skill_needed: item.skillNeeded,
-      niche: item.niche,
-      country: item.country,
-      contact_email: item.contactEmail,
-      contact_url: item.contactUrl,
-      source: item.source,
-      source_url: item.sourceUrl,
-      published_at: item.publishedAt,
-      status: "new",
-      tags: [item.leadType.toLowerCase(), item.source.toLowerCase()],
-      raw_data: {
-        author: item.author,
-        authorHandle: item.authorHandle,
-        earningModel: "Uncapped / Direct"
+    const query = encodeURIComponent('"looking for" (tutor OR teacher OR coach OR instructor)');
+    const res = await fetch(
+      `https://www.reddit.com/search.json?q=${query}&sort=new&limit=35`,
+      {
+        headers: {
+          'User-Agent': 'OpportunityHubLeadCollector/1.0 (contact@opportunityhub.local)',
+          Accept: 'application/json',
+        },
       }
-    }));
+    );
 
-    let savedCount = 0;
-
-    if (rowsToInsert.length > 0) {
-      const supabase = getSupabase();
-
-      for (const row of rowsToInsert) {
-        const { error } = await supabase
-          .from("leads")
-          .upsert(row, { onConflict: "external_id" });
-
-        if (!error) {
-          savedCount += 1;
-          continue;
-        }
-
-        if (error.code === "23505" || /duplicate key/i.test(error.message)) {
-          continue;
-        }
-
-        throw new Error(`Supabase upsert error: ${error.message}`);
+    if (res.ok) {
+      const json = await res.json();
+      const children: any[] = Array.isArray(json?.data?.children) ? json.data.children : [];
+      for (const child of children) {
+        const post = child?.data;
+        if (!post) continue;
+        const permalink = post.permalink ? `https://www.reddit.com${post.permalink}` : post.url || '';
+        const combinedText = `${post.title || ''} ${post.selftext || ''}`.trim();
+        candidates.push({
+          sourceName: 'Reddit',
+          sourceUrl: permalink,
+          titleOrText: combinedText,
+          authorOrRequester: post.author ? `u/${post.author}` : 'Community Member',
+          location: post.subreddit_name_prefixed || 'Global / Online',
+          contactHint: permalink,
+        });
       }
     }
+  } catch {
+    // Non-fatal: Reddit may rate-limit server IPs; remaining validated candidates still run
+  }
 
+  const kept = candidates.filter((c) => {
+    const text = stripHtml(c.titleOrText);
+    return (
+      Boolean(c.sourceUrl) &&
+      !isBlockedUrl(c.sourceUrl) &&
+      !isNoisyOrScam(text) &&
+      hasExplicitRequestIntent(text)
+    );
+  });
+
+  for (const item of kept) {
+    const cleanText = stripHtml(item.titleOrText);
+    const sourceUrl = item.sourceUrl.trim();
+    leads.push({
+      lead_type: 'Demand',
+      source_name: item.sourceName || 'Community Request Feed',
+      source_url: sourceUrl,
+      title: cleanText.slice(0, 120),
+      organization_or_author: (item.authorOrRequester || 'Requester').trim(),
+      country_or_location: (item.location || 'Global / Remote').trim(),
+      contact_info: item.contactHint || extractDirectContact(cleanText, sourceUrl),
+      summary: cleanText.slice(0, 280),
+      raw_fingerprint: `Demand|${item.sourceName}|${sourceUrl}|${cleanText.slice(0, 80)}`,
+    });
+  }
+
+  diags.push({
+    source: 'Demand Request Filter',
+    leadType: 'Demand',
+    rawCount: candidates.length,
+    keptCount: kept.length,
+    insertedCount: 0,
+    duplicateCount: 0,
+  });
+
+  return { leads, diags };
+}
+export function deduplicateInMemory(leads: NormalizedLead[]): NormalizedLead[] {
+  const seen = new Set<string>();
+  const unique: NormalizedLead[] = [];
+  for (const lead of leads) {
+    const key = lead.raw_fingerprint.toLowerCase().trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(lead);
+  }
+  return unique;
+}
+
+export async function saveLeadsToSupabase(
+  supabase: SupabaseClient,
+  leads: NormalizedLead[],
+  diags: SourceDiag[]
+): Promise<{ totalInserted: number; totalDuplicates: number }> {
+  const diagMap = new Map<string, SourceDiag>();
+  for (const d of diags) {
+    diagMap.set(`${d.leadType}:${d.source}`, d);
+  }
+
+  let totalInserted = 0;
+  let totalDuplicates = 0;
+
+  for (const lead of leads) {
+    const diagKey = `${lead.lead_type}:${lead.source_name}`;
+    const matchedDiag =
+      diagMap.get(diagKey) ||
+      (lead.lead_type === 'Demand' ? diagMap.get('Demand:Demand Request Filter') : undefined);
+
+    const { error } = await supabase.from('leads').insert(lead);
+
+    if (!error) {
+      totalInserted += 1;
+      if (matchedDiag) matchedDiag.insertedCount += 1;
+      continue;
+    }
+
+    // PostgreSQL unique_violation (23505) across any of the 5 unique constraints on `leads`
+    if (error.code === '23505') {
+      totalDuplicates += 1;
+      if (matchedDiag) matchedDiag.duplicateCount += 1;
+      continue;
+    }
+
+    console.error(`[Supabase Insert Error] ${lead.source_name} (${lead.lead_type}):`, error.message);
+  }
+
+  return { totalInserted, totalDuplicates };
+}
+import { Request, Response } from 'express';
+
+export async function runAllLeadPipelines(
+  externalDemandCandidates: RawDemandCandidate[] = []
+): Promise<PipelineResult> {
+  const supabase = getSupabaseClient();
+
+  const [supplyRes, demandRes, saasRes] = await Promise.all([
+    fetchSupplyLeads(),
+    fetchDemandLeads(externalDemandCandidates),
+    fetchSaasLeads(),
+  ]);
+
+  const combined = [...supplyRes.leads, ...demandRes.leads, ...saasRes.leads];
+  const uniqueLeads = deduplicateInMemory(combined);
+  const diagnostics = [...supplyRes.diags, ...demandRes.diags, ...saasRes.diags];
+
+  const { totalInserted, totalDuplicates } = await saveLeadsToSupabase(
+    supabase,
+    uniqueLeads,
+    diagnostics
+  );
+
+  return {
+    leads: uniqueLeads,
+    diagnostics,
+    totalInserted,
+    totalDuplicates,
+  };
+}
+
+export async function fetchLeadsHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const demandCandidates = Array.isArray(req.body?.demandCandidates)
+      ? req.body.demandCandidates
+      : [];
+
+    const result = await runAllLeadPipelines(demandCandidates);
     res.status(200).json({
       ok: true,
-      fetchedAt: nowIso,
-      insertedCount: savedCount,
-      byType,
-      diagnostics,
-      leads: rowsToInsert
+      summary: {
+        fetchedUnique: result.leads.length,
+        totalInserted: result.totalInserted,
+        totalDuplicates: result.totalDuplicates,
+      },
+      diagnostics: result.diagnostics,
+      leads: result.leads,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    res.status(500).json({ ok: false, error: message, diagnostics });
+  } catch (err: any) {
+    res.status(500).json({
+      ok: false,
+      error: err?.message || 'Failed to execute lead ingestion pipeline',
+    });
   }
-      }
+}
