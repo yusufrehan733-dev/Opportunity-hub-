@@ -3,122 +3,62 @@ import { createClient } from "@supabase/supabase-js";
 
 type LeadType = "Demand" | "Supply" | "SaaS";
 
-interface SearchResult {
-  title: string;
-  link: string;
-  sourceUrl?: string;
-  contactUrl?: string;
-  email?: string;
-  author?: string;
-  authorHandle?: string;
-  authorBio?: string;
-  description?: string;
-  snippet?: string;
-  country?: string;
-  source: string;
-  sourceType?: string;
-  searchQuery?: string;
-  publishedAt?: string;
-  forceLeadType?: LeadType;
-}
-
-interface ProcessedLead {
-  lead_type: LeadType;
+interface RawLeadItem {
+  leadType: LeadType;
   title: string;
   description: string;
-  skill_needed: string;
-  niche: string;
-  country: string;
-  contact_email: string;
-  contact_url: string;
   source: string;
-  source_url: string;
-  published_at: string;
-  status: "new";
-  tags: string[];
-  raw_data: Record<string, string>;
+  sourceUrl: string;
+  contactUrl: string;
+  contactEmail: string;
+  author: string;
+  authorHandle: string;
+  country: string;
+  skillNeeded: string;
+  niche: string;
+  publishedAt: string;
 }
 
-interface SourceDiagnostic {
+interface SourceDiag {
   source: string;
   leadType: LeadType;
   endpoint: string;
-  httpStatus: number | "timeout_or_network_error";
+  httpStatus: number | "error";
   rawCount: number;
   keptCount: number;
 }
 
-const REQUEST_TIMEOUT_MS = 7000;
-const MAX_DEMAND_AGE_MS = 72 * 60 * 60 * 1000;
-const MAX_INSERT_PER_RUN = 150;
-const BATCH_CONCURRENCY = 5;
+const TIMEOUT_MS = 7000;
+const MAX_LEADS_PER_RUN = 120;
+const CONCURRENCY = 4;
+const USER_AGENT = "OpportunityHub/1.0 (+https://opportunity-hub-umber.vercel.app)";
 
-const USER_AGENT =
-  "Mozilla/5.0 (compatible; OpportunityHubFetcher/2.0; +https://opportunity-hub-umber.vercel.app)";
-
-const COUNTRY_PATTERNS: Array<{ country: string; rx: RegExp }> = [
-  { country: "United States", rx: /\b(united states|usa|u\.s\.a\.?|new york|california|texas|florida|chicago|seattle)\b/i },
-  { country: "Canada", rx: /\b(canada|toronto|vancouver|montreal|ottawa|calgary)\b/i },
-  { country: "United Kingdom", rx: /\b(united kingdom|uk|u\.k\.|england|london|manchester|birmingham)\b/i },
-  { country: "United Arab Emirates", rx: /\b(united arab emirates|uae|dubai|abu dhabi|sharjah)\b/i },
-  { country: "Saudi Arabia", rx: /\b(saudi arabia|ksa|riyadh|jeddah|makkah|madinah)\b/i },
-  { country: "Qatar", rx: /\b(qatar|doha)\b/i },
-  { country: "Kuwait", rx: /\b(kuwait)\b/i },
-  { country: "Oman", rx: /\b(oman|muscat)\b/i },
-  { country: "Bahrain", rx: /\b(bahrain|manama)\b/i },
-  { country: "Australia", rx: /\b(australia|sydney|melbourne|brisbane|perth)\b/i },
-  { country: "Pakistan", rx: /\b(pakistan|islamabad|rawalpindi|lahore|karachi)\b/i },
-  { country: "India", rx: /\b(india|delhi|mumbai|bangalore|bengaluru|hyderabad)\b/i },
-  { country: "Bangladesh", rx: /\b(bangladesh|dhaka)\b/i },
-  { country: "Sweden", rx: /\b(sweden|stockholm)\b/i },
-  { country: "Norway", rx: /\b(norway|oslo)\b/i },
-  { country: "Denmark", rx: /\b(denmark|copenhagen)\b/i },
-  { country: "Finland", rx: /\b(finland|helsinki)\b/i },
-  { country: "Germany", rx: /\b(germany|berlin|munich)\b/i },
-  { country: "France", rx: /\b(france|paris|lyon)\b/i },
-  { country: "Turkey", rx: /\b(turkey|türkiye|istanbul|ankara)\b/i },
-  { country: "Egypt", rx: /\b(egypt|cairo)\b/i },
-  { country: "Malaysia", rx: /\b(malaysia|kuala lumpur)\b/i }
+const TOPICS = [
+  "tutor",
+  "teacher",
+  "coach",
+  "arabic",
+  "quran",
+  "english",
+  "wordpress",
+  "designer"
 ];
 
-const NICHE_QUERIES = [
-  "arabic tutor teacher",
-  "quran tajweed tafseer hadith teacher",
-  "sharia law fiqh usul al-din",
-  "english french punjabi urdu tutor",
-  "math physics chemistry biology sociology psychology",
-  "history geography kids painting cooking writing",
-  "wordpress web design graphic designer it",
-  "life coach career coach business coach"
-];
+const SPAM_OR_VOLUNTEER_RX =
+  /\b(volunteer|unpaid|pro\s*bono|how to make money|passive income|get rich)\b/i;
 
-const UNPAID_OR_SPAM_RX =
-  /\b(volunteer|volunteers|unpaid|pro\s*bono|free\s+(tutoring|lessons|translation|editing|work)|\$0|how to make money|passive income|get rich|side hustle guide|top \d+ (ways|tools|websites) to earn)\b/i;
-
-const ARTICLE_GUIDE_RX =
-  /\b(ultimate guide|step-by-step guide|beginner'?s? guide|complete guide|what is\b|history of\b|tutorial:|how to start a blog|how to become a)\b/i;
-
-const DEMAND_ASK_RX =
-  /\b(looking for|need a|need an|seeking|hiring|anyone know a|recommend a|want to hire|searching for)\b.{0,90}\b(tutor|teacher|coach|translator|writer|editor|designer|developer|instructor|mentor|lessons?|session)\b/i;
-
-const SUPPLY_ORG_RX =
-  /\b(academy|school|college|university|institute|center|centre|agency|studio|company|hiring|vacancy|job opening|instructor needed|teacher needed|coach needed|writer needed)\b/i;
-
-const PRACTITIONER_PROFILE_RX =
-  /\b(teacher|tutor|coach|translator|writer|editor|designer|developer|instructor|mentor|freelancer|consultant)\b/i;
-
-function getSupabaseClient() {
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !serviceRoleKey) {
+function getSupabase() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
     throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
   }
-  return createClient(supabaseUrl, serviceRoleKey, {
+  return createClient(url, key, {
     auth: { autoRefreshToken: false, persistSession: false }
   });
 }
 
-function stripHtml(raw: string): string {
+function cleanText(raw: string): string {
   return raw
     .replace(/<[^>]+>/g, " ")
     .replace(/&amp;/g, "&")
@@ -130,194 +70,110 @@ function stripHtml(raw: string): string {
     .trim();
 }
 
-function extractEmail(text: string): string {
-  const m = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-  return m ? m[0].trim() : "";
+function findEmail(text: string): string {
+  const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return match ? match[0].trim() : "";
 }
 
-function extractUrls(text: string): string[] {
-  return (text.match(/https?:\/\/[^\s)>\]"']+/gi) ?? []).map((u) =>
-    u.replace(/[.,;]+$/, "")
+function findUrl(text: string, fallback: string): string {
+  const match = text.match(/https?:\/\/[^\s)>\]"']+/i);
+  const candidate = match ? match[0].replace(/[.,;]+$/, "") : fallback.trim();
+  return /^https?:\/\//i.test(candidate) ? candidate : "";
+}
+
+function hasAnyContact(item: RawLeadItem): boolean {
+  return Boolean(
+    item.contactEmail.trim() ||
+      /^https?:\/\//i.test(item.contactUrl.trim()) ||
+      /^https?:\/\//i.test(item.sourceUrl.trim()) ||
+      item.authorHandle.trim().startsWith("@")
   );
 }
-
-function extractContactUrl(text: string, fallbackUrl: string): string {
-  const urls = extractUrls(text);
-  const direct = urls.find((u) =>
-    /calendly|cal\.com|tidycal|acuity|mailto:|forms\.gle|typeform|linkedin|github|linktr\.ee|portfolio/i.test(
-      u
-    )
-  );
-  return direct || urls[0] || fallbackUrl.trim();
-}
-
-function detectCountry(text: string): string {
-  for (const item of COUNTRY_PATTERNS) {
-    if (item.rx.test(text)) return item.country;
-  }
-  return "Global / Remote";
-}
-
-function isFreshTimestamp(isoOrEpoch?: string | number, nowMs = Date.now()): boolean {
-  if (!isoOrEpoch) return false;
-  const ts =
-    typeof isoOrEpoch === "number" ? isoOrEpoch * 1000 : Date.parse(isoOrEpoch);
-  if (Number.isNaN(ts)) return false;
-  const age = nowMs - ts;
-  return age >= -5 * 60 * 1000 && age <= MAX_DEMAND_AGE_MS;
-}
-
-function hasReachableContact(item: SearchResult): boolean {
-  const text = `${item.description ?? ""} ${item.snippet ?? ""}`;
-  const email = (item.email || extractEmail(text)).trim();
-  const url = (item.contactUrl || item.sourceUrl || item.link || "").trim();
-  const handle = (item.authorHandle ?? "").trim();
-  return Boolean(email || /^https?:\/\//i.test(url) || handle.startsWith("@"));
-}
-
-function isCommonNoise(text: string): boolean {
-  return UNPAID_OR_SPAM_RX.test(text) || ARTICLE_GUIDE_RX.test(text);
-}
-async function mapWithConcurrency<T, R>(
-  items: T[],
+async function runBounded<T, R>(
+  list: T[],
   limit: number,
-  worker: (item: T) => Promise<R>
+  fn: (item: T) => Promise<R>
 ): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let idx = 0;
+  const results: R[] = new Array(list.length);
+  let index = 0;
 
-  async function next(): Promise<void> {
-    while (idx < items.length) {
-      const current = idx++;
-      out[current] = await worker(items[current]);
+  async function worker(): Promise<void> {
+    while (index < list.length) {
+      const current = index++;
+      results[current] = await fn(list[current]);
     }
   }
 
-  const workers = Array.from({ length: Math.min(limit, items.length) }, () => next());
-  await Promise.all(workers);
-  return out;
+  const count = Math.min(limit, list.length);
+  await Promise.all(Array.from({ length: count }, () => worker()));
+  return results;
 }
 
 async function fetchJsonTracked<T>(
   source: string,
   leadType: LeadType,
   url: string,
-  diagnostics: SourceDiagnostic[]
-): Promise<{ data: T | null; diagIndex: number }> {
-  const diagIndex = diagnostics.length;
+  diagnostics: SourceDiag[]
+): Promise<{ data: T | null; diagIdx: number }> {
+  const diagIdx = diagnostics.length;
   diagnostics.push({
     source,
     leadType,
     endpoint: url,
-    httpStatus: "timeout_or_network_error",
+    httpStatus: "error",
     rawCount: 0,
     keptCount: 0
   });
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
   try {
     const res = await fetch(url, {
       headers: { Accept: "application/json", "User-Agent": USER_AGENT },
       signal: controller.signal
     });
-    diagnostics[diagIndex].httpStatus = res.status;
-    if (!res.ok) return { data: null, diagIndex };
-    const json = (await res.json()) as T;
-    return { data: json, diagIndex };
+    diagnostics[diagIdx].httpStatus = res.status;
+    if (!res.ok) return { data: null, diagIdx };
+    const parsed = (await res.json()) as T;
+    return { data: parsed, diagIdx };
   } catch {
-    diagnostics[diagIndex].httpStatus = "timeout_or_network_error";
-    return { data: null, diagIndex };
+    diagnostics[diagIdx].httpStatus = "error";
+    return { data: null, diagIdx };
   } finally {
     clearTimeout(timer);
   }
 }
 
-function classifySkillAndNiche(text: string): {
-  skill: string;
-  niche: string;
-  tags: string[];
-} {
-  const l = text.toLowerCase();
-
-  if (/\b(tajweed|qur'?an|hifz)\b/.test(l)) {
-    return { skill: "Tajweed & Quran", niche: "Islamic Sciences", tags: ["quran", "tajweed"] };
+function quickTag(text: string, fallbackTopic: string): { skill: string; niche: string } {
+  const l = `${text} ${fallbackTopic}`.toLowerCase();
+  if (/\b(quran|tajweed|tafseer|hadith|sharia|fiqh)\b/.test(l)) {
+    return { skill: "Islamic Studies & Quran", niche: "Islamic Sciences" };
   }
-  if (/\b(tafseer|tafsir)\b/.test(l)) {
-    return { skill: "Tafseer", niche: "Islamic Sciences", tags: ["tafseer", "islamic-studies"] };
+  if (/\b(arabic|urdu|punjabi|french|english)\b/.test(l)) {
+    return { skill: "Language Tutoring", niche: "Spoken Languages" };
   }
-  if (/\b(hadith|hadees)\b/.test(l)) {
-    return { skill: "Hadith", niche: "Islamic Sciences", tags: ["hadith", "islamic-studies"] };
+  if (/\b(coach|coaching)\b/.test(l)) {
+    return { skill: "Coaching", niche: "Professional Coaching" };
   }
-  if (/\b(sharia|shariah|fiqh|usul al-?din|islamic law)\b/.test(l)) {
-    return { skill: "Sharia & Usul al-Din", niche: "Islamic Sciences", tags: ["sharia", "usul-al-din", "fiqh"] };
+  if (/\b(wordpress|web design|designer|design|painting|cooking)\b/.test(l)) {
+    return { skill: "Creative & Digital", niche: "Digital & Creative Skills" };
   }
-  if (/\b(arabic|fus-?ha)\b/.test(l)) {
-    return { skill: "Arabic", niche: "Spoken Languages", tags: ["arabic", "language"] };
-  }
-  if (/\b(french|fran[cç]ais)\b/.test(l)) {
-    return { skill: "French", niche: "Spoken Languages", tags: ["french", "language"] };
-  }
-  if (/\b(punjabi)\b/.test(l)) {
-    return { skill: "Punjabi", niche: "Spoken Languages", tags: ["punjabi", "language"] };
-  }
-  if (/\b(urdu)\b/.test(l)) {
-    return { skill: "Urdu", niche: "Spoken Languages", tags: ["urdu", "language"] };
-  }
-  if (/\b(english|ielts|toefl)\b/.test(l)) {
-    return { skill: "English", niche: "Spoken Languages", tags: ["english", "language"] };
-  }
-  if (/\b(business coach|business coaching)\b/.test(l)) {
-    return { skill: "Business Coaching", niche: "Professional Coaching", tags: ["coaching", "business"] };
-  }
-  if (/\b(career coach|career coaching)\b/.test(l)) {
-    return { skill: "Career Coaching", niche: "Professional Coaching", tags: ["coaching", "career"] };
-  }
-  if (/\b(life coach|life coaching|coach|coaching)\b/.test(l)) {
-    return { skill: "Life Coaching", niche: "Professional Coaching", tags: ["coaching", "life"] };
-  }
-  if (/\b(wordpress|web design|ui\/?ux)\b/.test(l)) {
-    return { skill: "WordPress & Web Design", niche: "Digital Skills", tags: ["wordpress", "web-design"] };
-  }
-  if (/\b(virtual designer|graphic design|canva)\b/.test(l)) {
-    return { skill: "Virtual Designer", niche: "Digital Skills", tags: ["design", "digital-skills"] };
-  }
-  if (/\b(it support|helpdesk|cybersecurity|devops|software|python|javascript)\b/.test(l)) {
-    return { skill: "IT & Tech", niche: "Digital Skills", tags: ["it", "tech"] };
-  }
-  if (/\b(painting|acrylic|canvas|drawing|art)\b/.test(l)) {
-    return { skill: "Canvas Painting", niche: "Creative Skills", tags: ["painting", "art"] };
-  }
-  if (/\b(cooking|baking|culinary|recipe)\b/.test(l)) {
-    return { skill: "Cooking", niche: "Creative Skills", tags: ["cooking", "culinary"] };
-  }
-  if (/\b(writing|copywriter|editor|proofread|translat)\b/.test(l)) {
-    return { skill: "Writing & Translation", niche: "Online Services", tags: ["writing", "translation"] };
-  }
-  if (/\b(kids|children|montessori|phonics)\b/.test(l)) {
-    return { skill: "Children Learning", niche: "Online Teaching", tags: ["kids", "teaching"] };
-  }
-  if (/\b(math|mathematics|physics|chemistry|biology|sociology|psychology|history|geography)\b/.test(l)) {
-    return { skill: "Academic Tutoring", niche: "Science & Academics", tags: ["academics", "tutoring"] };
-  }
-
-  return { skill: "General Teaching & Freelance", niche: "Online Teaching", tags: ["opportunity"] };
-                           }
-async function collectDemandLeads(
-  nowMs: number,
-  diagnostics: SourceDiagnostic[]
-): Promise<SearchResult[]> {
-  const minEpochSec = Math.floor((nowMs - MAX_DEMAND_AGE_MS) / 1000);
-  const items: SearchResult[] = [];
+  return { skill: fallbackTopic || "Teaching & Freelance", niche: "Online Teaching" };
+            }
+async function fetchDemandLeads(
+  nowIso: string,
+  diagnostics: SourceDiag[]
+): Promise<RawLeadItem[]> {
+  const leads: RawLeadItem[] = [];
   const seen = new Set<string>();
 
-  await mapWithConcurrency(NICHE_QUERIES, BATCH_CONCURRENCY, async (q) => {
+  await runBounded(TOPICS, CONCURRENCY, async (topic) => {
     const hnUrl = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
-      q
-    )}&tags=(story,comment)&numericFilters=created_at_i>${minEpochSec}&hitsPerPage=15`;
+      `${topic} need OR looking OR hire OR tutor OR coach`
+    )}&tags=(story,comment)&hitsPerPage=15`;
 
-    const { data: hnData, diagIndex: hnIdx } = await fetchJsonTracked<{
+    const { data: hnJson, diagIdx: hnIdx } = await fetchJsonTracked<{
       hits?: Array<{
         objectID?: string;
         title?: string;
@@ -326,52 +182,44 @@ async function collectDemandLeads(
         story_text?: string;
         url?: string;
         author?: string;
-        created_at_i?: number;
+        created_at?: string;
       }>;
-    }>("HN Algolia Demand", "Demand", hnUrl, diagnostics);
+    }>("HN Demand", "Demand", hnUrl, diagnostics);
 
-    const hnHits = hnData?.hits ?? [];
-    diagnostics[hnIdx].rawCount = hnHits.length;
+    const hnHits = hnJson?.hits ?? [];
+    diagnostics[hnIdx].rawCount += hnHits.length;
 
     for (const h of hnHits) {
-      const text = stripHtml(h.comment_text || h.story_text || h.title || h.story_title || "");
-      const link =
-        h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "");
-      if (!text || !link || isCommonNoise(text) || !DEMAND_ASK_RX.test(text)) continue;
+      const text = cleanText(h.comment_text || h.story_text || h.title || h.story_title || "");
+      const url = h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "");
+      if (!text || !url || SPAM_OR_VOLUNTEER_RX.test(text) || seen.has(url)) continue;
 
-      const candidate: SearchResult = {
+      const tagged = quickTag(text, topic);
+      const item: RawLeadItem = {
+        leadType: "Demand",
         title: (h.title || h.story_title || text).slice(0, 110),
-        link,
-        sourceUrl: link,
-        contactUrl: extractContactUrl(text, link),
-        email: extractEmail(text),
-        author: h.author || "Direct Poster",
-        authorHandle: h.author ? `@${h.author}` : "",
-        description: text,
-        snippet: text.slice(0, 220),
-        country: detectCountry(text),
+        description: text.slice(0, 450),
         source: "HN",
-        sourceType: "direct_request",
-        searchQuery: q,
-        publishedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : "",
-        forceLeadType: "Demand"
+        sourceUrl: url,
+        contactUrl: findUrl(text, url),
+        contactEmail: findEmail(text),
+        author: h.author || "Direct Lead",
+        authorHandle: h.author ? `@${h.author}` : "",
+        country: "Global / Remote",
+        skillNeeded: tagged.skill,
+        niche: tagged.niche,
+        publishedAt: h.created_at || nowIso
       };
 
-      if (!isFreshTimestamp(candidate.publishedAt, nowMs) || !hasReachableContact(candidate)) {
-        continue;
-      }
-      if (seen.has(link)) continue;
-      seen.add(link);
-      items.push(candidate);
+      if (!hasAnyContact(item)) continue;
+      seen.add(url);
+      leads.push(item);
       diagnostics[hnIdx].keptCount += 1;
     }
 
-    const devUrl = `https://dev.to/api/articles/latest?per_page=20&tag=${encodeURIComponent(
-      q.split(" ")[0]
-    )}`;
-    const { data: devData, diagIndex: devIdx } = await fetchJsonTracked<
+    const devUrl = `https://dev.to/api/articles?per_page=15&tag=${encodeURIComponent(topic)}`;
+    const { data: devJson, diagIdx: devIdx } = await fetchJsonTracked<
       Array<{
-        id?: number;
         title?: string;
         description?: string;
         url?: string;
@@ -380,224 +228,168 @@ async function collectDemandLeads(
       }>
     >("DEV.to Demand", "Demand", devUrl, diagnostics);
 
-    const devArticles = Array.isArray(devData) ? devData : [];
-    diagnostics[devIdx].rawCount = devArticles.length;
+    const devRows = Array.isArray(devJson) ? devJson : [];
+    diagnostics[devIdx].rawCount += devRows.length;
 
-    for (const a of devArticles) {
-      const text = `${a.title ?? ""} ${a.description ?? ""}`.trim();
-      const link = a.url || "";
-      if (!text || !link || isCommonNoise(text) || !DEMAND_ASK_RX.test(text)) continue;
-
-      const candidate: SearchResult = {
-        title: (a.title || text).slice(0, 110),
-        link,
-        sourceUrl: link,
-        contactUrl: a.user?.website_url || extractContactUrl(text, link),
-        email: extractEmail(text),
-        author: a.user?.name || a.user?.username || "Direct Poster",
-        authorHandle: a.user?.username ? `@${a.user.username}` : "",
-        description: text,
-        snippet: text.slice(0, 220),
-        country: detectCountry(text),
-        source: "DEV.to",
-        sourceType: "direct_request",
-        searchQuery: q,
-        publishedAt: a.published_at || "",
-        forceLeadType: "Demand"
-      };
-
-      if (!isFreshTimestamp(candidate.publishedAt, nowMs) || !hasReachableContact(candidate)) {
+    for (const r of devRows) {
+      const text = cleanText(`${r.title ?? ""} ${r.description ?? ""}`);
+      const url = r.url || "";
+      if (!text || !url || SPAM_OR_VOLUNTEER_RX.test(text) || seen.has(url)) continue;
+      if (!/\b(looking for|need|seeking|hire|hiring|tutor|coach|freelance)\b/i.test(text)) {
         continue;
       }
-      if (seen.has(link)) continue;
-      seen.add(link);
-      items.push(candidate);
+
+      const tagged = quickTag(text, topic);
+      const item: RawLeadItem = {
+        leadType: "Demand",
+        title: (r.title || text).slice(0, 110),
+        description: text.slice(0, 450),
+        source: "DEV.to",
+        sourceUrl: url,
+        contactUrl: r.user?.website_url || findUrl(text, url),
+        contactEmail: findEmail(text),
+        author: r.user?.name || r.user?.username || "Direct Lead",
+        authorHandle: r.user?.username ? `@${r.user.username}` : "",
+        country: "Global / Remote",
+        skillNeeded: tagged.skill,
+        niche: tagged.niche,
+        publishedAt: r.published_at || nowIso
+      };
+
+      if (!hasAnyContact(item)) continue;
+      seen.add(url);
+      leads.push(item);
       diagnostics[devIdx].keptCount += 1;
     }
   });
 
-  return items;
-    }
-async function collectSupplyLeads(
-  nowMs: number,
-  diagnostics: SourceDiagnostic[]
-): Promise<SearchResult[]> {
-  const minEpochSec = Math.floor((nowMs - MAX_DEMAND_AGE_MS) / 1000);
-  const items: SearchResult[] = [];
+  return leads;
+        }
+async function fetchSupplyLeads(
+  nowIso: string,
+  diagnostics: SourceDiag[]
+): Promise<RawLeadItem[]> {
+  const leads: RawLeadItem[] = [];
   const seen = new Set<string>();
 
-  await mapWithConcurrency(NICHE_QUERIES, BATCH_CONCURRENCY, async (q) => {
-    const url = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
-      `${q} hiring OR academy OR institute OR school`
-    )}&tags=story&numericFilters=created_at_i>${minEpochSec}&hitsPerPage=15`;
+  await runBounded(TOPICS, CONCURRENCY, async (topic) => {
+    const hnUrl = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
+      `${topic} hiring OR team OR academy OR school OR institute`
+    )}&tags=story&hitsPerPage=15`;
 
-    const { data, diagIndex } = await fetchJsonTracked<{
+    const { data: hnJson, diagIdx } = await fetchJsonTracked<{
       hits?: Array<{
         objectID?: string;
         title?: string;
         story_text?: string;
         url?: string;
         author?: string;
-        created_at_i?: number;
+        created_at?: string;
       }>;
-    }>("HN Algolia Supply", "Supply", url, diagnostics);
+    }>("HN Supply", "Supply", hnUrl, diagnostics);
 
-    const hits = data?.hits ?? [];
-    diagnostics[diagIndex].rawCount = hits.length;
+    const hits = hnJson?.hits ?? [];
+    diagnostics[diagIdx].rawCount += hits.length;
 
     for (const h of hits) {
-      const text = stripHtml(`${h.title ?? ""} ${h.story_text ?? ""}`).trim();
-      const link =
-        h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "");
-      if (!text || !link || isCommonNoise(text) || !SUPPLY_ORG_RX.test(text)) continue;
+      const text = cleanText(`${h.title ?? ""} ${h.story_text ?? ""}`);
+      const url = h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "");
+      if (!text || !url || SPAM_OR_VOLUNTEER_RX.test(text) || seen.has(url)) continue;
 
-      const candidate: SearchResult = {
+      const tagged = quickTag(text, topic);
+      const item: RawLeadItem = {
+        leadType: "Supply",
         title: (h.title || text).slice(0, 110),
-        link,
-        sourceUrl: link,
-        contactUrl: extractContactUrl(text, link),
-        email: extractEmail(text),
-        author: h.author || "Hiring Organization",
-        authorHandle: h.author ? `@${h.author}` : "",
-        description: text,
-        snippet: text.slice(0, 220),
-        country: detectCountry(text),
+        description: text.slice(0, 450),
         source: "HN Supply",
-        sourceType: "org_opening",
-        searchQuery: q,
-        publishedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : "",
-        forceLeadType: "Supply"
+        sourceUrl: url,
+        contactUrl: findUrl(text, url),
+        contactEmail: findEmail(text),
+        author: h.author || "Organization",
+        authorHandle: h.author ? `@${h.author}` : "",
+        country: "Global / Remote",
+        skillNeeded: tagged.skill,
+        niche: tagged.niche,
+        publishedAt: h.created_at || nowIso
       };
 
-      if (!isFreshTimestamp(candidate.publishedAt, nowMs) || !hasReachableContact(candidate)) {
-        continue;
-      }
-      if (seen.has(link)) continue;
-      seen.add(link);
-      items.push(candidate);
-      diagnostics[diagIndex].keptCount += 1;
+      if (!hasAnyContact(item)) continue;
+      seen.add(url);
+      leads.push(item);
+      diagnostics[diagIdx].keptCount += 1;
     }
   });
 
-  return items;
-}
-async function collectSaasLeads(
-  nowMs: number,
-  diagnostics: SourceDiagnostic[]
-): Promise<SearchResult[]> {
-  const items: SearchResult[] = [];
+  return leads;
+        }
+async function fetchSaasLeads(
+  nowIso: string,
+  diagnostics: SourceDiag[]
+): Promise<RawLeadItem[]> {
+  const leads: RawLeadItem[] = [];
   const seen = new Set<string>();
 
-  await mapWithConcurrency(NICHE_QUERIES, BATCH_CONCURRENCY, async (q) => {
-    const url = `https://dev.to/api/articles?per_page=20&tag=${encodeURIComponent(
-      q.split(" ")[0]
-    )}`;
-
-    const { data, diagIndex } = await fetchJsonTracked<
+  await runBounded(TOPICS, CONCURRENCY, async (topic) => {
+    const devUrl = `https://dev.to/api/articles?per_page=15&tag=${encodeURIComponent(topic)}`;
+    const { data: devJson, diagIdx } = await fetchJsonTracked<
       Array<{
-        id?: number;
         title?: string;
         description?: string;
         url?: string;
         published_at?: string;
-        user?: {
-          name?: string;
-          username?: string;
-          website_url?: string;
-        };
+        user?: { name?: string; username?: string; website_url?: string };
       }>
-    >("DEV.to Practitioner SaaS", "SaaS", url, diagnostics);
+    >("DEV.to SaaS", "SaaS", devUrl, diagnostics);
 
-    const rows = Array.isArray(data) ? data : [];
-    diagnostics[diagIndex].rawCount = rows.length;
+    const rows = Array.isArray(devJson) ? devJson : [];
+    diagnostics[diagIdx].rawCount += rows.length;
 
     for (const r of rows) {
       const u = r.user;
       if (!u) continue;
-      const profileText = `${u.name ?? ""} ${u.username ?? ""} ${r.title ?? ""} ${r.description ?? ""}`.trim();
-      if (isCommonNoise(profileText) || !PRACTITIONER_PROFILE_RX.test(profileText)) continue;
+      const combined = cleanText(`${u.name ?? ""} ${u.username ?? ""} ${r.title ?? ""} ${r.description ?? ""}`);
+      if (!combined || SPAM_OR_VOLUNTEER_RX.test(combined)) continue;
 
-      const profileUrl = u.website_url || (u.username ? `https://dev.to/${u.username}` : r.url || "");
-      const email = extractEmail(profileText);
+      const profileUrl = findUrl(combined, u.website_url || (u.username ? `https://dev.to/${u.username}` : r.url || ""));
       const handle = u.username ? `@${u.username}` : "";
       const key = `${handle}|${profileUrl}`.toLowerCase();
-
       if (!key || seen.has(key)) continue;
 
-      const candidate: SearchResult = {
-        title: (u.name || u.username || "Practitioner").trim(),
-        link: profileUrl,
+      const tagged = quickTag(combined, topic);
+      const item: RawLeadItem = {
+        leadType: "SaaS",
+        title: (u.name || u.username || "Practitioner").slice(0, 110),
+        description: `${u.name || u.username} — ${topic} lead (${r.title ?? ""})`.slice(0, 450),
+        source: "DEV.to",
         sourceUrl: profileUrl,
         contactUrl: profileUrl,
-        email,
+        contactEmail: findEmail(combined),
         author: u.name || u.username || "Practitioner",
         authorHandle: handle,
-        description: `${u.name || u.username} — ${q} practitioner`,
-        snippet: (r.title || q).slice(0, 180),
-        country: detectCountry(profileText),
-        source: "DEV.to",
-        sourceType: "practitioner_profile",
-        searchQuery: q,
-        publishedAt: r.published_at || new Date(nowMs).toISOString(),
-        forceLeadType: "SaaS"
+        country: "Global / Remote",
+        skillNeeded: tagged.skill,
+        niche: tagged.niche,
+        publishedAt: r.published_at || nowIso
       };
 
-      if (!hasReachableContact(candidate)) continue;
+      if (!hasAnyContact(item)) continue;
       seen.add(key);
-      items.push(candidate);
-      diagnostics[diagIndex].keptCount += 1;
+      leads.push(item);
+      diagnostics[diagIdx].keptCount += 1;
     }
   });
 
-  return items;
-        }
-function normalizeLead(item: SearchResult, nowMs: number): ProcessedLead | null {
-  const leadType: LeadType = item.forceLeadType ?? "Demand";
-  const text = `${item.title} ${item.description ?? ""} ${item.snippet ?? ""}`.trim();
-  if (!text || isCommonNoise(text) || !hasReachableContact(item)) return null;
-
-  const { skill, niche, tags } = classifySkillAndNiche(`${text} ${item.searchQuery ?? ""}`);
-  const sourceUrl = (item.sourceUrl || item.link || "").trim();
-  const contactUrl = (item.contactUrl || extractContactUrl(text, sourceUrl)).trim();
-  const contactEmail = (item.email || extractEmail(text)).trim();
-  const country = (item.country || detectCountry(text)).trim() || "Global / Remote";
-
-  return {
-    lead_type: leadType,
-    title: item.title.slice(0, 120).trim(),
-    description: text.slice(0, 500).trim(),
-    skill_needed: skill,
-    niche,
-    country,
-    contact_email: contactEmail,
-    contact_url: contactUrl,
-    source: item.source,
-    source_url: sourceUrl,
-    published_at: item.publishedAt || new Date(nowMs).toISOString(),
-    status: "new",
-    tags: Array.from(new Set([leadType.toLowerCase(), ...tags])),
-    raw_data: {
-      author: item.author ?? "",
-      authorHandle: item.authorHandle ?? "",
-      sourceType: item.sourceType ?? "",
-      searchQuery: item.searchQuery ?? "",
-      earningModel: "Uncapped / Direct"
-    }
-  };
+  return leads;
 }
-
-function deduplicateLeads(leads: ProcessedLead[]): ProcessedLead[] {
-  const seen = new Set<string>();
-  const out: ProcessedLead[] = [];
-
-  for (const lead of leads) {
-    const key = `${lead.lead_type}|${lead.source_url.toLowerCase()}|${lead.title.toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(lead);
+function dedupeByKey(items: RawLeadItem[]): RawLeadItem[] {
+  const map = new Map<string, RawLeadItem>();
+  for (const item of items) {
+    const key = `${item.leadType}|${item.sourceUrl.toLowerCase()}|${item.title.toLowerCase()}`;
+    if (!map.has(key)) {
+      map.set(key, item);
+    }
   }
-
-  return out;
+  return Array.from(map.values()).slice(0, MAX_LEADS_PER_RUN);
 }
 
 export default async function handler(
@@ -609,47 +401,64 @@ export default async function handler(
     return;
   }
 
-  const nowMs = Date.now();
-  const diagnostics: SourceDiagnostic[] = [];
+  const nowIso = new Date().toISOString();
+  const diagnostics: SourceDiag[] = [];
 
   try {
-    const [rawDemand, rawSupply, rawSaas] = await Promise.all([
-      collectDemandLeads(nowMs, diagnostics),
-      collectSupplyLeads(nowMs, diagnostics),
-      collectSaasLeads(nowMs, diagnostics)
+    const [demand, supply, saas] = await Promise.all([
+      fetchDemandLeads(nowIso, diagnostics),
+      fetchSupplyLeads(nowIso, diagnostics),
+      fetchSaasLeads(nowIso, diagnostics)
     ]);
 
-    const normalized = [...rawDemand, ...rawSupply, ...rawSaas]
-      .map((item) => normalizeLead(item, nowMs))
-      .filter((row): row is ProcessedLead => row !== null);
-
-    const deduped = deduplicateLeads(normalized).slice(0, MAX_INSERT_PER_RUN);
+    const merged = dedupeByKey([...demand, ...supply, ...saas]);
 
     const byType: Record<LeadType, number> = { Demand: 0, Supply: 0, SaaS: 0 };
-    for (const row of deduped) {
-      byType[row.lead_type] += 1;
+    for (const item of merged) {
+      byType[item.leadType] += 1;
     }
 
-    if (deduped.length > 0) {
-      const supabase = getSupabaseClient();
+    const rowsToInsert = merged.map((item) => ({
+      lead_type: item.leadType,
+      title: item.title,
+      description: item.description,
+      skill_needed: item.skillNeeded,
+      niche: item.niche,
+      country: item.country,
+      contact_email: item.contactEmail,
+      contact_url: item.contactUrl,
+      source: item.source,
+      source_url: item.sourceUrl,
+      published_at: item.publishedAt,
+      status: "new",
+      tags: [item.leadType.toLowerCase(), item.source.toLowerCase()],
+      raw_data: {
+        author: item.author,
+        authorHandle: item.authorHandle,
+        earningModel: "Uncapped / Direct"
+      }
+    }));
+
+    if (rowsToInsert.length > 0) {
+      const supabase = getSupabase();
       const { error } = await supabase
         .from("leads")
-        .upsert(deduped, { onConflict: "source_url" });
+        .upsert(rowsToInsert, { onConflict: "source_url" });
       if (error) {
-        throw new Error(`Supabase upsert failed: ${error.message}`);
+        throw new Error(`Supabase upsert error: ${error.message}`);
       }
     }
 
     res.status(200).json({
       ok: true,
-      fetchedAt: new Date(nowMs).toISOString(),
-      insertedCount: deduped.length,
+      fetchedAt: nowIso,
+      insertedCount: rowsToInsert.length,
       byType,
       diagnostics,
-      leads: deduped
+      leads: rowsToInsert
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unexpected fetch error";
+    const message = err instanceof Error ? err.message : "Unknown error";
     res.status(500).json({ ok: false, error: message, diagnostics });
   }
-}
+        }
