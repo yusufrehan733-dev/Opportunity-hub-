@@ -210,13 +210,7 @@ async function fetchHimalayasSupply() {
     leads,
     diag: { source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
-      }
-  return {
-    leads,
-    diag: { source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
-  };
-}
-
+    }
 async function fetchArbeitnowSupply() {
   const res = await safeFetchJson('https://www.arbeitnow.com/api/job-board-api?page=1');
   if (!res.ok) {
@@ -445,7 +439,7 @@ export async function fetchSupplyLeads() {
     leads: results.flatMap((r) => r.leads),
     diags: results.map((r) => r.diag),
   };
-  }
+                        }
 async function getRedditOAuthToken() {
   const clientId = process.env.REDDIT_CLIENT_ID;
   const clientSecret = process.env.REDDIT_CLIENT_SECRET;
@@ -667,7 +661,7 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
   }
 
   return { leads, diags };
-    }
+}
 async function fetchDevToSaas() {
   const tags = ['teaching', 'education', 'career', 'mentorship', 'productivity', 'learning'];
   const tagResults = await Promise.all(
