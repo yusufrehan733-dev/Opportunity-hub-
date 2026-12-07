@@ -12,20 +12,17 @@ export const TARGET_DEMAND_SUBREDDITS = [
   'WorkOnline',
 ];
 
-export const REDDIT_DEMAND_SEARCH_QUERIES = [
-  '"looking for a tutor" OR "need a tutor"',
-  '"hire a writer" OR "freelance writer" OR "copywriter"',
-  '"need a translator" OR "looking for a translator"',
-  '"legal writer" OR "legal writing" OR "contract drafting"',
-  '"looking for a coach" OR "need a coach"',
-];
-
-export const FREELANCER_DEMAND_RSS_FEEDS = [
-  { name: 'Freelancer — Tutoring & Teaching', url: 'https://www.freelancer.com/rss/job_Tutoring.xml' },
-  { name: 'Freelancer — Translation', url: 'https://www.freelancer.com/rss/job_Translation.xml' },
-  { name: 'Freelancer — Copywriting & Writing', url: 'https://www.freelancer.com/rss/job_Copywriting.xml' },
-  { name: 'Freelancer — Legal Writing', url: 'https://www.freelancer.com/rss/job_Legal_Writing.xml' },
-  { name: 'Freelancer — Coaching', url: 'https://www.freelancer.com/rss/job_Life_Coaching.xml' },
+export const DEFAULT_GOOGLE_ALERTS_RSS_URLS = [
+  'https://www.google.com/alerts/feeds/01324639650958901536/10130363311486632596',
+  'https://www.google.com/alerts/feeds/01324639650958901536/3131717235522044812',
+  'https://www.google.com/alerts/feeds/01324639650958901536/11360271526949057779',
+  'https://www.google.com/alerts/feeds/01324639650958901536/11145831265099549837',
+  'https://www.google.com/alerts/feeds/01324639650958901536/4135429928785159088',
+  'https://www.google.com/alerts/feeds/01324639650958901536/4135429928785161657',
+  'https://www.google.com/alerts/feeds/01324639650958901536/15083515800224847351',
+  'https://www.google.com/alerts/feeds/01324639650958901536/7639495820320299354',
+  'https://www.google.com/alerts/feeds/01324639650958901536/15914666556705141481',
+  'https://www.google.com/alerts/feeds/01324639650958901536/1354416917919003804',
 ];
 
 export const DEFAULT_SAAS_RSS_FEEDS = [
@@ -109,7 +106,7 @@ function isNoisyOrScam(text = '') {
 
 function matchesTargetNiche(text = '') {
   const lower = String(text || '').toLowerCase();
-  return /\b(tutor|tutoring|teacher|teaching|educator|instructor|esl|ielts|toefl|coach|coaching|mentor|mentorship|language|arabic|quran|english|french|spanish|german|course|curriculum|academic|training|freelance writer|content writer|copywriter|copywriting|technical writer|editor|proofreader|ghostwriter|article writing|blog writing|translation|translator|interpreter|localization|legal writer|legal writing|paralegal|contract drafting|legal research|compliance writer)\b/i.test(
+  return /\b(tutor|tutoring|teacher|teaching|educator|instructor|esl|ielts|toefl|coach|coaching|mentor|mentorship|language|arabic|quran|tajweed|islamic|sharia|fiqh|usul|english|urdu|punjabi|french|spanish|german|course|curriculum|academic|training|math|mathematics|physics|chemistry|biology|bio|sociology|psychology|anthropology|history|geography|freelancer|freelance|writer|writing|content writer|copywriter|copywriting|technical writer|editor|proofreader|ghostwriter|article writing|blog writing|translation|translator|interpreter|localization|legal writer|legal writing|paralegal|contract drafting|legal research|compliance writer|wordpress|web developer|web design|ux|ui|virtual assistant|painter|designer|it support)\b/i.test(
     lower
   );
 }
@@ -254,7 +251,7 @@ async function fetchHimalayasSupply() {
     leads,
     diag: { source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
-    }
+             }
 async function fetchArbeitnowSupply() {
   const res = await safeFetchJson('https://www.arbeitnow.com/api/job-board-api?page=1');
   if (!res.ok) {
@@ -588,77 +585,11 @@ async function fetchRedditDemandCandidates() {
     }
   }
 
-  for (const q of REDDIT_DEMAND_SEARCH_QUERIES) {
-    const searchRss = await safeFetchText(
-      `https://www.reddit.com/search.rss?q=${encodeURIComponent(q)}&sort=new&t=week&limit=20`
-    );
-    if (!searchRss.ok) continue;
-
-    const entries = searchRss.text.match(/<entry>[\s\S]*?<\/entry>/gi) || [];
-    rawCount += entries.length;
-
-    for (const entry of entries) {
-      const title = stripHtml(extractXmlTag(entry, 'title'));
-      const content = stripHtml(extractXmlTag(entry, 'content'));
-      const authorName = stripHtml(extractXmlTag(extractXmlTag(entry, 'author'), 'name')) || 'Reddit User';
-      const link = entry.match(/<link[^>]+href="([^"]+)"/i)?.[1]?.trim() || '';
-
-      candidates.push({
-        sourceName: 'Reddit (Search)',
-        sourceUrl: link,
-        titleOrText: `${title} ${content}`.trim(),
-        authorOrRequester: authorName,
-        location: 'Global / Online',
-        contactHint: link,
-      });
-    }
-  }
-
   return {
     candidates,
     rawCount,
     mode: 'public-rss-json',
-    error: errors.length === TARGET_DEMAND_SUBREDDITS.length && candidates.length === 0 ? errors[0] : undefined,
-  };
-}
-
-async function fetchFreelancerDemandCandidates() {
-  const candidates = [];
-  const errors = [];
-  let rawCount = 0;
-
-  for (const feed of FREELANCER_DEMAND_RSS_FEEDS) {
-    const res = await safeFetchText(feed.url);
-    if (!res.ok) {
-      errors.push(`${feed.name}: ${res.error}`);
-      continue;
-    }
-
-    const items = res.text.match(/<item>[\s\S]*?<\/item>/gi) || [];
-    rawCount += items.length;
-
-    for (const item of items) {
-      const title = stripHtml(extractXmlTag(item, 'title'));
-      const link = stripHtml(extractXmlTag(item, 'link'));
-      const desc = stripHtml(extractXmlTag(item, 'description'));
-      if (!link) continue;
-
-      candidates.push({
-        sourceName: feed.name,
-        sourceUrl: link,
-        titleOrText: `${title} ${desc}`.trim(),
-        authorOrRequester: 'Freelancer Client',
-        location: 'Global / Remote',
-        contactHint: link,
-        skipRequestPhraseCheck: true,
-      });
-    }
-  }
-
-  return {
-    candidates,
-    rawCount,
-    error: errors.length === FREELANCER_DEMAND_RSS_FEEDS.length ? errors[0] : undefined,
+    error: errors.length === TARGET_DEMAND_SUBREDDITS.length ? errors[0] : undefined,
   };
 }
 
@@ -709,45 +640,45 @@ async function fetchGoogleAlertsRssCandidates(alertRssUrls = []) {
 export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUrls = []) {
   const envAlerts = (process.env.GOOGLE_ALERTS_RSS_URLS || '')
     .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean);
-  const allAlertUrls = Array.from(new Set([...envAlerts, ...googleAlertRssUrls]));
+    .map((u) => u.trim().toLowerCase())
+    .filter((u) => u.startsWith('http'));
+  const allAlertUrls = Array.from(
+    new Set([
+      ...DEFAULT_GOOGLE_ALERTS_RSS_URLS.map((u) => u.trim().toLowerCase()),
+      ...envAlerts,
+      ...googleAlertRssUrls.map((u) => String(u || '').trim().toLowerCase()),
+    ])
+  ).filter((u) => u.startsWith('http'));
 
-  const [redditRes, freelancerRes, alertsRes] = await Promise.all([
+  const [redditRes, alertsRes] = await Promise.all([
     fetchRedditDemandCandidates(),
-    fetchFreelancerDemandCandidates(),
     allAlertUrls.length > 0
       ? fetchGoogleAlertsRssCandidates(allAlertUrls)
       : Promise.resolve({ candidates: [], rawCount: 0, errors: [] }),
   ]);
 
-  const allCandidates = [
-    ...externalCandidates,
-    ...redditRes.candidates,
-    ...freelancerRes.candidates,
-    ...alertsRes.candidates,
-  ];
+  const allCandidates = [...externalCandidates, ...redditRes.candidates, ...alertsRes.candidates];
   const leads = [];
 
   for (const item of allCandidates) {
     const cleanText = stripHtml(item.titleOrText);
     const sourceUrl = normalizeUrl(item.sourceUrl || '');
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(cleanText)) continue;
-    if (!matchesTargetNiche(cleanText)) continue;
-    if (!item.skipRequestPhraseCheck && !hasExplicitRequestIntent(cleanText)) continue;
+    if (
+      !sourceUrl ||
+      isBlockedUrl(sourceUrl) ||
+      isNoisyOrScam(cleanText) ||
+      !matchesTargetNiche(cleanText) ||
+      !hasExplicitRequestIntent(cleanText)
+    ) {
+      continue;
+    }
 
     const srcName = item.sourceName || 'Community Request Feed';
-    const platform = srcName.startsWith('Reddit')
-      ? 'Reddit'
-      : srcName.startsWith('Freelancer')
-      ? 'Freelancer'
-      : 'Web';
-
     leads.push(
       buildLeadRow({
         lead_type: 'Demand',
         source: srcName,
-        platform,
+        platform: srcName.startsWith('Reddit') ? 'Reddit' : 'Web',
         source_url: sourceUrl,
         title: cleanText.slice(0, 120) || 'Demand Request',
         description: cleanText.slice(0, 500),
@@ -764,19 +695,10 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
       source: `Reddit (${redditRes.mode})`,
       leadType: 'Demand',
       rawCount: redditRes.rawCount + externalCandidates.length,
-      keptCount: leads.filter((l) => l.platform === 'Reddit' || l.platform === 'Web' && l.source !== 'Google Alerts RSS').length,
+      keptCount: leads.filter((l) => l.source !== 'Google Alerts RSS').length,
       insertedCount: 0,
       duplicateCount: 0,
       error: redditRes.error,
-    },
-    {
-      source: 'Freelancer RSS (Niche Projects)',
-      leadType: 'Demand',
-      rawCount: freelancerRes.rawCount,
-      keptCount: leads.filter((l) => l.platform === 'Freelancer').length,
-      insertedCount: 0,
-      duplicateCount: 0,
-      error: freelancerRes.error,
     },
   ];
 
@@ -793,7 +715,7 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
   }
 
   return { leads, diags };
-  }
+    }
 async function fetchDevToSaas() {
   const tags = ['teaching', 'education', 'career', 'mentorship', 'productivity', 'learning'];
   const tagResults = await Promise.all(
@@ -1091,10 +1013,6 @@ function findMatchingDiag(lead, diags) {
 
   if (lead.lead_type === 'Demand' && String(lead.source || '').startsWith('Reddit')) {
     return diags.find((d) => d.leadType === 'Demand' && d.source.startsWith('Reddit'));
-  }
-
-  if (lead.lead_type === 'Demand' && String(lead.source || '').startsWith('Freelancer')) {
-    return diags.find((d) => d.leadType === 'Demand' && d.source.startsWith('Freelancer'));
   }
 
   return diags.find((d) => d.leadType === lead.lead_type);
