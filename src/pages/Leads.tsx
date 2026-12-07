@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 
@@ -90,12 +89,10 @@ function getLeadCountry(lead: Lead): string {
 }
 
 function getLeadLocation(lead: Lead): string {
-  return [
-    clean(lead.city || lead.location_city),
-    getLeadCountry(lead),
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const city = clean(lead.city || lead.location_city);
+  const country = getLeadCountry(lead);
+  const combined = [city, country].filter(Boolean).join(", ");
+  return combined || clean(lead.location);
 }
 
 function getLeadContact(lead: Lead): string {
@@ -114,7 +111,7 @@ function getLeadContact(lead: Lead): string {
 }
 
 function getLeadSource(lead: Lead): string {
-  return clean(lead.source || lead.source_url || lead.url || lead.platform);
+  return clean(lead.source || lead.platform || lead.source_url || lead.url);
 }
 
 function getLeadSalary(lead: Lead): string {
@@ -153,14 +150,18 @@ function parseTags(value: unknown): string[] {
 
 function countryMatches(
   selectedCountry: string,
-  leadCountry: string
+  lead: Lead
 ): boolean {
   if (!selectedCountry) return true;
 
-  return (
-    normalizeCountry(selectedCountry) ===
-    normalizeCountry(leadCountry)
-  );
+  const target = normalizeCountry(selectedCountry);
+  const leadCountry = normalizeCountry(getLeadCountry(lead));
+  const leadLocation = normalizeText(getLeadLocation(lead));
+
+  if (leadCountry && leadCountry === target) return true;
+  if (leadLocation && leadLocation.includes(target)) return true;
+
+  return false;
 }
 
 function uniqueStrings(values: string[]): string[] {
@@ -179,6 +180,30 @@ function uniqueStrings(values: string[]): string[] {
 
   return result.sort((a, b) => a.localeCompare(b));
 }
+
+function normalizeLeadRows(rows: any[]): Lead[] {
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row: any) => row && row.id != null)
+    .map((row: any) => {
+      const type = normalizeText(
+        row.leadType || row.lead_type || row.type
+      );
+
+      const leadType: LeadType =
+        type === "supply"
+          ? "Supply"
+          : type === "saas"
+            ? "SaaS"
+            : "Demand";
+
+      return {
+        ...row,
+        id: String(row.id),
+        leadType,
+      };
+    });
+}
+
 export default function Leads() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [skills, setSkills] = useState<SkillInfo[]>([]);
@@ -187,56 +212,7 @@ export default function Leads() {
   const [selectedType, setSelectedType] = useState<FilterType>("All");
 
   const [loading, setLoading] = useState(true);
-  const [userLoading, setUserLoading] = useState(true);
   const [error, setError] = useState("");
-
-  async function loadUserPreferences() {
-    try {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
-
-      if (authError) throw authError;
-
-      if (!user) {
-        setError("Please sign in to view your leads.");
-        return;
-      }
-
-      const { data, error: preferenceError } = await supabase
-        .from("users")
-        .select("country, skill_preference")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      if (preferenceError) {
-        console.error(
-          "Could not load user preferences:",
-          preferenceError.message
-        );
-        return;
-      }
-
-      if (data) {
-        setSelectedCountry(clean(data.country));
-
-        const preference = data.skill_preference;
-
-        if (Array.isArray(preference)) {
-          setSelectedSkills(preference.map(clean).filter(Boolean));
-        } else if (typeof preference === "string") {
-          setSelectedSkills(
-            preference.split(",").map(clean).filter(Boolean)
-          );
-        }
-      }
-    } catch (err) {
-      console.error("User preference loading failed:", err);
-    } finally {
-      setUserLoading(false);
-    }
-  }
 
   async function loadAvailableSkills() {
     try {
@@ -245,13 +221,33 @@ export default function Leads() {
         .select("id, name, category, subcategory, tags");
 
       if (skillsError) {
-        console.error("Could not load skills:", skillsError.message);
         return;
       }
 
       setSkills((data || []) as SkillInfo[]);
-    } catch (err) {
-      console.error("Skills loading failed:", err);
+    } catch {
+      // Skills table is optional; lead fields provide fallback skill filters
+    }
+  }
+
+  async function fetchLeadsFromEndpoint(url: string): Promise<Lead[] | null> {
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) return null;
+
+      const result = await response.json();
+      const rawLeads = Array.isArray(result?.leads)
+        ? result.leads
+        : Array.isArray(result?.data)
+          ? result.data
+          : null;
+
+      if (!rawLeads) return null;
+      return normalizeLeadRows(rawLeads);
+    } catch {
+      return null;
     }
   }
 
@@ -260,44 +256,27 @@ export default function Leads() {
     setError("");
 
     try {
-      const response = await fetch("/api/leads");
+      // Try /api/admin first (returns all public.leads rows), then /api/leads, then direct Supabase
+      let loaded = await fetchLeadsFromEndpoint("/api/admin");
 
-      if (!response.ok) {
-        throw new Error(
-          `Failed to load leads (HTTP ${response.status})`
-        );
+      if (!loaded) {
+        loaded = await fetchLeadsFromEndpoint("/api/leads");
       }
 
-      const result = await response.json();
+      if (!loaded) {
+        const { data, error: sbError } = await supabase
+          .from("leads")
+          .select("*")
+          .limit(1000);
 
-      if (!result.success) {
-        throw new Error(result.error || "Failed to load leads");
+        if (sbError) {
+          throw new Error(sbError.message || "Failed to load leads");
+        }
+
+        loaded = normalizeLeadRows(data || []);
       }
 
-      const allLeads = (
-        Array.isArray(result.leads) ? result.leads : []
-      )
-        .filter((row: any) => row && row.id != null)
-        .map((row: any) => {
-          const type = normalizeText(
-            row.leadType || row.lead_type || row.type
-          );
-
-          const leadType: LeadType =
-            type === "supply"
-              ? "Supply"
-              : type === "saas"
-                ? "SaaS"
-                : "Demand";
-
-          return {
-            ...row,
-            id: String(row.id),
-            leadType,
-          };
-        }) as Lead[];
-
-      setLeads(allLeads);
+      setLeads(loaded);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Unknown error";
@@ -310,12 +289,10 @@ export default function Leads() {
   }
 
   useEffect(() => {
-    void loadUserPreferences();
     void loadAvailableSkills();
     void loadLeads();
   }, []);
-
-  function skillMatches(preferredSkill: string, lead: Lead): boolean {
+    function skillMatches(preferredSkill: string, lead: Lead): boolean {
     const preferred = normalizeText(preferredSkill);
     if (!preferred) return false;
 
@@ -375,7 +352,6 @@ export default function Leads() {
   }, [skills, leads]);
 
   const filteredLeads = useMemo(() => {
-    const country = normalizeCountry(selectedCountry);
     const preferredSkills = selectedSkills.filter((skill) =>
       clean(skill)
     );
@@ -387,10 +363,7 @@ export default function Leads() {
         return false;
       }
 
-      if (
-        country &&
-        !countryMatches(country, getLeadCountry(lead))
-      ) {
+      if (selectedCountry && !countryMatches(selectedCountry, lead)) {
         return false;
       }
 
@@ -417,13 +390,18 @@ export default function Leads() {
       SaaS: 0,
     };
 
-    for (const lead of filteredLeads) {
+    for (const lead of leads) {
       result.All += 1;
       result[getLeadType(lead)] += 1;
     }
 
     return result;
-  }, [filteredLeads]);
+  }, [leads]);
+
+  const hasActiveFilters =
+    Boolean(clean(selectedCountry)) ||
+    selectedSkills.length > 0 ||
+    selectedType !== "All";
 
   function handleSkillToggle(skillName: string) {
     setSelectedSkills((current) => {
@@ -443,8 +421,8 @@ export default function Leads() {
     setSelectedCountry("");
     setSelectedSkills([]);
     setSelectedType("All");
-                       }
-      
+  }
+
   function renderLeadTypeBadge(leadType: LeadType) {
     return (
       <span
@@ -814,26 +792,53 @@ export default function Leads() {
               })}
             </div>
 
-            {selectedSkills.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setSelectedSkills([])}
-                style={{
-                  background: "transparent",
-                  color: "#aaa",
-                  border: "none",
-                  padding: "10px 0 0",
-                  textDecoration: "underline",
-                  fontSize: "12px",
-                  cursor: "pointer",
-                }}
-              >
-                Clear skills
-              </button>
-            )}
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "14px",
+                marginTop: "10px",
+              }}
+            >
+              {selectedSkills.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSkills([])}
+                  style={{
+                    background: "transparent",
+                    color: "#aaa",
+                    border: "none",
+                    padding: "4px 0",
+                    textDecoration: "underline",
+                    fontSize: "12px",
+                    cursor: "pointer",
+                  }}
+                >
+                  Clear skills
+                </button>
+              )}
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  style={{
+                    background: "transparent",
+                    color: "#fff",
+                    border: "none",
+                    padding: "4px 0",
+                    textDecoration: "underline",
+                    fontSize: "12px",
+                    cursor: "pointer",
+                  }}
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
           </div>
         </section>
-        
+
         {/* Lead counts */}
         <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {(["All", "Demand", "Supply", "SaaS"] as FilterType[]).map(
@@ -914,15 +919,15 @@ export default function Leads() {
               onClick={clearFilters}
               className="mt-4 rounded-lg border border-gray-600 px-4 py-2 text-sm text-white hover:bg-gray-900"
             >
-                          Clear Filters
-          </button>
-        </div>
-      ) : (
-        <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {filteredLeads.map((lead) => renderLeadCard(lead))}
-        </section>
-      )}
+              Clear Filters
+            </button>
+          </div>
+        ) : (
+          <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {filteredLeads.map((lead) => renderLeadCard(lead))}
+          </section>
+        )}
+      </div>
     </div>
-  </div>
-);
-}
+  );
+               }
