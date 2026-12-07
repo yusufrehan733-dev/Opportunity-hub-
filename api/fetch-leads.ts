@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Request, Response, Router } from 'express';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 export type LeadType = 'Supply' | 'Demand' | 'SaaS';
@@ -9,18 +9,23 @@ export interface SubscriptionLinks {
   platform?: string;
 }
 
-export interface NormalizedLead {
+export interface DbLeadRow {
   lead_type: LeadType;
-  source_name: string;
+  source: string;
+  platform: string;
   source_url: string;
   title: string;
-  organization_or_author: string;
-  country_or_location: string;
-  contact_info: string;
-  summary: string;
-  raw_fingerprint: string;
+  description: string;
+  company: string | null;
+  client_name: string | null;
+  location: string;
+  country: string | null;
+  contact_url: string | null;
+  contact_email: string | null;
+  status: string;
+  external_id: string;
+  raw_data: Record<string, any>;
 }
-
 export interface SourceDiag {
   source: string;
   leadType: LeadType;
@@ -32,90 +37,75 @@ export interface SourceDiag {
 }
 
 export interface PipelineResult {
-  leads: NormalizedLead[];
+  leads: DbLeadRow[];
   diagnostics: SourceDiag[];
   totalInserted: number;
   totalDuplicates: number;
+}
+
+export interface RawDemandCandidate {
+  sourceName: string;
+  sourceUrl: string;
+  titleOrText: string;
+  authorOrRequester?: string;
+  location?: string;
+  contactHint?: string;
+}
+
+export interface CreatorRssFeed {
+  name: string;
+  url: string;
+}
+
+export interface RunPipelineOptions {
+  externalDemandCandidates?: RawDemandCandidate[];
+  googleAlertRssUrls?: string[];
+  extraCreatorFeeds?: CreatorRssFeed[];
+  subscriptionLinks?: SubscriptionLinks[];
 }
 
 export const DEFAULT_HEADERS: Record<string, string> = {
   'User-Agent': 'OpportunityHubLeadCollector/1.0 (+https://opportunityhub.app)',
   Accept: 'application/json, application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
 };
-
 const EDUCATOR_ROLE_KEYWORDS = [
-  'teacher',
-  'tutor',
-  'coach',
-  'instructor',
-  'trainer',
-  'mentor',
-  'educator',
-  'curriculum',
-  'language',
-  'arabic',
-  'quran',
-  'english',
-  'math',
-  'science',
-  'coding',
-  'workshop',
-  'course',
-  'writer',
-  'translator',
+  'teacher', 'tutor', 'coach', 'instructor', 'trainer', 'mentor', 'educator',
+  'curriculum', 'language', 'arabic', 'quran', 'english', 'math', 'science',
+  'coding', 'workshop', 'course', 'writer', 'translator',
 ];
 
 const BLOCKED_PLATFORM_DOMAINS = [
-  'indeed.com',
-  'upwork.com',
-  'fiverr.com',
-  'freelancer.com',
-  'glassdoor.com',
-  'facebook.com/groups',
+  'indeed.com', 'upwork.com', 'fiverr.com', 'freelancer.com',
+  'glassdoor.com', 'facebook.com/groups',
 ];
 
 const DEMAND_INTENT_PHRASES = [
-  '[hiring]',
-  'looking for a',
-  'looking for an',
-  'looking for someone',
-  'need a tutor',
-  'need a teacher',
-  'need a coach',
-  'need an instructor',
-  'need a writer',
-  'seeking a tutor',
-  'seeking a teacher',
-  'seeking a coach',
-  'seeking an instructor',
-  'recommendations for',
-  'anyone recommend',
-  'want to hire',
-  'hiring a tutor',
-  'hiring a teacher',
-  'hiring a coach',
+  '[hiring]', 'looking for a', 'looking for an', 'looking for someone',
+  'need a tutor', 'need a teacher', 'need a coach', 'need an instructor',
+  'need a writer', 'seeking a tutor', 'seeking a teacher', 'seeking a coach',
+  'seeking an instructor', 'recommendations for', 'anyone recommend',
+  'want to hire', 'hiring a tutor', 'hiring a teacher', 'hiring a coach',
+  'looking for recommendations', 'any recommendations',
 ];
 
 const EXCLUDE_DEMAND_NOISE = [
-  '[for hire]',
-  'for hire:',
-  'offering tutoring',
-  'i am a tutor',
-  'hire me',
+  '[for hire]', 'for hire:', 'offering tutoring', 'i am a tutor', 'hire me',
 ];
 
 const SCAM_OR_NOISE_PATTERNS = [
-  /registration fee/i,
-  /pay to apply/i,
-  /whatsapp only.*earn/i,
-  /dm me fast/i,
-  /100% guaranteed income/i,
+  /registration fee/i, /pay to apply/i, /whatsapp only.*earn/i,
+  /dm me fast/i, /100% guaranteed income/i,
 ];
 
-/**
- * Fetches JSON safely with timeout and content validation.
- * Never throws on HTML 403/429/503 responses.
- */
+const DEFAULT_SAAS_RSS_FEEDS: CreatorRssFeed[] = [
+  { name: 'Medium Education', url: 'https://medium.com/feed/tag/education' },
+  { name: 'Medium Coaching', url: 'https://medium.com/feed/tag/coaching' },
+  { name: 'Medium Language Learning', url: 'https://medium.com/feed/tag/language-learning' },
+];
+
+const TARGET_DEMAND_SUBREDDITS = [
+  'forhire', 'HireaWriter', 'tutor', 'Teachers', 'learn_arabic', 'languagelearning',
+];
 export async function safeFetchJson<T = any>(
   url: string,
   options: RequestInit = {},
@@ -123,48 +113,24 @@ export async function safeFetchJson<T = any>(
 ): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
     const res = await fetch(url, {
       ...options,
-      headers: {
-        ...DEFAULT_HEADERS,
-        ...(options.headers || {}),
-      },
+      headers: { ...DEFAULT_HEADERS, ...(options.headers || {}) },
       signal: controller.signal,
     });
-
     const rawText = await res.text();
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: `HTTP ${res.status} from ${url}: ${rawText.slice(0, 120).replace(/\s+/g, ' ')}`,
-      };
-    }
-
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status} from ${url}: ${rawText.slice(0, 120).replace(/\s+/g, ' ')}` };
     const trimmed = rawText.trim();
-    if (!trimmed || trimmed.startsWith('<')) {
-      return {
-        ok: false,
-        error: `Non-JSON response from ${url}: ${trimmed.slice(0, 120).replace(/\s+/g, ' ')}`,
-      };
-    }
-
-    const parsed = JSON.parse(trimmed) as T;
-    return { ok: true, data: parsed };
+    if (!trimmed || trimmed.startsWith('<')) return { ok: false, error: `Non-JSON from ${url}: ${trimmed.slice(0, 120).replace(/\s+/g, ' ')}` };
+    return { ok: true, data: JSON.parse(trimmed) as T };
   } catch (err: any) {
-    return {
-      ok: false,
-      error: err?.name === 'AbortError' ? `Timeout after ${timeoutMs}ms: ${url}` : err?.message || String(err),
-    };
+    return { ok: false, error: err?.name === 'AbortError' ? `Timeout ${timeoutMs}ms: ${url}` : err?.message || String(err) };
   } finally {
     clearTimeout(timer);
   }
 }
 
-/**
- * Fetches XML/RSS or text safely with timeout.
- */
 export async function safeFetchText(
   url: string,
   options: RequestInit = {},
@@ -172,31 +138,17 @@ export async function safeFetchText(
 ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
     const res = await fetch(url, {
       ...options,
-      headers: {
-        ...DEFAULT_HEADERS,
-        ...(options.headers || {}),
-      },
+      headers: { ...DEFAULT_HEADERS, ...(options.headers || {}) },
       signal: controller.signal,
     });
-
     const rawText = await res.text();
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: `HTTP ${res.status} from ${url}: ${rawText.slice(0, 120).replace(/\s+/g, ' ')}`,
-      };
-    }
-
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status} from ${url}: ${rawText.slice(0, 120).replace(/\s+/g, ' ')}` };
     return { ok: true, text: rawText };
   } catch (err: any) {
-    return {
-      ok: false,
-      error: err?.name === 'AbortError' ? `Timeout after ${timeoutMs}ms: ${url}` : err?.message || String(err),
-    };
+    return { ok: false, error: err?.name === 'AbortError' ? `Timeout ${timeoutMs}ms: ${url}` : err?.message || String(err) };
   } finally {
     clearTimeout(timer);
   }
@@ -205,32 +157,22 @@ export async function safeFetchText(
 export function getSupabaseClient(): SupabaseClient {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) {
-    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY/SUPABASE_ANON_KEY');
-  }
+  if (!url || !key) throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY/SUPABASE_ANON_KEY');
   return createClient(url, key, { auth: { persistSession: false } });
-}
-
-export function stripHtml(html: string | undefined | null): string {
+     export function stripHtml(html: string | undefined | null): string {
   if (!html) return '';
   return html
     .replace(/<!\[CDATA\[|\]\]>/g, ' ')
     .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ').trim();
 }
 
 export function extractXmlTag(block: string, tag: string): string {
   const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = block.match(new RegExp(`<${escapedTag}[^>]*>([\\s\\S]*?)<\\/${escapedTag}>`, 'i'));
-  if (!match) return '';
-  return match[1].replace(/^<!\[CDATA\[|\]\]>$/g, '').trim();
+  return match ? match[1].replace(/^<!\[CDATA\[|\]\]>$/g, '').trim() : '';
 }
 
 export function isBlockedUrl(url: string | undefined | null): boolean {
@@ -250,107 +192,101 @@ export function isNoisyOrScam(text: string): boolean {
 
 export function hasExplicitRequestIntent(text: string): boolean {
   const lower = text.toLowerCase();
-  if (EXCLUDE_DEMAND_NOISE.some((bad) => lower.includes(bad))) {
-    return false;
-  }
+  if (EXCLUDE_DEMAND_NOISE.some((bad) => lower.includes(bad))) return false;
   const hasPhrase = DEMAND_INTENT_PHRASES.some((phrase) => lower.includes(phrase));
-  const hasSubject =
-    matchesEducatorRole(lower) ||
-    lower.includes('freelancer') ||
-    lower.includes('lesson');
+  const hasSubject = matchesEducatorRole(lower) || lower.includes('freelancer') ||
+    lower.includes('lesson') || lower.includes('client') || lower.includes('software') || lower.includes('tool');
   return hasPhrase && hasSubject;
 }
 
-export function extractDirectContact(text: string, fallbackUrl: string): string {
-  const emailMatch = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-  if (emailMatch) return emailMatch[0];
-  const urlMatch = text.match(/https?:\/\/[^\s)>"']+/i);
-  if (urlMatch && !isBlockedUrl(urlMatch[0])) return urlMatch[0];
-  return fallbackUrl;
+function extractEmail(text: string): string | null {
+  return text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || null;
 }
-async function fetchHimalayasSupply(): Promise<{ leads: NormalizedLead[]; diag: SourceDiag }> {
+
+function extractDirectContactUrl(text: string, fallbackUrl: string): string {
+  const urlMatch = text.match(/https?:\/\/[^\s)>"']+/i);
+  return urlMatch && !isBlockedUrl(urlMatch[0]) ? urlMatch[0] : fallbackUrl;
+}
+
+function makeExternalId(leadType: LeadType, source: string, urlOrKey: string, title: string): string {
+  const base = `${leadType}|${source}|${urlOrKey}|${title}`.toLowerCase().trim();
+  let hash = 2166136261;
+  for (let i = 0; i < base.length; i += 1) {
+    hash ^= base.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${leadType.toLowerCase()}_${(hash >>> 0).toString(36)}`;
+}
+
+function buildLeadRow(input: {
+  lead_type: LeadType; source: string; platform: string; source_url: string;
+  title: string; description: string; company?: string | null; client_name?: string | null;
+  location?: string; country?: string | null; contact_url?: string | null; raw_data: Record<string, any>;
+}): DbLeadRow {
+  const combined = `${input.description} ${input.contact_url || ''}`;
+  return {
+    lead_type: input.lead_type, source: input.source, platform: input.platform,
+    source_url: input.source_url, title: input.title, description: input.description,
+    company: input.company ?? null, client_name: input.client_name ?? null,
+    location: input.location || 'Global / Remote', country: input.country ?? null,
+    contact_url: input.contact_url || extractDirectContactUrl(combined, input.source_url),
+    contact_email: extractEmail(combined), status: 'new',
+    external_id: makeExternalId(input.lead_type, input.source, input.source_url, input.title),
+    raw_data: input.raw_data,
+  };
+}
+}
+async function fetchHimalayasSupply(): Promise<{ leads: DbLeadRow[]; diag: SourceDiag }> {
   const res = await safeFetchJson<any>(
     'https://himalayas.app/jobs/api/search?q=teacher&ai_training=hide&limit=50'
   );
   if (!res.ok) {
     return {
       leads: [],
-      diag: {
-        source: 'Himalayas',
-        leadType: 'Supply',
-        rawCount: 0,
-        keptCount: 0,
-        insertedCount: 0,
-        duplicateCount: 0,
-        error: res.error,
-      },
+      diag: { source: 'Himalayas', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
     };
   }
 
   const rawJobs: any[] = Array.isArray(res.data?.jobs) ? res.data.jobs : [];
-  const leads: NormalizedLead[] = [];
+  const leads: DbLeadRow[] = [];
 
   for (const j of rawJobs) {
-    const sourceUrl = String(
-      j?.applicationLink || (j?.guid ? `https://himalayas.app/jobs/${j.guid}` : '')
-    ).trim();
+    const sourceUrl = String(j?.applicationLink || (j?.guid ? `https://himalayas.app/jobs/${j.guid}` : '')).trim();
     const desc = stripHtml(j?.description);
     const excerpt = stripHtml(j?.excerpt);
     const title = String(j?.title || '').trim();
     const blob = `${title} ${excerpt} ${desc}`;
-
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-      continue;
-    }
+    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
     const locArray = Array.isArray(j?.locationRestrictions) ? j.locationRestrictions : [];
-    const location = locArray.length > 0 ? locArray.join(', ') : 'Global / Remote';
-
-    leads.push({
-      lead_type: 'Supply',
-      source_name: 'Himalayas',
-      source_url: sourceUrl,
-      title: title || 'Educator Role',
-      organization_or_author: String(j?.companyName || 'Organization').trim(),
-      country_or_location: location,
-      contact_info: extractDirectContact(desc, sourceUrl),
-      summary: (excerpt || desc).slice(0, 280),
-      raw_fingerprint: `Supply|Himalayas|${sourceUrl}|${title}`,
-    });
+    leads.push(
+      buildLeadRow({
+        lead_type: 'Supply', source: 'Himalayas', platform: 'Himalayas', source_url: sourceUrl,
+        title: title || 'Educator Role', description: (excerpt || desc).slice(0, 500),
+        company: String(j?.companyName || 'Organization').trim(),
+        location: locArray.length > 0 ? locArray.join(', ') : 'Global / Remote',
+        country: locArray[0] ? String(locArray[0]) : null, contact_url: sourceUrl, raw_data: j,
+      })
+    );
   }
 
   return {
     leads,
-    diag: {
-      source: 'Himalayas',
-      leadType: 'Supply',
-      rawCount: rawJobs.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-    },
+    diag: { source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
 }
 
-async function fetchArbeitnowSupply(): Promise<{ leads: NormalizedLead[]; diag: SourceDiag }> {
+async function fetchArbeitnowSupply(): Promise<{ leads: DbLeadRow[]; diag: SourceDiag }> {
   const res = await safeFetchJson<any>('https://www.arbeitnow.com/api/job-board-api?page=1');
   if (!res.ok) {
     return {
       leads: [],
-      diag: {
-        source: 'Arbeitnow',
-        leadType: 'Supply',
-        rawCount: 0,
-        keptCount: 0,
-        insertedCount: 0,
-        duplicateCount: 0,
-        error: res.error,
-      },
+      diag: { source: 'Arbeitnow', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
     };
   }
 
   const rawJobs: any[] = Array.isArray(res.data?.data) ? res.data.data : [];
-  const leads: NormalizedLead[] = [];
+  const leads: DbLeadRow[] = [];
 
   for (const j of rawJobs) {
     const sourceUrl = String(j?.url || '').trim();
@@ -358,116 +294,71 @@ async function fetchArbeitnowSupply(): Promise<{ leads: NormalizedLead[]; diag: 
     const org = String(j?.company_name || 'Employer').trim();
     const desc = stripHtml(j?.description);
     const blob = `${title} ${org} ${desc}`;
+    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-      continue;
-    }
-
-    const loc = j?.location || (j?.remote ? 'Remote / Europe' : 'Europe');
-    leads.push({
-      lead_type: 'Supply',
-      source_name: 'Arbeitnow',
-      source_url: sourceUrl,
-      title: title || 'Teaching / Coaching Role',
-      organization_or_author: org,
-      country_or_location: String(loc).trim(),
-      contact_info: extractDirectContact(desc, sourceUrl),
-      summary: desc.slice(0, 280),
-      raw_fingerprint: `Supply|Arbeitnow|${sourceUrl}|${title}`,
-    });
+    leads.push(
+      buildLeadRow({
+        lead_type: 'Supply', source: 'Arbeitnow', platform: 'Arbeitnow', source_url: sourceUrl,
+        title: title || 'Teaching / Coaching Role', description: desc.slice(0, 500),
+        company: org, location: String(j?.location || (j?.remote ? 'Remote / Europe' : 'Europe')).trim(),
+        contact_url: sourceUrl, raw_data: j,
+      })
+    );
   }
 
   return {
     leads,
-    diag: {
-      source: 'Arbeitnow',
-      leadType: 'Supply',
-      rawCount: rawJobs.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-    },
+    diag: { source: 'Arbeitnow', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
 }
 
-async function fetchRemotiveSupply(): Promise<{ leads: NormalizedLead[]; diag: SourceDiag }> {
+async function fetchRemotiveSupply(): Promise<{ leads: DbLeadRow[]; diag: SourceDiag }> {
   const res = await safeFetchJson<any>('https://remotive.com/api/remote-jobs?limit=100');
   if (!res.ok) {
     return {
       leads: [],
-      diag: {
-        source: 'Remotive',
-        leadType: 'Supply',
-        rawCount: 0,
-        keptCount: 0,
-        insertedCount: 0,
-        duplicateCount: 0,
-        error: res.error,
-      },
+      diag: { source: 'Remotive', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
     };
   }
 
   const rawJobs: any[] = Array.isArray(res.data?.jobs) ? res.data.jobs : [];
-  const leads: NormalizedLead[] = [];
+  const leads: DbLeadRow[] = [];
 
   for (const j of rawJobs) {
     const sourceUrl = String(j?.url || '').trim();
     const title = String(j?.title || '').trim();
     const desc = stripHtml(j?.description);
     const blob = `${title} ${j?.category || ''} ${desc}`;
+    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-      continue;
-    }
-
-    leads.push({
-      lead_type: 'Supply',
-      source_name: 'Remotive',
-      source_url: sourceUrl,
-      title: title || 'Remote Educator',
-      organization_or_author: String(j?.company_name || 'Company').trim(),
-      country_or_location: String(j?.candidate_required_location || 'Global / Remote').trim(),
-      contact_info: extractDirectContact(desc, sourceUrl),
-      summary: desc.slice(0, 280),
-      raw_fingerprint: `Supply|Remotive|${sourceUrl}|${title}`,
-    });
+    leads.push(
+      buildLeadRow({
+        lead_type: 'Supply', source: 'Remotive', platform: 'Remotive', source_url: sourceUrl,
+        title: title || 'Remote Educator', description: desc.slice(0, 500),
+        company: String(j?.company_name || 'Company').trim(),
+        location: String(j?.candidate_required_location || 'Global / Remote').trim(),
+        contact_url: sourceUrl, raw_data: j,
+      })
+    );
   }
 
   return {
     leads,
-    diag: {
-      source: 'Remotive',
-      leadType: 'Supply',
-      rawCount: rawJobs.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-    },
+    diag: { source: 'Remotive', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
 }
 
-async function fetchRemoteOkSupply(): Promise<{ leads: NormalizedLead[]; diag: SourceDiag }> {
+async function fetchRemoteOkSupply(): Promise<{ leads: DbLeadRow[]; diag: SourceDiag }> {
   const res = await safeFetchJson<any>('https://remoteok.com/api');
   if (!res.ok) {
     return {
       leads: [],
-      diag: {
-        source: 'Remote OK',
-        leadType: 'Supply',
-        rawCount: 0,
-        keptCount: 0,
-        insertedCount: 0,
-        duplicateCount: 0,
-        error: res.error,
-      },
+      diag: { source: 'Remote OK', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
     };
   }
 
-  // Index 0 on Remote OK is a legal/metadata object; keep only items with `position`
-  const rawJobs: any[] = Array.isArray(res.data)
-    ? res.data.filter((item) => item && typeof item === 'object' && item.position)
-    : [];
-  const leads: NormalizedLead[] = [];
+  const rawJobs: any[] = Array.isArray(res.data) ? res.data.filter((item) => item && typeof item === 'object' && item.position) : [];
+  const leads: DbLeadRow[] = [];
 
   for (const j of rawJobs) {
     const sourceUrl = String(j?.url || (j?.slug ? `https://remoteok.com/l/${j.slug}` : '')).trim();
@@ -475,56 +366,33 @@ async function fetchRemoteOkSupply(): Promise<{ leads: NormalizedLead[]; diag: S
     const desc = stripHtml(j?.description);
     const tags = Array.isArray(j?.tags) ? j.tags.join(' ') : '';
     const blob = `${title} ${tags} ${desc}`;
+    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-      continue;
-    }
-
-    leads.push({
-      lead_type: 'Supply',
-      source_name: 'Remote OK',
-      source_url: sourceUrl,
-      title,
-      organization_or_author: String(j?.company || 'Company').trim(),
-      country_or_location: String(j?.location || 'Global / Remote').trim(),
-      contact_info: extractDirectContact(desc, sourceUrl),
-      summary: desc.slice(0, 280),
-      raw_fingerprint: `Supply|Remote OK|${sourceUrl}|${title}`,
-    });
+    leads.push(
+      buildLeadRow({
+        lead_type: 'Supply', source: 'Remote OK', platform: 'Remote OK', source_url: sourceUrl,
+        title, description: desc.slice(0, 500), company: String(j?.company || 'Company').trim(),
+        location: String(j?.location || 'Global / Remote').trim(), contact_url: sourceUrl, raw_data: j,
+      })
+    );
   }
 
   return {
     leads,
-    diag: {
-      source: 'Remote OK',
-      leadType: 'Supply',
-      rawCount: rawJobs.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-    },
+    diag: { source: 'Remote OK', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
-}
-
-async function fetchWeWorkRemotelySupply(): Promise<{ leads: NormalizedLead[]; diag: SourceDiag }> {
+      }
+async function fetchWeWorkRemotelySupply(): Promise<{ leads: DbLeadRow[]; diag: SourceDiag }> {
   const res = await safeFetchText('https://weworkremotely.com/remote-jobs.rss');
   if (!res.ok) {
     return {
       leads: [],
-      diag: {
-        source: 'We Work Remotely',
-        leadType: 'Supply',
-        rawCount: 0,
-        keptCount: 0,
-        insertedCount: 0,
-        duplicateCount: 0,
-        error: res.error,
-      },
+      diag: { source: 'We Work Remotely', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
     };
   }
 
   const itemMatches = res.text.match(/<item>[\s\S]*?<\/item>/gi) || [];
-  const leads: NormalizedLead[] = [];
+  const leads: DbLeadRow[] = [];
 
   for (const rawItem of itemMatches) {
     const rawTitle = stripHtml(extractXmlTag(rawItem, 'title'));
@@ -532,101 +400,63 @@ async function fetchWeWorkRemotelySupply(): Promise<{ leads: NormalizedLead[]; d
     const region = stripHtml(extractXmlTag(rawItem, 'region')) || 'Global / Remote';
     const desc = stripHtml(extractXmlTag(rawItem, 'description'));
     const blob = `${rawTitle} ${desc}`;
-
-    if (!link || isBlockedUrl(link) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-      continue;
-    }
+    if (!link || isBlockedUrl(link) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
     const [companyPart, ...roleParts] = rawTitle.split(':');
     const org = roleParts.length > 0 ? companyPart.trim() : 'We Work Remotely Employer';
     const roleTitle = roleParts.length > 0 ? roleParts.join(':').trim() : rawTitle;
 
-    leads.push({
-      lead_type: 'Supply',
-      source_name: 'We Work Remotely',
-      source_url: link,
-      title: roleTitle || 'Remote Role',
-      organization_or_author: org,
-      country_or_location: region,
-      contact_info: extractDirectContact(desc, link),
-      summary: desc.slice(0, 280),
-      raw_fingerprint: `Supply|We Work Remotely|${link}|${roleTitle}`,
-    });
+    leads.push(
+      buildLeadRow({
+        lead_type: 'Supply', source: 'We Work Remotely', platform: 'We Work Remotely', source_url: link,
+        title: roleTitle || 'Remote Role', description: desc.slice(0, 500),
+        company: org, location: region, contact_url: link, raw_data: { rawTitle, link, region },
+      })
+    );
   }
 
   return {
     leads,
-    diag: {
-      source: 'We Work Remotely',
-      leadType: 'Supply',
-      rawCount: itemMatches.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-    },
+    diag: { source: 'We Work Remotely', leadType: 'Supply', rawCount: itemMatches.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
 }
 
-async function fetchWorkingNomadsSupply(): Promise<{ leads: NormalizedLead[]; diag: SourceDiag }> {
+async function fetchWorkingNomadsSupply(): Promise<{ leads: DbLeadRow[]; diag: SourceDiag }> {
   const res = await safeFetchJson<any>('https://www.workingnomads.com/api/exposed_jobs/');
   if (!res.ok) {
     return {
       leads: [],
-      diag: {
-        source: 'Working Nomads',
-        leadType: 'Supply',
-        rawCount: 0,
-        keptCount: 0,
-        insertedCount: 0,
-        duplicateCount: 0,
-        error: res.error,
-      },
+      diag: { source: 'Working Nomads', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
     };
   }
 
   const rawJobs: any[] = Array.isArray(res.data) ? res.data : [];
-  const leads: NormalizedLead[] = [];
+  const leads: DbLeadRow[] = [];
 
   for (const j of rawJobs) {
     const sourceUrl = String(j?.url || '').trim();
     const title = String(j?.title || '').trim();
     const desc = stripHtml(j?.description);
     const blob = `${title} ${j?.category_name || ''} ${desc}`;
+    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-      continue;
-    }
-
-    leads.push({
-      lead_type: 'Supply',
-      source_name: 'Working Nomads',
-      source_url: sourceUrl,
-      title: title || 'Remote Role',
-      organization_or_author: String(j?.company_name || 'Company').trim(),
-      country_or_location: String(j?.location || 'Global / Remote').trim(),
-      contact_info: extractDirectContact(desc, sourceUrl),
-      summary: desc.slice(0, 280),
-      raw_fingerprint: `Supply|Working Nomads|${sourceUrl}|${title}`,
-    });
+    leads.push(
+      buildLeadRow({
+        lead_type: 'Supply', source: 'Working Nomads', platform: 'Working Nomads', source_url: sourceUrl,
+        title: title || 'Remote Role', description: desc.slice(0, 500),
+        company: String(j?.company_name || 'Company').trim(), location: String(j?.location || 'Global / Remote').trim(),
+        contact_url: sourceUrl, raw_data: j,
+      })
+    );
   }
 
   return {
     leads,
-    diag: {
-      source: 'Working Nomads',
-      leadType: 'Supply',
-      rawCount: rawJobs.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-    },
+    diag: { source: 'Working Nomads', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
 }
 
-export async function fetchSupplyLeads(): Promise<{
-  leads: NormalizedLead[];
-  diags: SourceDiag[];
-}> {
+export async function fetchSupplyLeads(): Promise<{ leads: DbLeadRow[]; diags: SourceDiag[] }> {
   const results = await Promise.all([
     fetchRemoteOkSupply(),
     fetchWeWorkRemotelySupply(),
@@ -640,24 +470,7 @@ export async function fetchSupplyLeads(): Promise<{
     leads: results.flatMap((r) => r.leads),
     diags: results.map((r) => r.diag),
   };
-  }
-export interface RawDemandCandidate {
-  sourceName: string;
-  sourceUrl: string;
-  titleOrText: string;
-  authorOrRequester?: string;
-  location?: string;
-  contactHint?: string;
 }
-
-const TARGET_DEMAND_SUBREDDITS = [
-  'forhire',
-  'HireaWriter',
-  'tutor',
-  'Teachers',
-  'learn_arabic',
-  'languagelearning',
-];
 
 async function getRedditOAuthToken(): Promise<string | null> {
   const clientId = process.env.REDDIT_CLIENT_ID;
@@ -667,10 +480,7 @@ async function getRedditOAuthToken(): Promise<string | null> {
   const authHeader = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
   const res = await safeFetchJson<any>('https://www.reddit.com/api/v1/access_token', {
     method: 'POST',
-    headers: {
-      Authorization: `Basic ${authHeader}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
+    headers: { Authorization: `Basic ${authHeader}`, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: 'grant_type=client_credentials',
   });
 
@@ -679,23 +489,16 @@ async function getRedditOAuthToken(): Promise<string | null> {
 }
 
 async function fetchRedditDemandCandidates(): Promise<{
-  candidates: RawDemandCandidate[];
-  rawCount: number;
-  mode: string;
-  error?: string;
+  candidates: RawDemandCandidate[]; rawCount: number; mode: string; error?: string;
 }> {
   const candidates: RawDemandCandidate[] = [];
   let rawCount = 0;
 
-  // 1. Try Reddit OAuth API first if credentials are configured
   const token = await getRedditOAuthToken();
   if (token) {
     const joinedSubs = TARGET_DEMAND_SUBREDDITS.join('+');
-    const oauthUrl = `https://oauth.reddit.com/r/${joinedSubs}/new?limit=50`;
-    const res = await safeFetchJson<any>(oauthUrl, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
+    const res = await safeFetchJson<any>(`https://oauth.reddit.com/r/${joinedSubs}/new?limit=50`, {
+      headers: { Authorization: `Bearer ${token}` },
     });
 
     if (res.ok) {
@@ -705,30 +508,23 @@ async function fetchRedditDemandCandidates(): Promise<{
       for (const child of children) {
         const post = child?.data;
         if (!post) continue;
-        const permalink = post.permalink
-          ? `https://www.reddit.com${post.permalink}`
-          : String(post.url || '').trim();
-        const combinedText = `${post.title || ''} ${post.selftext || ''}`.trim();
-
+        const permalink = post.permalink ? `https://www.reddit.com${post.permalink}` : String(post.url || '').trim();
         candidates.push({
           sourceName: `Reddit (${post.subreddit_name_prefixed || 'r/demand'})`,
           sourceUrl: permalink,
-          titleOrText: combinedText,
+          titleOrText: `${post.title || ''} ${post.selftext || ''}`.trim(),
           authorOrRequester: post.author ? `u/${post.author}` : 'Reddit User',
           location: 'Global / Online',
           contactHint: permalink,
         });
       }
-
       return { candidates, rawCount, mode: 'oauth' };
     }
   }
 
-  // 2. Fallback: Public Subreddit Atom/RSS Feeds (no HTML-as-JSON crash)
   const errors: string[] = [];
   for (const sub of TARGET_DEMAND_SUBREDDITS) {
-    const rssUrl = `https://www.reddit.com/r/${sub}/new/.rss?limit=25`;
-    const rssRes = await safeFetchText(rssUrl);
+    const rssRes = await safeFetchText(`https://www.reddit.com/r/${sub}/new/.rss?limit=25`);
     if (!rssRes.ok) {
       errors.push(`r/${sub}: ${rssRes.error}`);
       continue;
@@ -740,10 +536,8 @@ async function fetchRedditDemandCandidates(): Promise<{
     for (const entry of entries) {
       const title = stripHtml(extractXmlTag(entry, 'title'));
       const content = stripHtml(extractXmlTag(entry, 'content'));
-      const authorBlock = extractXmlTag(entry, 'author');
-      const authorName = stripHtml(extractXmlTag(authorBlock, 'name')) || 'Reddit User';
-      const linkMatch = entry.match(/<link[^>]+href="([^"]+)"/i);
-      const link = linkMatch ? linkMatch[1].trim() : '';
+      const authorName = stripHtml(extractXmlTag(extractXmlTag(entry, 'author'), 'name')) || 'Reddit User';
+      const link = entry.match(/<link[^>]+href="([^"]+)"/i)?.[1]?.trim() || '';
 
       candidates.push({
         sourceName: `Reddit (r/${sub})`,
@@ -762,8 +556,7 @@ async function fetchRedditDemandCandidates(): Promise<{
     mode: 'rss-fallback',
     error: errors.length === TARGET_DEMAND_SUBREDDITS.length ? errors.join(' | ') : undefined,
   };
-}
-
+      }
 async function fetchGoogleAlertsRssCandidates(
   alertRssUrls: string[]
 ): Promise<{ candidates: RawDemandCandidate[]; rawCount: number; errors: string[] }> {
@@ -778,24 +571,21 @@ async function fetchGoogleAlertsRssCandidates(
       continue;
     }
 
-    // Google Alerts RSS uses Atom <entry> blocks
     const entries = res.text.match(/<entry>[\s\S]*?<\/entry>/gi) || [];
     rawCount += entries.length;
 
     for (const entry of entries) {
       const title = stripHtml(extractXmlTag(entry, 'title'));
       const content = stripHtml(extractXmlTag(entry, 'content'));
-      const linkMatch = entry.match(/<link[^>]+href="([^"]+)"/i);
-      let rawLink = linkMatch ? linkMatch[1].trim() : '';
+      let rawLink = entry.match(/<link[^>]+href="([^"]+)"/i)?.[1]?.trim() || '';
 
-      // Unwrap Google redirect URL (?url=...) if present
       if (rawLink.includes('google.com/url?')) {
         try {
           const parsedUrl = new URL(rawLink);
           const actualTarget = parsedUrl.searchParams.get('url') || parsedUrl.searchParams.get('q');
           if (actualTarget) rawLink = actualTarget;
         } catch {
-          // Keep original link if URL parsing fails
+          // Keep original link
         }
       }
 
@@ -816,114 +606,68 @@ async function fetchGoogleAlertsRssCandidates(
 export async function fetchDemandLeads(
   externalCandidates: RawDemandCandidate[] = [],
   googleAlertRssUrls: string[] = []
-): Promise<{
-  leads: NormalizedLead[];
-  diags: SourceDiag[];
-}> {
-  const envAlerts = (process.env.GOOGLE_ALERTS_RSS_URLS || '')
-    .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean);
+): Promise<{ leads: DbLeadRow[]; diags: SourceDiag[] }> {
+  const envAlerts = (process.env.GOOGLE_ALERTS_RSS_URLS || '').split(',').map((u) => u.trim()).filter(Boolean);
   const allAlertUrls = Array.from(new Set([...envAlerts, ...googleAlertRssUrls]));
 
   const [redditRes, alertsRes] = await Promise.all([
     fetchRedditDemandCandidates(),
-    allAlertUrls.length > 0
-      ? fetchGoogleAlertsRssCandidates(allAlertUrls)
-      : Promise.resolve({ candidates: [], rawCount: 0, errors: [] }),
+    allAlertUrls.length > 0 ? fetchGoogleAlertsRssCandidates(allAlertUrls) : Promise.resolve({ candidates: [], rawCount: 0, errors: [] }),
   ]);
 
-  const allCandidates: RawDemandCandidate[] = [
-    ...externalCandidates,
-    ...redditRes.candidates,
-    ...alertsRes.candidates,
-  ];
-
-  const leads: NormalizedLead[] = [];
+  const allCandidates: RawDemandCandidate[] = [...externalCandidates, ...redditRes.candidates, ...alertsRes.candidates];
+  const leads: DbLeadRow[] = [];
 
   for (const item of allCandidates) {
     const cleanText = stripHtml(item.titleOrText);
     const sourceUrl = String(item.sourceUrl || '').trim();
+    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(cleanText) || !hasExplicitRequestIntent(cleanText)) continue;
 
-    if (
-      !sourceUrl ||
-      isBlockedUrl(sourceUrl) ||
-      isNoisyOrScam(cleanText) ||
-      !hasExplicitRequestIntent(cleanText)
-    ) {
-      continue;
-    }
-
-    leads.push({
-      lead_type: 'Demand',
-      source_name: item.sourceName || 'Community Request Feed',
-      source_url: sourceUrl,
-      title: cleanText.slice(0, 120),
-      organization_or_author: (item.authorOrRequester || 'Requester').trim(),
-      country_or_location: (item.location || 'Global / Remote').trim(),
-      contact_info: item.contactHint || extractDirectContact(cleanText, sourceUrl),
-      summary: cleanText.slice(0, 280),
-      raw_fingerprint: `Demand|${item.sourceName}|${sourceUrl}|${cleanText.slice(0, 80)}`,
-    });
+    const srcName = item.sourceName || 'Community Request Feed';
+    leads.push(
+      buildLeadRow({
+        lead_type: 'Demand', source: srcName, platform: srcName.startsWith('Reddit') ? 'Reddit' : 'Web',
+        source_url: sourceUrl, title: cleanText.slice(0, 120) || 'Demand Request',
+        description: cleanText.slice(0, 500), client_name: (item.authorOrRequester || 'Requester').trim(),
+        location: (item.location || 'Global / Remote').trim(), contact_url: item.contactHint || sourceUrl, raw_data: item,
+      })
+    );
   }
 
   const diags: SourceDiag[] = [
     {
-      source: `Reddit (${redditRes.mode})`,
-      leadType: 'Demand',
+      source: `Reddit (${redditRes.mode})`, leadType: 'Demand',
       rawCount: redditRes.rawCount + externalCandidates.length,
-      keptCount: leads.filter((l) => l.source_name !== 'Google Alerts RSS').length,
-      insertedCount: 0,
-      duplicateCount: 0,
-      error: redditRes.error,
+      keptCount: leads.filter((l) => l.source !== 'Google Alerts RSS').length,
+      insertedCount: 0, duplicateCount: 0, error: redditRes.error,
     },
   ];
 
   if (allAlertUrls.length > 0) {
     diags.push({
-      source: 'Google Alerts RSS',
-      leadType: 'Demand',
-      rawCount: alertsRes.rawCount,
-      keptCount: leads.filter((l) => l.source_name === 'Google Alerts RSS').length,
-      insertedCount: 0,
-      duplicateCount: 0,
-      error: alertsRes.errors.length > 0 ? alertsRes.errors.join(' | ') : undefined,
+      source: 'Google Alerts RSS', leadType: 'Demand', rawCount: alertsRes.rawCount,
+      keptCount: leads.filter((l) => l.source === 'Google Alerts RSS').length,
+      insertedCount: 0, duplicateCount: 0, error: alertsRes.errors.length > 0 ? alertsRes.errors.join(' | ') : undefined,
     });
   }
 
   return { leads, diags };
-    }
-export interface CreatorRssFeed {
-  name: string;
-  url: string;
 }
 
-const DEFAULT_SAAS_RSS_FEEDS: CreatorRssFeed[] = [
-  { name: 'Medium Education', url: 'https://medium.com/feed/tag/education' },
-  { name: 'Medium Coaching', url: 'https://medium.com/feed/tag/coaching' },
-  { name: 'Medium Language Learning', url: 'https://medium.com/feed/tag/language-learning' },
-];
-
-async function fetchDevToSaas(): Promise<{ leads: NormalizedLead[]; diag: SourceDiag }> {
+async function fetchDevToSaas(): Promise<{ leads: DbLeadRow[]; diag: SourceDiag }> {
   const tags = ['teaching', 'education', 'career', 'mentorship', 'productivity'];
   const tagResults = await Promise.all(
-    tags.map((tag) =>
-      safeFetchJson<any[]>(`https://dev.to/api/articles?tag=${encodeURIComponent(tag)}&per_page=30`)
-    )
+    tags.map((tag) => safeFetchJson<any[]>(`https://dev.to/api/articles?tag=${encodeURIComponent(tag)}&per_page=30`))
   );
 
   const rawArticles: any[] = [];
   const errors: string[] = [];
-
   for (const res of tagResults) {
-    if (res.ok && Array.isArray(res.data)) {
-      rawArticles.push(...res.data);
-    } else if (!res.ok) {
-      errors.push(res.error);
-    }
+    if (res.ok && Array.isArray(res.data)) rawArticles.push(...res.data);
+    else if (!res.ok) errors.push(res.error);
   }
 
-  const leads: NormalizedLead[] = [];
+  const leads: DbLeadRow[] = [];
   for (const art of rawArticles) {
     const sourceUrl = String(art?.url || '').trim();
     const user = art?.user || {};
@@ -932,84 +676,52 @@ async function fetchDevToSaas(): Promise<{ leads: NormalizedLead[]; diag: Source
     const desc = stripHtml(art?.description);
     const title = String(art?.title || '').trim();
     const blob = `${title} ${desc} ${tagsStr} ${creatorName}`;
-
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-      continue;
-    }
+    if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
     const personalSite =
-      typeof user?.website_url === 'string' &&
-      user.website_url.trim().startsWith('http') &&
-      !isBlockedUrl(user.website_url)
+      typeof user?.website_url === 'string' && user.website_url.trim().startsWith('http') && !isBlockedUrl(user.website_url)
         ? user.website_url.trim()
         : '';
 
-    const contactInfo =
-      personalSite || (user?.username ? `https://dev.to/${user.username}` : sourceUrl);
-
-    leads.push({
-      lead_type: 'SaaS',
-      source_name: 'DEV.to',
-      source_url: sourceUrl,
-      title: `${creatorName} — ${title || 'Educational Content'}`.slice(0, 140),
-      organization_or_author: creatorName,
-      country_or_location: 'Global / Remote',
-      contact_info: contactInfo,
-      summary: (desc || title).slice(0, 280),
-      raw_fingerprint: `SaaS|DEV.to|${user?.username || creatorName}|${sourceUrl}`,
-    });
+    leads.push(
+      buildLeadRow({
+        lead_type: 'SaaS', source: 'DEV.to', platform: 'DEV.to', source_url: sourceUrl,
+        title: `${creatorName} — ${title || 'Educational Content'}`.slice(0, 140),
+        description: (desc || title).slice(0, 500), company: creatorName,
+        contact_url: personalSite || (user?.username ? `https://dev.to/${user.username}` : sourceUrl), raw_data: art,
+      })
+    );
   }
 
   return {
     leads,
     diag: {
-      source: 'DEV.to',
-      leadType: 'SaaS',
-      rawCount: rawArticles.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-      error: errors.length === tags.length ? errors[0] : undefined,
+      source: 'DEV.to', leadType: 'SaaS', rawCount: rawArticles.length, keptCount: leads.length,
+      insertedCount: 0, duplicateCount: 0, error: errors.length === tags.length ? errors[0] : undefined,
     },
   };
-}
-
-async function fetchSingleCreatorRss(
-  feed: CreatorRssFeed
-): Promise<{ leads: NormalizedLead[]; diag: SourceDiag }> {
+    }
+async function fetchSingleCreatorRss(feed: CreatorRssFeed): Promise<{ leads: DbLeadRow[]; diag: SourceDiag }> {
   const res = await safeFetchText(feed.url);
   if (!res.ok) {
     return {
       leads: [],
-      diag: {
-        source: feed.name,
-        leadType: 'SaaS',
-        rawCount: 0,
-        keptCount: 0,
-        insertedCount: 0,
-        duplicateCount: 0,
-        error: res.error,
-      },
+      diag: { source: feed.name, leadType: 'SaaS', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
     };
   }
 
-  // Support both RSS <item> and Atom <entry> formats (Medium, Substack, WordPress, Ghost)
   const isAtom = !/<item>/i.test(res.text) && /<entry>/i.test(res.text);
   const blocks = isAtom
     ? res.text.match(/<entry>[\s\S]*?<\/entry>/gi) || []
     : res.text.match(/<item>[\s\S]*?<\/item>/gi) || [];
 
-  const leads: NormalizedLead[] = [];
+  const leads: DbLeadRow[] = [];
 
   for (const block of blocks) {
     const title = stripHtml(extractXmlTag(block, 'title'));
-    let link = '';
-    if (isAtom) {
-      const linkMatch = block.match(/<link[^>]+href="([^"]+)"/i);
-      link = linkMatch ? linkMatch[1].trim() : '';
-    } else {
-      link = stripHtml(extractXmlTag(block, 'link'));
-    }
+    const link = isAtom
+      ? block.match(/<link[^>]+href="([^"]+)"/i)?.[1]?.trim() || ''
+      : stripHtml(extractXmlTag(block, 'link'));
 
     const authorRaw = isAtom
       ? extractXmlTag(extractXmlTag(block, 'author'), 'name')
@@ -1023,42 +735,25 @@ async function fetchSingleCreatorRss(
     );
 
     const blob = `${title} ${creator} ${content}`;
-    if (!link || isBlockedUrl(link) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-      continue;
-    }
+    if (!link || isBlockedUrl(link) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
-    leads.push({
-      lead_type: 'SaaS',
-      source_name: feed.name,
-      source_url: link,
-      title: `${creator} — ${title}`.slice(0, 140),
-      organization_or_author: creator,
-      country_or_location: 'Global / Remote',
-      contact_info: extractDirectContact(content, link),
-      summary: content.slice(0, 280),
-      raw_fingerprint: `SaaS|${feed.name}|${creator}|${link}`,
-    });
+    leads.push(
+      buildLeadRow({
+        lead_type: 'SaaS', source: feed.name, platform: feed.name.includes('Medium') ? 'Medium' : 'RSS',
+        source_url: link, title: `${creator} — ${title}`.slice(0, 140),
+        description: content.slice(0, 500), company: creator, contact_url: link,
+        raw_data: { title, link, creator },
+      })
+    );
   }
 
   return {
     leads,
-    diag: {
-      source: feed.name,
-      leadType: 'SaaS',
-      rawCount: blocks.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-    },
+    diag: { source: feed.name, leadType: 'SaaS', rawCount: blocks.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
   };
 }
 
-/**
- * Optional Google Programmable Search (Custom Search JSON API) for discovering
- * personal educator/coach websites and public LinkedIn profiles safely.
- * Requires GOOGLE_CSE_API_KEY and GOOGLE_CSE_ID in .env; skips cleanly if unset.
- */
-async function fetchGoogleCseSaas(): Promise<{ leads: NormalizedLead[]; diag: SourceDiag } | null> {
+async function fetchGoogleCseSaas(): Promise<{ leads: DbLeadRow[]; diag: SourceDiag } | null> {
   const apiKey = process.env.GOOGLE_CSE_API_KEY;
   const cx = process.env.GOOGLE_CSE_ID;
   if (!apiKey || !cx) return null;
@@ -1069,7 +764,7 @@ async function fetchGoogleCseSaas(): Promise<{ leads: NormalizedLead[]; diag: So
     'site:linkedin.com/in "online tutor" OR "language teacher" OR "life coach"',
   ];
 
-  const leads: NormalizedLead[] = [];
+  const leads: DbLeadRow[] = [];
   let rawCount = 0;
   const errors: string[] = [];
 
@@ -1092,38 +787,30 @@ async function fetchGoogleCseSaas(): Promise<{ leads: NormalizedLead[]; diag: So
       const title = stripHtml(item?.title);
       const snippet = stripHtml(item?.snippet);
       const blob = `${title} ${snippet}`;
+      if (!link || isBlockedUrl(link) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
-      if (!link || isBlockedUrl(link) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) {
-        continue;
-      }
-
-      const sourceLabel = link.includes('linkedin.com')
-        ? 'LinkedIn (via Google CSE)'
-        : 'Personal Website (via Google CSE)';
-
-      leads.push({
-        lead_type: 'SaaS',
-        source_name: sourceLabel,
-        source_url: link,
-        title: title.slice(0, 140) || 'Educator / Coach Profile',
-        organization_or_author: String(item?.displayLink || 'Independent Educator').trim(),
-        country_or_location: 'Global / Remote',
-        contact_info: extractDirectContact(snippet, link),
-        summary: snippet.slice(0, 280),
-        raw_fingerprint: `SaaS|GoogleCSE|${link}`,
-      });
+      const isLinkedIn = link.includes('linkedin.com');
+      leads.push(
+        buildLeadRow({
+          lead_type: 'SaaS',
+          source: isLinkedIn ? 'LinkedIn (via Google CSE)' : 'Personal Website (via Google CSE)',
+          platform: isLinkedIn ? 'LinkedIn' : 'Google CSE',
+          source_url: link,
+          title: title.slice(0, 140) || 'Educator / Coach Profile',
+          description: snippet.slice(0, 500),
+          company: String(item?.displayLink || 'Independent Educator').trim(),
+          contact_url: link,
+          raw_data: item,
+        })
+      );
     }
   }
 
   return {
     leads,
     diag: {
-      source: 'Google CSE (Websites & LinkedIn)',
-      leadType: 'SaaS',
-      rawCount,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
+      source: 'Google CSE (Websites & LinkedIn)', leadType: 'SaaS', rawCount,
+      keptCount: leads.length, insertedCount: 0, duplicateCount: 0,
       error: errors.length === queries.length ? errors[0] : undefined,
     },
   };
@@ -1131,14 +818,9 @@ async function fetchGoogleCseSaas(): Promise<{ leads: NormalizedLead[]; diag: So
 
 export async function fetchSaasLeads(
   extraCreatorFeeds: CreatorRssFeed[] = []
-): Promise<{
-  leads: NormalizedLead[];
-  diags: SourceDiag[];
-}> {
+): Promise<{ leads: DbLeadRow[]; diags: SourceDiag[] }> {
   const envSubstackUrls = (process.env.SAAS_CREATOR_RSS_URLS || '')
-    .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean)
+    .split(',').map((u) => u.trim()).filter(Boolean)
     .map((url, idx) => ({ name: `Creator RSS #${idx + 1}`, url }));
 
   const allRssFeeds = [...DEFAULT_SAAS_RSS_FEEDS, ...envSubstackUrls, ...extraCreatorFeeds];
@@ -1149,34 +831,21 @@ export async function fetchSaasLeads(
     fetchGoogleCseSaas(),
   ]);
 
-  const leads = [
-    ...devRes.leads,
-    ...rssResults.flatMap((r) => r.leads),
-    ...(cseRes ? cseRes.leads : []),
-  ];
-
-  const diags = [
-    devRes.diag,
-    ...rssResults.map((r) => r.diag),
-    ...(cseRes ? [cseRes.diag] : []),
-  ];
-
-  return { leads, diags };
+  return {
+    leads: [...devRes.leads, ...rssResults.flatMap((r) => r.leads), ...(cseRes ? cseRes.leads : [])],
+    diags: [devRes.diag, ...rssResults.map((r) => r.diag), ...(cseRes ? [cseRes.diag] : [])],
+  };
       }
-export function deduplicateInMemory(leads: NormalizedLead[]): NormalizedLead[] {
-  const seenFingerprints = new Set<string>();
+export function deduplicateInMemory(leads: DbLeadRow[]): DbLeadRow[] {
+  const seenIds = new Set<string>();
   const seenUrls = new Set<string>();
-  const unique: NormalizedLead[] = [];
+  const unique: DbLeadRow[] = [];
 
   for (const lead of leads) {
-    const fpKey = lead.raw_fingerprint.toLowerCase().trim();
+    const idKey = lead.external_id.toLowerCase().trim();
     const urlKey = lead.source_url.toLowerCase().trim();
-
-    if (seenFingerprints.has(fpKey) || (urlKey && seenUrls.has(urlKey))) {
-      continue;
-    }
-
-    seenFingerprints.add(fpKey);
+    if (seenIds.has(idKey) || (urlKey && seenUrls.has(urlKey))) continue;
+    seenIds.add(idKey);
     if (urlKey) seenUrls.add(urlKey);
     unique.push(lead);
   }
@@ -1184,15 +853,13 @@ export function deduplicateInMemory(leads: NormalizedLead[]): NormalizedLead[] {
   return unique;
 }
 
-function findMatchingDiag(lead: NormalizedLead, diags: SourceDiag[]): SourceDiag | undefined {
-  // Exact match first (e.g. "Supply:Remote OK" or "SaaS:DEV.to")
+function findMatchingDiag(lead: DbLeadRow, diags: SourceDiag[]): SourceDiag | undefined {
   const exact = diags.find(
-    (d) => d.leadType === lead.lead_type && d.source.toLowerCase() === lead.source_name.toLowerCase()
+    (d) => d.leadType === lead.lead_type && d.source.toLowerCase() === lead.source.toLowerCase()
   );
   if (exact) return exact;
 
-  // Reddit Demand sub-sources (e.g. "Reddit (r/tutor)" -> "Reddit (rss-fallback)" or "Reddit (oauth)")
-  if (lead.lead_type === 'Demand' && lead.source_name.startsWith('Reddit')) {
+  if (lead.lead_type === 'Demand' && lead.source.startsWith('Reddit')) {
     return diags.find((d) => d.leadType === 'Demand' && d.source.startsWith('Reddit'));
   }
 
@@ -1201,13 +868,9 @@ function findMatchingDiag(lead: NormalizedLead, diags: SourceDiag[]): SourceDiag
 
 export async function saveLeadsToSupabase(
   supabase: SupabaseClient,
-  leads: NormalizedLead[],
+  leads: DbLeadRow[],
   diags: SourceDiag[]
-): Promise<{
-  totalInserted: number;
-  totalDuplicates: number;
-  dbErrors: string[];
-}> {
+): Promise<{ totalInserted: number; totalDuplicates: number; dbErrors: string[] }> {
   let totalInserted = 0;
   let totalDuplicates = 0;
   const dbErrors: string[] = [];
@@ -1215,7 +878,9 @@ export async function saveLeadsToSupabase(
   for (const lead of leads) {
     const matchedDiag = findMatchingDiag(lead, diags);
 
-    const { error } = await supabase.from('leads').insert(lead);
+    const { error } = await supabase
+      .from('leads')
+      .upsert(lead, { onConflict: 'external_id', ignoreDuplicates: true });
 
     if (!error) {
       totalInserted += 1;
@@ -1223,32 +888,36 @@ export async function saveLeadsToSupabase(
       continue;
     }
 
-    // PostgreSQL unique_violation (23505) across any unique constraint on `leads`
     if (error.code === '23505') {
       totalDuplicates += 1;
       if (matchedDiag) matchedDiag.duplicateCount += 1;
       continue;
     }
 
-    // Record unexpected DB error without crashing the whole API response
-    const msg = `[${lead.source_name} | ${lead.lead_type}] (${error.code || 'DB_ERR'}): ${error.message}`;
-    if (dbErrors.length < 10 && !dbErrors.includes(msg)) {
-      dbErrors.push(msg);
+    if (error.code === '42P10') {
+      const insertRes = await supabase.from('leads').insert(lead);
+      if (!insertRes.error) {
+        totalInserted += 1;
+        if (matchedDiag) matchedDiag.insertedCount += 1;
+        continue;
+      }
+      if (insertRes.error.code === '23505') {
+        totalDuplicates += 1;
+        if (matchedDiag) matchedDiag.duplicateCount += 1;
+        continue;
+      }
+      const msg = `[${lead.source} | ${lead.lead_type}] (${insertRes.error.code || 'DB_ERR'}): ${insertRes.error.message}`;
+      if (dbErrors.length < 10 && !dbErrors.includes(msg)) dbErrors.push(msg);
+      if (matchedDiag && !matchedDiag.error) matchedDiag.error = insertRes.error.message;
+      continue;
     }
-    if (matchedDiag && !matchedDiag.error) {
-      matchedDiag.error = error.message;
-    }
+
+    const msg = `[${lead.source} | ${lead.lead_type}] (${error.code || 'DB_ERR'}): ${error.message}`;
+    if (dbErrors.length < 10 && !dbErrors.includes(msg)) dbErrors.push(msg);
+    if (matchedDiag && !matchedDiag.error) matchedDiag.error = error.message;
   }
 
   return { totalInserted, totalDuplicates, dbErrors };
-  }
-import { Router } from 'express';
-
-export interface RunPipelineOptions {
-  externalDemandCandidates?: RawDemandCandidate[];
-  googleAlertRssUrls?: string[];
-  extraCreatorFeeds?: CreatorRssFeed[];
-  subscriptionLinks?: SubscriptionLinks[];
 }
 
 export async function runAllLeadPipelines(
@@ -1274,8 +943,7 @@ export async function runAllLeadPipelines(
     fetchSaasLeads([...extraCreatorFeeds, ...feedFromLinks]),
   ]);
 
-  const combined = [...supplyRes.leads, ...demandRes.leads, ...saasRes.leads];
-  const uniqueLeads = deduplicateInMemory(combined);
+  const uniqueLeads = deduplicateInMemory([...supplyRes.leads, ...demandRes.leads, ...saasRes.leads]);
   const diagnostics = [...supplyRes.diags, ...demandRes.diags, ...saasRes.diags];
 
   let totalInserted = 0;
@@ -1294,14 +962,7 @@ export async function runAllLeadPipelines(
     dbErrors.push(`Supabase client unavailable: ${dbInitErr?.message || String(dbInitErr)}`);
   }
 
-  return {
-    leads: uniqueLeads,
-    diagnostics,
-    totalInserted,
-    totalDuplicates,
-    dbErrors,
-    persisted,
-  };
+  return { leads: uniqueLeads, diagnostics, totalInserted, totalDuplicates, dbErrors, persisted };
 }
 
 export async function fetchLeadsHandler(req: Request, res: Response): Promise<void> {
@@ -1310,24 +971,11 @@ export async function fetchLeadsHandler(req: Request, res: Response): Promise<vo
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
 
-    const externalDemandCandidates = Array.isArray(body.demandCandidates)
-      ? body.demandCandidates
-      : [];
-    const googleAlertRssUrls = Array.isArray(body.googleAlertRssUrls)
-      ? body.googleAlertRssUrls
-      : [];
-    const extraCreatorFeeds = Array.isArray(body.extraCreatorFeeds)
-      ? body.extraCreatorFeeds
-      : [];
-    const subscriptionLinks = Array.isArray(body.subscriptionLinks)
-      ? body.subscriptionLinks
-      : [];
-
     const result = await runAllLeadPipelines({
-      externalDemandCandidates,
-      googleAlertRssUrls,
-      extraCreatorFeeds,
-      subscriptionLinks,
+      externalDemandCandidates: Array.isArray(body.demandCandidates) ? body.demandCandidates : [],
+      googleAlertRssUrls: Array.isArray(body.googleAlertRssUrls) ? body.googleAlertRssUrls : [],
+      extraCreatorFeeds: Array.isArray(body.extraCreatorFeeds) ? body.extraCreatorFeeds : [],
+      subscriptionLinks: Array.isArray(body.subscriptionLinks) ? body.subscriptionLinks : [],
     });
 
     res.status(200).json({
