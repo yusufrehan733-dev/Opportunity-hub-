@@ -1,147 +1,54 @@
-import crypto from "crypto";
+import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
-const ADMIN_EMAIL = "logicguild733@gmail.com";
+function sendJson(res: any, statusCode: number, payload: any) {
+  res.setHeader("Content-Type", "application/json");
+  return res.status(statusCode).json(payload);
+}
 
-const SUPABASE_URL =
-  process.env.SUPABASE_URL ||
-  process.env.VITE_SUPABASE_URL ||
-  "";
+function getSupabaseAdmin() {
+  const supabaseUrl =
+    process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
 
-const SUPABASE_SERVICE_ROLE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-
-function getSupabase() {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+  if (!supabaseUrl || !serviceRoleKey) {
     throw new Error(
-      "Supabase server environment variables are missing."
+      "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variables."
     );
   }
 
-  return createClient(
-    SUPABASE_URL,
-    SUPABASE_SERVICE_ROLE_KEY,
-    {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    }
-  );
-}
-
-function sendJson(
-  res: any,
-  status: number,
-  data: any
-) {
-  res.status(status);
-  res.setHeader(
-    "Content-Type",
-    "application/json"
-  );
-  return res.json(data);
-}
-
-function getBearerToken(req: any) {
-  const header =
-    req.headers?.authorization || "";
-
-  if (!header.startsWith("Bearer ")) {
-    return null;
-  }
-
-  return header.slice(7).trim();
-}
-
-async function requireAdmin(
-  req: any,
-  res: any,
-  supabase: any
-) {
-  const token = getBearerToken(req);
-
-  if (!token) {
-    sendJson(res, 401, {
-      success: false,
-      error: "Authentication required",
-    });
-    return null;
-  }
-
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser(token);
-
-  if (error || !user) {
-    sendJson(res, 401, {
-      success: false,
-      error: "Invalid authentication",
-    });
-    return null;
-  }
-
-  if (
-    String(user.email || "").toLowerCase() !==
-    ADMIN_EMAIL.toLowerCase()
-  ) {
-    sendJson(res, 403, {
-      success: false,
-      error: "Admin access denied",
-    });
-    return null;
-  }
-
-  return user;
+  return createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
 }
 
 function validPlan(plan: string) {
-  return ["Basic", "Premium", "Gold"].includes(
-    plan
-  );
+  return ["Basic", "Pro", "Premium", "Enterprise"].includes(plan);
 }
 
-function addDays(
-  date: Date,
-  days: number
-) {
-  const result = new Date(date);
-  result.setDate(
-    result.getDate() + days
-  );
-  return result.toISOString();
+function addDays(date: Date, days: number) {
+  const next = new Date(date.getTime());
+  next.setDate(next.getDate() + days);
+  return next.toISOString();
 }
+
 function getStatus(user: any) {
   const now = new Date();
-
-  const trialEnd = user.trial_end
-    ? new Date(user.trial_end)
+  const subEnd = user?.subscription_end
+    ? new Date(user.subscription_end)
     : null;
+  const trialEnd = user?.trial_end ? new Date(user.trial_end) : null;
 
-  const subscriptionEnd =
-    user.subscription_end
-      ? new Date(user.subscription_end)
-      : null;
-
-  if (
-    subscriptionEnd &&
-    subscriptionEnd > now
-  ) {
+  if (subEnd && subEnd > now) {
     return "active";
   }
 
-  if (
-    trialEnd &&
-    trialEnd > now
-  ) {
+  if (trialEnd && trialEnd > now) {
     return "trial";
   }
 
-  if (
-    trialEnd &&
-    trialEnd <= now
-  ) {
+  if ((subEnd && subEnd <= now) || (trialEnd && trialEnd <= now)) {
     return "expired";
   }
 
@@ -150,85 +57,58 @@ function getStatus(user: any) {
 
 function isUserActive(user: any) {
   const status = getStatus(user);
-
-  return (
-    status === "trial" ||
-    status === "active"
-  );
+  return status === "trial" || status === "active";
 }
 
 function getOrigin(req: any) {
-  const forwardedHost =
-    req.headers?.["x-forwarded-host"];
-
+  const forwardedHost = req.headers?.["x-forwarded-host"];
   const host =
-    (Array.isArray(forwardedHost)
-      ? forwardedHost[0]
-      : forwardedHost) ||
+    (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) ||
     req.headers?.host ||
     "";
 
-  const forwardedProto =
-    req.headers?.["x-forwarded-proto"];
-
+  const forwardedProto = req.headers?.["x-forwarded-proto"];
   const protocol =
-    (Array.isArray(forwardedProto)
-      ? forwardedProto[0]
-      : forwardedProto) ||
+    (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto) ||
     "https";
 
   return `${protocol}://${host}`;
 }
 
-async function getUsers(
-  supabase: any
-) {
+async function getUsers(supabase: any) {
   /*
    * These are the actual users columns we established.
    * Do NOT add active here.
    */
-  const {
-    data,
-    error,
-  } = await supabase
+  const { data, error } = await supabase
     .from("users")
-    .select(
-      "id,name,plan,trial_start,trial_end,subscription_end"
-    )
-    .order("trial_start", {
-      ascending: false,
-    });
+    .select("id,name,plan,trial_start,trial_end,subscription_end")
+    .order("trial_start", { ascending: false });
 
   if (error) {
     throw error;
   }
 
-  const authUsers: Record<
-    string,
-    string
-  > = {};
+  const authUsers: Record<string, string> = {};
 
   try {
     let page = 1;
 
     while (true) {
-      const result =
-        await supabase.auth.admin.listUsers({
-          page,
-          perPage: 1000,
-        });
+      const result = await supabase.auth.admin.listUsers({
+        page,
+        perPage: 1000,
+      });
 
       if (result.error) {
         break;
       }
 
-      const authList =
-        result.data?.users || [];
+      const authList = result.data?.users || [];
 
       for (const authUser of authList) {
         if (authUser.id) {
-          authUsers[authUser.id] =
-            authUser.email || "";
+          authUsers[authUser.id] = authUser.email || "";
         }
       }
 
@@ -242,385 +122,137 @@ async function getUsers(
     // Auth email lookup is optional.
   }
 
-  return (data || []).map(
-    (user: any) => {
-      const status =
-        getStatus(user);
+  return (data || []).map((user: any) => {
+    const status = getStatus(user);
 
-      return {
-        id: user.id,
-        email:
-          authUsers[user.id] ||
-          "No email linked",
-        name: user.name || null,
-        plan: user.plan || "Basic",
-        status,
-        is_active:
-          isUserActive(user),
-        subscription_end:
-          user.subscription_end ||
-          null,
-        trial_start:
-          user.trial_start || null,
-        trial_end:
-          user.trial_end || null,
-      };
-    }
-  );
-      }
-export default async function handler(
-  req: any,
-  res: any
+    return {
+      id: user.id,
+      email: authUsers[user.id] || "No email linked",
+      name: user.name || null,
+      plan: user.plan || "Basic",
+      status,
+      is_active: isUserActive(user),
+      subscription_end: user.subscription_end || null,
+      trial_start: user.trial_start || null,
+      trial_end: user.trial_end || null,
+    };
+  });
+}
+
+async function safeSelectTable(
+  supabase: any,
+  tableName: string,
+  orderColumn?: string
 ) {
-  if (req.method === "OPTIONS") {
-    res.setHeader(
-      "Access-Control-Allow-Origin",
-      "*"
-    );
-    res.setHeader(
-      "Access-Control-Allow-Headers",
-      "Authorization, Content-Type"
-    );
-    res.setHeader(
-      "Access-Control-Allow-Methods",
-      "GET,POST,OPTIONS"
-    );
-
-    return res.status(204).end();
-  }
-
-  const supabase = getSupabase();
-
-  const admin =
-    await requireAdmin(
-      req,
-      res,
-      supabase
-    );
-
-  if (!admin) {
-    return;
-  }
-
-  const action =
-    String(
-      req.query?.action || ""
-    ).trim();
-
   try {
-    /*
-     * OVERVIEW
-     */
-    if (action === "overview") {
-      const users =
-        await getUsers(
-          supabase
-        );
+    let query = supabase.from(tableName).select("*");
+    if (orderColumn) {
+      query = query.order(orderColumn, { ascending: false });
+    }
+    const { data, error } = await query;
+    if (error) {
+      return [];
+    }
+    return data || [];
+  } catch {
+    return [];
+  }
+}
 
-      const activeUsers =
-        users.filter(
-          (user: any) =>
-            user.is_active
-        ).length;
+async function getLeads(supabase: any) {
+  // Fetch all rows from public.leads without filtering out status = 'new'
+  const { data, error } = await supabase
+    .from("leads")
+    .select("*")
+    .limit(1000);
 
-      const {
-        count: demandCount,
-        error: demandError,
-      } = await supabase
-        .from("demand_leads")
-        .select("*", {
-          count: "exact",
-          head: true,
-        });
+  if (error) {
+    throw error;
+  }
 
-      if (demandError) {
-        throw demandError;
-      }
+  const rows = Array.isArray(data) ? data : [];
 
-      const {
-        count: supplyCount,
-        error: supplyError,
-      } = await supabase
-        .from("supply_leads")
-        .select("*", {
-          count: "exact",
-          head: true,
-        });
+  // Sort newest first in memory so missing/custom timestamp column names never fail the query
+  rows.sort((a: any, b: any) => {
+    const tA = new Date(a?.created_at || a?.inserted_at || 0).getTime();
+    const tB = new Date(b?.created_at || b?.inserted_at || 0).getTime();
+    return tB - tA;
+  });
 
-      if (supplyError) {
-        throw supplyError;
-      }
+  return rows;
+}
+export default async function handler(req: any, res: any) {
+  try {
+    const supabase = getSupabaseAdmin();
+    const method = String(req.method || "GET").toUpperCase();
 
-      let referralCount = 0;
+    if (method === "GET") {
+      const [users, leads, referrals, resellers, invites, subscriptionLinks] =
+        await Promise.all([
+          getUsers(supabase),
+          getLeads(supabase),
+          safeSelectTable(supabase, "referrals", "created_at"),
+          safeSelectTable(supabase, "resellers", "created_at"),
+          safeSelectTable(supabase, "invites", "created_at"),
+          safeSelectTable(supabase, "subscription_links", "created_at"),
+        ]);
 
-      const referralResult =
-        await supabase
-          .from("referrals")
-          .select("*", {
-            count: "exact",
-            head: true,
-          });
+      const countsByType = {
+        Supply: leads.filter(
+          (l: any) => String(l?.lead_type || "").toLowerCase() === "supply"
+        ).length,
+        Demand: leads.filter(
+          (l: any) => String(l?.lead_type || "").toLowerCase() === "demand"
+        ).length,
+        SaaS: leads.filter(
+          (l: any) => String(l?.lead_type || "").toLowerCase() === "saas"
+        ).length,
+      };
 
-      if (!referralResult.error) {
-        referralCount =
-          referralResult.count || 0;
-      }
-
-      let inviteCount = 0;
-
-      const inviteResult =
-        await supabase
-          .from("invites")
-          .select("*", {
-            count: "exact",
-            head: true,
-          });
-
-      if (!inviteResult.error) {
-        inviteCount =
-          inviteResult.count || 0;
-      }
-
-      return sendJson(
-        res,
-        200,
-        {
-          success: true,
-          overview: {
-            users: users.length,
-            activeUsers,
-            activeLeads:
-              (demandCount || 0) +
-              (supplyCount || 0),
-            resellers: 0,
-            demandLeads:
-              demandCount || 0,
-            supplyLeads:
-              supplyCount || 0,
-            referrals:
-              referralCount,
-            referralLinks:
-              inviteCount,
-            subscriptions:
-              users.filter(
-                (user: any) =>
-                  user.status ===
-                  "active"
-              ).length,
-          },
-        }
-      );
+      return sendJson(res, 200, {
+        success: true,
+        ok: true,
+        users,
+        leads,
+        countsByType,
+        referrals,
+        resellers,
+        invites,
+        subscriptionLinks,
+      });
     }
 
-    /*
-     * USERS
-     */
-    if (action === "users") {
-      const users =
-        await getUsers(
-          supabase
-        );
+    const body =
+      typeof req.body === "string" && req.body.trim()
+        ? JSON.parse(req.body)
+        : req.body || {};
 
-      return sendJson(
-        res,
-        200,
-        {
-          success: true,
-          users,
-        }
-      );
-    }
-
-    /*
-     * LEADS
-     */
-    if (action === "leads") {
-      const [
-        demandResult,
-        supplyResult,
-      ] = await Promise.all([
-        supabase
-          .from("demand_leads")
-          .select("*")
-          .order(
-            "created_at",
-            {
-              ascending: false,
-            }
-          )
-          .limit(500),
-
-        supabase
-          .from("supply_leads")
-          .select("*")
-          .order(
-            "created_at",
-            {
-              ascending: false,
-            }
-          )
-          .limit(500),
-      ]);
-
-      if (demandResult.error) {
-        throw demandResult.error;
-      }
-
-      if (supplyResult.error) {
-        throw supplyResult.error;
-      }
-
-      const demand =
-        (demandResult.data || [])
-          .map(
-            (lead: any) => ({
-              ...lead,
-              type: "demand",
-            })
-          );
-
-      const supply =
-        (supplyResult.data || [])
-          .map(
-            (lead: any) => ({
-              ...lead,
-              type: "supply",
-            })
-          );
-
-      const leads = [
-        ...demand,
-        ...supply,
-      ];
-
-      return sendJson(
-        res,
-        200,
-        {
-          success: true,
-          leads,
-          demand,
-          supply,
-          count: leads.length,
-        }
-      );
-    }
-
-    /*
-     * REFERRALS
-     */
-    if (action === "referrals") {
-      const {
-        data,
-        error,
-      } = await supabase
-        .from("referrals")
-        .select("*")
-        .order(
-          "created_at",
-          {
-            ascending: false,
-          }
-        );
-
-      if (error) {
-        throw error;
-      }
-
-      return sendJson(
-        res,
-        200,
-        {
-          success: true,
-          referrals:
-            data || [],
-        }
-      );
-    }
-
-    /*
-     * INVITES / REFERRAL LINKS
-     */
-    if (
-      action === "invites" ||
-      action === "links"
-    ) {
-      const {
-        data,
-        error,
-      } = await supabase
-        .from("invites")
-        .select("*")
-        .order(
-          "created_at",
-          {
-            ascending: false,
-          }
-        );
-
-      if (error) {
-        throw error;
-        }
-            return sendJson(
-        res,
-        200,
-        {
-          success: true,
-          invites:
-            data || [],
-        }
-      );
-    }
+    const action = String(body.action || "").trim();
 
     /*
      * CREATE INVITE
      */
-    if (
-      action === "create_invite"
-    ) {
-      const body =
-        req.body || {};
-
-      const email =
-        String(
-          body.email || ""
-        )
-          .trim()
-          .toLowerCase();
-
-      const plan =
-        String(
-          body.plan || "Basic"
-        );
+    if (action === "create_invite") {
+      const email = String(body.email || "")
+        .trim()
+        .toLowerCase();
+      const plan = String(body.plan || "Basic").trim();
 
       if (!email) {
-        return sendJson(
-          res,
-          400,
-          {
-            success: false,
-            error:
-              "Email is required.",
-          }
-        );
+        return sendJson(res, 400, {
+          success: false,
+          error: "Email is required.",
+        });
       }
 
       if (!validPlan(plan)) {
-        return sendJson(
-          res,
-          400,
-          {
-            success: false,
-            error:
-              "Invalid plan.",
-          }
-        );
+        return sendJson(res, 400, {
+          success: false,
+          error: "Invalid plan.",
+        });
       }
 
-      const {
-        data: existing,
-        error: existingError,
-      } = await supabase
+      const { data: existing, error: existingError } = await supabase
         .from("invites")
         .select("*")
         .eq("email", email)
@@ -630,9 +262,7 @@ export default async function handler(
 
       if (
         existingError &&
-        !existingError.message
-          .toLowerCase()
-          .includes("no rows")
+        !existingError.message.toLowerCase().includes("no rows")
       ) {
         throw existingError;
       }
@@ -640,30 +270,18 @@ export default async function handler(
       if (existing) {
         const inviteUrl =
           `${getOrigin(req)}/invite-register/` +
-          encodeURIComponent(
-            existing.token
-          );
+          encodeURIComponent(existing.token);
 
-        return sendJson(
-          res,
-          200,
-          {
-            success: true,
-            invite: existing,
-            invite_url:
-              inviteUrl,
-          }
-        );
+        return sendJson(res, 200, {
+          success: true,
+          invite: existing,
+          invite_url: inviteUrl,
+        });
       }
 
-      const token =
-        crypto.randomBytes(24)
-          .toString("hex");
+      const token = crypto.randomBytes(24).toString("hex");
 
-      const {
-        data: invite,
-        error,
-      } = await supabase
+      const { data: invite, error } = await supabase
         .from("invites")
         .insert({
           email,
@@ -679,160 +297,89 @@ export default async function handler(
       }
 
       const inviteUrl =
-        `${getOrigin(req)}/invite-register/` +
-        encodeURIComponent(
-          token
-        );
+        `${getOrigin(req)}/invite-register/` + encodeURIComponent(token);
 
-      return sendJson(
-        res,
-        200,
-        {
-          success: true,
-          invite,
-          invite_url:
-            inviteUrl,
-        }
-      );
+      return sendJson(res, 200, {
+        success: true,
+        invite,
+        invite_url: inviteUrl,
+      });
     }
 
     /*
      * USER ACTIONS
      */
-    if (
-      action === "user_action"
-    ) {
-      const body =
-        req.body || {};
-
-      const id =
-        String(
-          body.id || ""
-        ).trim();
-
-      const userAction =
-        String(
-          body.userAction || ""
-        ).trim();
+    if (action === "user_action") {
+      const id = String(body.id || "").trim();
+      const userAction = String(body.userAction || "").trim();
 
       if (!id) {
-        return sendJson(
-          res,
-          400,
-          {
-            success: false,
-            error:
-              "User ID is required.",
-          }
-        );
+        return sendJson(res, 400, {
+          success: false,
+          error: "User ID is required.",
+        });
       }
 
       if (!userAction) {
-        return sendJson(
-          res,
-          400,
-          {
-            success: false,
-            error:
-              "User action is required.",
-          }
-        );
+        return sendJson(res, 400, {
+          success: false,
+          error: "User action is required.",
+        });
       }
 
       let updates: any = {};
-
       const now = new Date();
 
-      if (
-        userAction === "cancel"
-      ) {
+      if (userAction === "cancel") {
         updates = {
-          trial_end:
-            now.toISOString(),
-          subscription_end:
-            null,
+          trial_end: now.toISOString(),
+          subscription_end: null,
         };
-      } else if (
-        userAction === "activate"
-      ) {
+      } else if (userAction === "activate") {
         updates = {
-          subscription_end:
-            addDays(now, 30),
+          subscription_end: addDays(now, 30),
         };
       } else {
-        return sendJson(
-          res,
-          400,
-          {
-            success: false,
-            error:
-              "Unknown user action.",
-          }
-        );
-    }
-          const {
-        data: updatedUser,
-        error: updateError,
-      } = await supabase
+        return sendJson(res, 400, {
+          success: false,
+          error: "Unknown user action.",
+        });
+      }
+
+      const { data: updatedUser, error: updateError } = await supabase
         .from("users")
         .update(updates)
         .eq("id", id)
-        .select(
-          "id,name,plan,trial_start,trial_end,subscription_end"
-        )
+        .select("id,name,plan,trial_start,trial_end,subscription_end")
         .single();
 
       if (updateError) {
         throw updateError;
       }
 
-      return sendJson(
-        res,
-        200,
-        {
-          success: true,
-          user: {
-            ...updatedUser,
-            status:
-              getStatus(
-                updatedUser
-              ),
-            is_active:
-              isUserActive(
-                updatedUser
-              ),
-          },
-        }
-      );
+      return sendJson(res, 200, {
+        success: true,
+        user: {
+          ...updatedUser,
+          status: getStatus(updatedUser),
+          is_active: isUserActive(updatedUser),
+        },
+      });
     }
 
     /*
      * Unknown action
      */
-    return sendJson(
-      res,
-      400,
-      {
-        success: false,
-        error:
-          "Unknown admin action.",
-      }
-    );
+    return sendJson(res, 400, {
+      success: false,
+      error: "Unknown admin action.",
+    });
   } catch (error: any) {
-    console.error(
-      "Admin API error:",
-      error
-    );
+    console.error("Admin API error:", error);
 
-    return sendJson(
-      res,
-      500,
-      {
-        success: false,
-        error:
-          error?.message ||
-          "Admin API failed.",
-      }
-    );
+    return sendJson(res, 500, {
+      success: false,
+      error: error?.message || "Admin API failed.",
+    });
   }
-}
+          }
