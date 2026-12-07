@@ -1,42 +1,7 @@
+import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
-export const DEFAULT_HEADERS = {
-  'User-Agent': 'OpportunityHubLeadCollector/1.0 (+https://opportunity-hub-umber.vercel.app)',
-  Accept: 'application/json, application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
-};
-
-const EDUCATOR_ROLE_KEYWORDS = [
-  'teacher', 'tutor', 'coach', 'instructor', 'trainer', 'mentor', 'educator',
-  'curriculum', 'language', 'arabic', 'quran', 'english', 'math', 'science',
-  'coding', 'workshop', 'course', 'writer', 'translator', 'edtech', 'learning',
-];
-
-const BLOCKED_PLATFORM_DOMAINS = [
-  'indeed.com', 'upwork.com', 'fiverr.com', 'freelancer.com',
-  'glassdoor.com', 'facebook.com/groups',
-];
-
-const DEMAND_INTENT_PHRASES = [
-  '[hiring]', 'hiring:', 'looking for a', 'looking for an', 'looking for someone',
-  'need a tutor', 'need a teacher', 'need a coach', 'need an instructor',
-  'need a writer', 'need help with', 'seeking a tutor', 'seeking a teacher',
-  'seeking a coach', 'seeking an instructor', 'recommendations for',
-  'anyone recommend', 'want to hire', 'hiring a tutor', 'hiring a teacher',
-  'hiring a coach', 'looking for recommendations', 'any recommendations',
-];
-const EXCLUDE_DEMAND_NOISE = [
-  '[for hire]', 'for hire:', 'offering tutoring', 'i am a tutor', 'hire me',
-];
-
-const SCAM_OR_NOISE_PATTERNS = [
-  /registration fee/i,
-  /pay to apply/i,
-  /whatsapp only.*earn/i,
-  /dm me fast/i,
-  /100% guaranteed income/i,
-];
-
-const TARGET_DEMAND_SUBREDDITS = [
+export const TARGET_DEMAND_SUBREDDITS = [
   'forhire',
   'HireaWriter',
   'tutor',
@@ -47,166 +12,165 @@ const TARGET_DEMAND_SUBREDDITS = [
   'WorkOnline',
 ];
 
-const DEFAULT_SAAS_RSS_FEEDS = [
-  { name: 'Medium Education', url: 'https://medium.com/feed/tag/education' },
-  { name: 'Medium Coaching', url: 'https://medium.com/feed/tag/coaching' },
-  { name: 'Medium Language Learning', url: 'https://medium.com/feed/tag/language-learning' },
-  { name: 'Medium Online Teaching', url: 'https://medium.com/feed/tag/online-teaching' },
+export const DEFAULT_SAAS_RSS_FEEDS = [
+  { name: 'Medium — Education', url: 'https://medium.com/feed/tag/education' },
+  { name: 'Medium — Language Learning', url: 'https://medium.com/feed/tag/language-learning' },
+  { name: 'Medium — Coaching', url: 'https://medium.com/feed/tag/coaching' },
+  { name: 'Medium — Online Teaching', url: 'https://medium.com/feed/tag/online-teaching' },
 ];
-export async function safeFetchJson(url, options = {}, timeoutMs = 12000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      ...options,
-      headers: { ...DEFAULT_HEADERS, ...(options.headers || {}) },
-      signal: controller.signal,
-    });
-    const rawText = await res.text();
-    if (!res.ok) {
-      return { ok: false, error: `HTTP ${res.status} from ${url}: ${rawText.slice(0, 120).replace(/\s+/g, ' ')}` };
-    }
-    const trimmed = rawText.trim();
-    if (!trimmed || trimmed.startsWith('<')) {
-      return { ok: false, error: `Non-JSON from ${url}: ${trimmed.slice(0, 120).replace(/\s+/g, ' ')}` };
-    }
-    return { ok: true, data: JSON.parse(trimmed) };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err?.name === 'AbortError' ? `Timeout ${timeoutMs}ms: ${url}` : err?.message || String(err),
-    };
-  } finally {
-    clearTimeout(timer);
+
+const BLOCKED_DOMAINS = [
+  'example.com',
+  'localhost',
+  '127.0.0.1',
+  'facebook.com/login',
+  'instagram.com/accounts',
+];
+
+function getSupabaseClient() {
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
+
+  if (!supabaseUrl || !serviceKey) {
+    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variables');
   }
+
+  return createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
 }
 
-export async function safeFetchText(url, options = {}, timeoutMs = 12000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      ...options,
-      headers: { ...DEFAULT_HEADERS, ...(options.headers || {}) },
-      signal: controller.signal,
-    });
-    const rawText = await res.text();
-    if (!res.ok) {
-      return { ok: false, error: `HTTP ${res.status} from ${url}: ${rawText.slice(0, 120).replace(/\s+/g, ' ')}` };
-    }
-    return { ok: true, text: rawText };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err?.name === 'AbortError' ? `Timeout ${timeoutMs}ms: ${url}` : err?.message || String(err),
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export function getSupabaseClient() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) {
-    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY/SUPABASE_ANON_KEY');
-  }
-  return createClient(url, key, { auth: { persistSession: false } });
-}
-
-export function stripHtml(html) {
-  if (!html) return '';
-  return String(html)
-    .replace(/<!\[CDATA\[|\]\]>/g, ' ')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+function stripHtml(html = '') {
+  return String(html || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function extractXmlTag(block, tag) {
-  const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = String(block).match(new RegExp(`<${escapedTag}[^>]*>([\\s\\S]*?)<\\/${escapedTag}>`, 'i'));
-  return match ? match[1].replace(/^<!\[CDATA\[|\]\]>$/g, '').trim() : '';
+function extractXmlTag(xml = '', tagName = '') {
+  if (!xml || !tagName) return '';
+  const safeTag = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = String(xml).match(new RegExp(`<${safeTag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${safeTag}>`, 'i'));
+  return match ? match[1] : '';
 }
 
-export function isBlockedUrl(url) {
-  if (!url) return true;
-  const lower = String(url).toLowerCase();
-  return BLOCKED_PLATFORM_DOMAINS.some((domain) => lower.includes(domain));
+function isBlockedUrl(url = '') {
+  const lower = String(url || '').toLowerCase().trim();
+  if (!lower.startsWith('http://') && !lower.startsWith('https://')) return true;
+  return BLOCKED_DOMAINS.some((domain) => lower.includes(domain));
 }
 
-export function matchesEducatorRole(text) {
+function isNoisyOrScam(text = '') {
   const lower = String(text || '').toLowerCase();
-  return EDUCATOR_ROLE_KEYWORDS.some((kw) => lower.includes(kw));
+  if (!lower.trim()) return true;
+  return /\b(crypto|forex|binary options|adult|nsfw|casino|gambling|escort|sugar daddy|get rich quick)\b/i.test(
+    lower
+  );
 }
 
-export function isNoisyOrScam(text) {
-  return SCAM_OR_NOISE_PATTERNS.some((rx) => rx.test(String(text || '')));
-}
-
-export function hasExplicitRequestIntent(text) {
+function matchesEducatorRole(text = '') {
   const lower = String(text || '').toLowerCase();
-  if (EXCLUDE_DEMAND_NOISE.some((bad) => lower.includes(bad))) return false;
-  const hasPhrase = DEMAND_INTENT_PHRASES.some((phrase) => lower.includes(phrase));
-  const hasSubject =
-    matchesEducatorRole(lower) ||
-    lower.includes('freelancer') ||
-    lower.includes('lesson') ||
-    lower.includes('client') ||
-    lower.includes('software') ||
-    lower.includes('tool');
-  return hasPhrase && hasSubject;
+  return /\b(tutor|teacher|teaching|educator|instructor|coach|coaching|mentor|mentorship|language|arabic|quran|english|french|spanish|german|course|curriculum|academic|training|freelance|writer|translation|translator|content)\b/i.test(
+    lower
+  );
 }
 
-function extractEmail(text) {
-  return String(text || '').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || null;
+function hasExplicitRequestIntent(text = '') {
+  const lower = String(text || '').toLowerCase();
+  return /\b(looking for|hiring|need a|need an|seeking|wanted|anyone know|recommend a|looking to hire|searching for|need help finding|willing to pay|budget)\b/i.test(
+    lower
+  );
 }
 
-function extractDirectContactUrl(text, fallbackUrl) {
-  const urlMatch = String(text || '').match(/https?:\/\/[^\s)>"']+/i);
-  return urlMatch && !isBlockedUrl(urlMatch[0]) ? urlMatch[0] : fallbackUrl;
-}
+function buildLeadRow(fields = {}) {
+  const sourceUrl = String(fields.source_url || '').trim();
+  const title = String(fields.title || '').trim();
+  const leadType = String(fields.lead_type || 'Supply').trim();
+  const externalId =
+    String(fields.external_id || '').trim() ||
+    crypto
+      .createHash('sha256')
+      .update(`${leadType}|${fields.source || ''}|${sourceUrl}|${title}`)
+      .digest('hex')
+      .slice(0, 32);
 
-function makeExternalId(leadType, source, urlOrKey, title) {
-  const base = `${leadType}|${source}|${urlOrKey}|${title}`.toLowerCase().trim();
-  let hash = 2166136261;
-  for (let i = 0; i < base.length; i += 1) {
-    hash ^= base.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `${String(leadType).toLowerCase()}_${(hash >>> 0).toString(36)}`;
-}
-
-function buildLeadRow(input) {
-  const combined = `${input.description || ''} ${input.contact_url || ''}`;
   return {
-    lead_type: input.lead_type,
-    source: input.source,
-    platform: input.platform,
-    source_url: input.source_url,
-    title: input.title,
-    description: input.description,
-    company: input.company ?? null,
-    client_name: input.client_name ?? null,
-    location: input.location || 'Global / Remote',
-    country: input.country ?? null,
-    contact_url: input.contact_url || extractDirectContactUrl(combined, input.source_url),
-    contact_email: extractEmail(combined),
-    status: 'new',
-    external_id: makeExternalId(input.lead_type, input.source, input.source_url, input.title),
-    raw_data: input.raw_data || {},
+    external_id: externalId,
+    lead_type: leadType,
+    source: String(fields.source || 'Unknown').trim(),
+    platform: String(fields.platform || fields.source || 'Web').trim(),
+    source_url: sourceUrl,
+    title: title || 'Opportunity Lead',
+    description: String(fields.description || '').trim(),
+    company: fields.company ? String(fields.company).trim() : null,
+    client_name: fields.client_name ? String(fields.client_name).trim() : null,
+    location: fields.location ? String(fields.location).trim() : 'Global / Remote',
+    country: fields.country ? String(fields.country).trim() : null,
+    contact_url: String(fields.contact_url || sourceUrl).trim(),
+    contact_email: fields.contact_email ? String(fields.contact_email).trim() : null,
+    status: String(fields.status || 'new').trim(),
+    raw_data: fields.raw_data ?? null,
   };
 }
+
+async function safeFetchText(url, init = {}) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    const resp = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'OpportunityHubBot/1.0 (+https://opportunity-hub-umber.vercel.app)',
+        Accept: 'application/rss+xml, application/xml, text/xml, text/html, application/json;q=0.9, */*;q=0.8',
+        ...(init.headers || {}),
+      },
+    });
+    clearTimeout(timer);
+
+    if (!resp.ok) {
+      return { ok: false, text: '', error: `HTTP ${resp.status} ${resp.statusText}` };
+    }
+
+    const text = await resp.text();
+    return { ok: true, text };
+  } catch (err) {
+    return { ok: false, text: '', error: err?.message || String(err) };
+  }
+}
+
+async function safeFetchJson(url, init = {}) {
+  const textRes = await safeFetchText(url, {
+    ...init,
+    headers: {
+      Accept: 'application/json, text/plain, */*',
+      ...(init.headers || {}),
+    },
+  });
+
+  if (!textRes.ok) {
+    return { ok: false, data: null, error: textRes.error };
+  }
+
+  try {
+    const data = JSON.parse(textRes.text);
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, data: null, error: `Invalid JSON: ${err?.message || String(err)}` };
+  }
+}
+
 async function fetchHimalayasSupply() {
-  const res = await safeFetchJson(
-    'https://himalayas.app/jobs/api/search?q=teacher&ai_training=hide&limit=50'
-  );
+  const res = await safeFetchJson('https://himalayas.app/jobs/api');
   if (!res.ok) {
     return {
       leads: [],
@@ -218,31 +182,35 @@ async function fetchHimalayasSupply() {
   const leads = [];
 
   for (const j of rawJobs) {
-    const sourceUrl = String(j?.applicationLink || (j?.guid ? `https://himalayas.app/jobs/${j.guid}` : '')).trim();
-    const desc = stripHtml(j?.description);
-    const excerpt = stripHtml(j?.excerpt);
+    const sourceUrl = String(j?.applicationLink || j?.url || '').trim();
     const title = String(j?.title || '').trim();
-    const blob = `${title} ${excerpt} ${desc}`;
+    const desc = stripHtml(j?.description || j?.excerpt);
+    const blob = `${title} ${j?.companyName || ''} ${desc}`;
     if (!sourceUrl || isBlockedUrl(sourceUrl) || isNoisyOrScam(blob) || !matchesEducatorRole(blob)) continue;
 
-    const locArray = Array.isArray(j?.locationRestrictions) ? j.locationRestrictions : [];
     leads.push(
       buildLeadRow({
         lead_type: 'Supply',
         source: 'Himalayas',
         platform: 'Himalayas',
         source_url: sourceUrl,
-        title: title || 'Educator Role',
-        description: (excerpt || desc).slice(0, 500),
-        company: String(j?.companyName || 'Organization').trim(),
-        location: locArray.length > 0 ? locArray.join(', ') : 'Global / Remote',
-        country: locArray[0] ? String(locArray[0]) : null,
+        title: title || 'Remote Educator Role',
+        description: desc.slice(0, 500),
+        company: String(j?.companyName || 'Company').trim(),
+        location: Array.isArray(j?.locationRestrictions) && j.locationRestrictions.length > 0
+          ? j.locationRestrictions.join(', ')
+          : 'Global / Remote',
         contact_url: sourceUrl,
         raw_data: j,
       })
     );
   }
 
+  return {
+    leads,
+    diag: { source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
+  };
+      }
   return {
     leads,
     diag: { source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
@@ -699,7 +667,7 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
   }
 
   return { leads, diags };
-        }
+    }
 async function fetchDevToSaas() {
   const tags = ['teaching', 'education', 'career', 'mentorship', 'productivity', 'learning'];
   const tagResults = await Promise.all(
@@ -968,7 +936,8 @@ export async function fetchSaasLeads(extraCreatorFeeds = []) {
       ...(cseRes ? [cseRes.diag] : []),
     ],
   };
-  }
+}
+
 export function deduplicateInMemory(leads) {
   const seenIds = new Set();
   const seenUrls = new Set();
@@ -1149,5 +1118,6 @@ export async function fetchLeadsHandler(req, res) {
     });
   }
 }
+
 export const fetchLeads = fetchLeadsHandler;
 export default fetchLeadsHandler;
