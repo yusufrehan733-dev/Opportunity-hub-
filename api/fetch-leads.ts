@@ -223,6 +223,11 @@ async function safeFetchJson(url, init = {}) {
     return { ok: false, data: null, error: `Invalid JSON: ${err?.message || String(err)}` };
   }
 }
+
+/* ============================================================================
+ * 1. SUPPLY LEADS (Strictly Niche-Matched Roles — Zero Heavy Engineering)
+ * ========================================================================== */
+
 async function fetchHimalayasSupply() {
   const res = await safeFetchJson('https://himalayas.app/jobs/api');
   if (!res.ok) {
@@ -489,7 +494,7 @@ export async function fetchSupplyLeads() {
     leads: results.flatMap((r) => r.leads),
     diags: results.flatMap((r) => r.diags),
   };
-                                   }
+    }
 async function getRedditOAuthToken() {
   const clientId = process.env.REDDIT_CLIENT_ID;
   const clientSecret = process.env.REDDIT_CLIENT_SECRET;
@@ -537,6 +542,7 @@ async function fetchRedditDemandCandidates() {
           authorOrRequester: post.author ? `u/${post.author}` : 'Reddit User',
           location: 'Global / Online',
           contactHint: permalink,
+          requireExplicitIntent: true,
         });
       }
       return { candidates, rawCount, mode: 'oauth' };
@@ -570,6 +576,7 @@ async function fetchRedditDemandCandidates() {
           authorOrRequester: post.author ? `u/${post.author}` : 'Reddit User',
           location: 'Global / Online',
           contactHint: permalink,
+          requireExplicitIntent: true,
         });
       }
     } else if (!ppRes.ok) {
@@ -577,42 +584,49 @@ async function fetchRedditDemandCandidates() {
     }
   }
 
-  if (candidates.length > 0) {
-    return { candidates, rawCount, mode: 'pullpush-search' };
-  }
-
-  for (const sub of TARGET_DEMAND_SUBREDDITS) {
-    const rssRes = await safeFetchText(`https://www.reddit.com/r/${sub}/new/.rss?limit=25`);
-    if (rssRes.ok) {
-      const entries = rssRes.text.match(/<entry>[\s\S]*?<\/entry>/gi) || [];
-      rawCount += entries.length;
-
-      for (const entry of entries) {
-        const title = stripHtml(extractXmlTag(entry, 'title'));
-        const content = stripHtml(extractXmlTag(entry, 'content'));
-        const authorName = stripHtml(extractXmlTag(extractXmlTag(entry, 'author'), 'name')) || 'Reddit User';
-        const link = entry.match(/<link[^>]+href="([^"]+)"/i)?.[1]?.trim() || '';
-
-        candidates.push({
-          sourceName: `Reddit (r/${sub})`,
-          sourceUrl: link,
-          titleOrText: `${title} ${content}`.trim(),
-          authorOrRequester: authorName,
-          location: 'Global / Online',
-          contactHint: link,
-        });
-      }
-    } else {
-      errors.push(`r/${sub}: ${rssRes.error}`);
-    }
-  }
-
   return {
     candidates,
     rawCount,
-    mode: 'public-fallback',
+    mode: candidates.length > 0 ? 'pullpush-search' : 'public-fallback',
     error: candidates.length === 0 && errors.length > 0 ? errors[0] : undefined,
   };
+}
+
+async function fetchHackerNewsDemandCandidates() {
+  const queries = [
+    'hiring tutor teacher writing translation',
+    'looking for tutor coach copywriter wordpress',
+  ];
+  const candidates = [];
+  let rawCount = 0;
+
+  for (const q of queries) {
+    const url = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&tags=comment&hitsPerPage=50`;
+    const res = await safeFetchJson(url);
+    if (!res.ok || !Array.isArray(res.data?.hits)) continue;
+    rawCount += res.data.hits.length;
+
+    for (const hit of res.data.hits) {
+      const commentText = stripHtml(hit?.comment_text || '');
+      if (!commentText) continue;
+      const hnUrl = hit?.objectID
+        ? `https://news.ycombinator.com/item?id=${hit.objectID}`
+        : '';
+      if (!hnUrl) continue;
+
+      candidates.push({
+        sourceName: 'Hacker News Requests',
+        sourceUrl: hnUrl,
+        titleOrText: commentText,
+        authorOrRequester: hit?.author ? `hn:${hit.author}` : 'HN Requester',
+        location: 'Global / Remote',
+        contactHint: hnUrl,
+        requireExplicitIntent: true,
+      });
+    }
+  }
+
+  return { candidates, rawCount };
 }
 
 async function fetchGoogleAlertsRssCandidates(alertRssUrls = []) {
@@ -620,8 +634,9 @@ async function fetchGoogleAlertsRssCandidates(alertRssUrls = []) {
   const errors = [];
   let rawCount = 0;
 
-  for (const feedUrl of alertRssUrls) {
-    const res = await safeFetchText(feedUrl);
+  const results = await Promise.all(alertRssUrls.map((feedUrl) => safeFetchText(feedUrl)));
+
+  for (const res of results) {
     if (!res.ok) {
       errors.push(res.error);
       continue;
@@ -657,6 +672,7 @@ async function fetchGoogleAlertsRssCandidates(alertRssUrls = []) {
         authorOrRequester: 'Web Requester',
         location: 'Global / Online',
         contactHint: rawLink,
+        requireExplicitIntent: false,
       });
     }
   }
@@ -677,25 +693,35 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
     ])
   ).filter((u) => u.startsWith('http'));
 
-  const [redditRes, alertsRes] = await Promise.all([
+  const [redditRes, hnRes, alertsRes] = await Promise.all([
     fetchRedditDemandCandidates(),
+    fetchHackerNewsDemandCandidates(),
     allAlertUrls.length > 0
       ? fetchGoogleAlertsRssCandidates(allAlertUrls)
       : Promise.resolve({ candidates: [], rawCount: 0, errors: [] }),
   ]);
 
-  const allCandidates = [...externalCandidates, ...redditRes.candidates, ...alertsRes.candidates];
+  const allCandidates = [
+    ...externalCandidates,
+    ...redditRes.candidates,
+    ...hnRes.candidates,
+    ...alertsRes.candidates,
+  ];
   const leads = [];
 
   for (const item of allCandidates) {
     const cleanText = stripHtml(item.titleOrText);
     const sourceUrl = normalizeUrl(item.sourceUrl || '');
+    const needsIntentCheck = item.requireExplicitIntent !== false;
+
     if (
       !sourceUrl ||
       isBlockedUrl(sourceUrl) ||
       isNoisyOrScam(cleanText) ||
+      isSelfPromoPost(cleanText) ||
+      isExcludedEngineeringRole(cleanText) ||
       !matchesTargetNiche(cleanText) ||
-      !hasExplicitRequestIntent(cleanText)
+      (needsIntentCheck && !hasExplicitRequestIntent(cleanText))
     ) {
       continue;
     }
@@ -705,7 +731,11 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
       buildLeadRow({
         lead_type: 'Demand',
         source: srcName,
-        platform: srcName.startsWith('Reddit') ? 'Reddit' : 'Web',
+        platform: srcName.startsWith('Reddit')
+          ? 'Reddit'
+          : srcName.startsWith('Hacker News')
+          ? 'Hacker News'
+          : 'Web',
         source_url: sourceUrl,
         title: cleanText.slice(0, 120) || 'Demand Request',
         description: cleanText.slice(0, 500),
@@ -722,10 +752,18 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
       source: `Reddit (${redditRes.mode})`,
       leadType: 'Demand',
       rawCount: redditRes.rawCount + externalCandidates.length,
-      keptCount: leads.filter((l) => l.source !== 'Google Alerts RSS').length,
+      keptCount: leads.filter((l) => l.source.startsWith('Reddit')).length,
       insertedCount: 0,
       duplicateCount: 0,
       error: redditRes.error,
+    },
+    {
+      source: 'Hacker News Requests',
+      leadType: 'Demand',
+      rawCount: hnRes.rawCount,
+      keptCount: leads.filter((l) => l.source === 'Hacker News Requests').length,
+      insertedCount: 0,
+      duplicateCount: 0,
     },
   ];
 
@@ -742,7 +780,7 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
   }
 
   return { leads, diags };
-      }
+}
 async function fetchDevToUserProfile(username) {
   if (!username) return null;
   const res = await safeFetchJson(
@@ -865,7 +903,8 @@ export async function fetchSaasLeads() {
       },
     ],
   };
-      }
+ }
+
 export function deduplicateInMemory(leads) {
   const seenIds = new Set();
   const seenUrls = new Set();
