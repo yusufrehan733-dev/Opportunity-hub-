@@ -233,7 +233,7 @@ async function fetchHimalayasSupply() {
   if (!res.ok) {
     return {
       leads: [],
-      diag: { source: 'Himalayas', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
+      diags: [{ source: 'Himalayas', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
     };
   }
 
@@ -267,7 +267,7 @@ async function fetchHimalayasSupply() {
 
   return {
     leads,
-    diag: { source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
+    diags: [{ source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
   };
 }
 
@@ -276,7 +276,7 @@ async function fetchArbeitnowSupply() {
   if (!res.ok) {
     return {
       leads: [],
-      diag: { source: 'Arbeitnow', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
+      diags: [{ source: 'Arbeitnow', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
     };
   }
 
@@ -308,7 +308,7 @@ async function fetchArbeitnowSupply() {
 
   return {
     leads,
-    diag: { source: 'Arbeitnow', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
+    diags: [{ source: 'Arbeitnow', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
   };
 }
 
@@ -317,7 +317,7 @@ async function fetchRemotiveSupply() {
   if (!res.ok) {
     return {
       leads: [],
-      diag: { source: 'Remotive', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
+      diags: [{ source: 'Remotive', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
     };
   }
 
@@ -348,7 +348,7 @@ async function fetchRemotiveSupply() {
 
   return {
     leads,
-    diag: { source: 'Remotive', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
+    diags: [{ source: 'Remotive', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
   };
 }
 
@@ -357,7 +357,7 @@ async function fetchRemoteOkSupply() {
   if (!res.ok) {
     return {
       leads: [],
-      diag: { source: 'Remote OK', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
+      diags: [{ source: 'Remote OK', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
     };
   }
 
@@ -390,7 +390,7 @@ async function fetchRemoteOkSupply() {
 
   return {
     leads,
-    diag: { source: 'Remote OK', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
+    diags: [{ source: 'Remote OK', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
   };
 }
 
@@ -399,7 +399,7 @@ async function fetchWeWorkRemotelySupply() {
   if (!res.ok) {
     return {
       leads: [],
-      diag: { source: 'We Work Remotely', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
+      diags: [{ source: 'We Work Remotely', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
     };
   }
 
@@ -436,7 +436,7 @@ async function fetchWeWorkRemotelySupply() {
 
   return {
     leads,
-    diag: { source: 'We Work Remotely', leadType: 'Supply', rawCount: itemMatches.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
+    diags: [{ source: 'We Work Remotely', leadType: 'Supply', rawCount: itemMatches.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
   };
 }
 
@@ -445,7 +445,7 @@ async function fetchWorkingNomadsSupply() {
   if (!res.ok) {
     return {
       leads: [],
-      diag: { source: 'Working Nomads', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error },
+      diags: [{ source: 'Working Nomads', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
     };
   }
 
@@ -476,7 +476,7 @@ async function fetchWorkingNomadsSupply() {
 
   return {
     leads,
-    diag: { source: 'Working Nomads', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 },
+    diags: [{ source: 'Working Nomads', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
   };
 }
 
@@ -492,9 +492,10 @@ export async function fetchSupplyLeads() {
 
   return {
     leads: results.flatMap((r) => r.leads),
-    diags: results.map((r) => r.diag),
+    diags: results.flatMap((r) => r.diags),
   };
 }
+
 /* ============================================================================
  * 2. DEMAND LEADS (10 Verified Google Alerts RSS + Reddit Direct Requests)
  * ========================================================================== */
@@ -850,17 +851,24 @@ export async function fetchSaasLeads() {
 
   return {
     leads,
-    diag: {
-      source: 'DEV.to People',
-      leadType: 'SaaS',
-      rawCount: rawArticles.length,
-      keptCount: leads.length,
-      insertedCount: 0,
-      duplicateCount: 0,
-      error: errors.length === tags.length ? errors[0] : undefined,
-    },
+    diags: [
+      {
+        source: 'DEV.to People',
+        leadType: 'SaaS',
+        rawCount: rawArticles.length,
+        keptCount: leads.length,
+        insertedCount: 0,
+        duplicateCount: 0,
+        error: errors.length === tags.length ? errors[0] : undefined,
+      },
+    ],
   };
-       }
+}
+
+/* ============================================================================
+ * 4. DEDUPLICATION, SUPABASE UPSERT & HANDLER
+ * ========================================================================== */
+
 export function deduplicateInMemory(leads) {
   const seenIds = new Set();
   const seenUrls = new Set();
@@ -958,7 +966,11 @@ export async function runAllLeadPipelines(options = {}) {
     ...demandRes.leads,
     ...saasRes.leads,
   ]);
-  const diagnostics = [...supplyRes.diags, ...demandRes.diags, ...saasRes.diags];
+  const diagnostics = [
+    ...(supplyRes.diags || []),
+    ...(demandRes.diags || []),
+    ...(saasRes.diags || (saasRes.diag ? [saasRes.diag] : [])),
+  ];
 
   let totalInserted = 0;
   let totalDuplicates = 0;
