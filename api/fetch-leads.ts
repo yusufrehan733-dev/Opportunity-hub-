@@ -133,7 +133,7 @@ function isSelfPromoPost(text = '') {
 function hasExplicitRequestIntent(text = '') {
   const lower = String(text || '').toLowerCase();
   if (isSelfPromoPost(lower)) return false;
-  return /\b(\[hiring\]|looking for|hiring|need a|need an|need someone|seeking|wanted|anyone know|recommend a|recommendations for|looking to hire|want to hire|searching for|need help with|help needed|where can i find|can someone teach|willing to pay|budget)\b/i.test(
+  return /\b(\[hiring\]|\[task\]|looking for|hiring|need a|need an|need someone|needed|required|seeking|wanted|anyone know|recommend a|recommendations for|looking to hire|want to hire|searching for|need help with|help needed|where can i find|can someone teach|willing to pay|budget|in search of)\b/i.test(
     lower
   );
 }
@@ -223,11 +223,6 @@ async function safeFetchJson(url, init = {}) {
     return { ok: false, data: null, error: `Invalid JSON: ${err?.message || String(err)}` };
   }
 }
-
-/* ============================================================================
- * 1. SUPPLY LEADS (Strictly Niche-Matched Roles — Zero Heavy Engineering)
- * ========================================================================== */
-
 async function fetchHimalayasSupply() {
   const res = await safeFetchJson('https://himalayas.app/jobs/api');
   if (!res.ok) {
@@ -494,12 +489,7 @@ export async function fetchSupplyLeads() {
     leads: results.flatMap((r) => r.leads),
     diags: results.flatMap((r) => r.diags),
   };
-}
-
-/* ============================================================================
- * 2. DEMAND LEADS (10 Verified Google Alerts RSS + Reddit Direct Requests)
- * ========================================================================== */
-
+                                   }
 async function getRedditOAuthToken() {
   const clientId = process.env.REDDIT_CLIENT_ID;
   const clientSecret = process.env.REDDIT_CLIENT_SECRET;
@@ -553,7 +543,44 @@ async function fetchRedditDemandCandidates() {
     }
   }
 
+  const pullPushQueries = [
+    'hiring tutor OR teacher OR quran OR arabic',
+    'hiring writer OR copywriter OR translator OR legal',
+    'looking for tutor OR coach OR wordpress OR virtual assistant',
+  ];
   const errors = [];
+
+  for (const q of pullPushQueries) {
+    const ppUrl = `https://api.pullpush.io/reddit/search/submission/?q=${encodeURIComponent(q)}&subreddit=${encodeURIComponent(TARGET_DEMAND_SUBREDDITS.join(','))}&size=50&sort=desc&sort_type=created_utc`;
+    const ppRes = await safeFetchJson(ppUrl);
+    if (ppRes.ok && Array.isArray(ppRes.data?.data)) {
+      rawCount += ppRes.data.data.length;
+      for (const post of ppRes.data.data) {
+        if (!post) continue;
+        const permalink = post.full_link
+          ? String(post.full_link).trim()
+          : post.permalink
+          ? `https://www.reddit.com${post.permalink}`
+          : '';
+        if (!permalink) continue;
+        candidates.push({
+          sourceName: `Reddit (r/${post.subreddit || 'demand'})`,
+          sourceUrl: permalink,
+          titleOrText: `${post.title || ''} ${post.selftext || ''}`.trim(),
+          authorOrRequester: post.author ? `u/${post.author}` : 'Reddit User',
+          location: 'Global / Online',
+          contactHint: permalink,
+        });
+      }
+    } else if (!ppRes.ok) {
+      errors.push(`PullPush: ${ppRes.error}`);
+    }
+  }
+
+  if (candidates.length > 0) {
+    return { candidates, rawCount, mode: 'pullpush-search' };
+  }
+
   for (const sub of TARGET_DEMAND_SUBREDDITS) {
     const rssRes = await safeFetchText(`https://www.reddit.com/r/${sub}/new/.rss?limit=25`);
     if (rssRes.ok) {
@@ -575,39 +602,16 @@ async function fetchRedditDemandCandidates() {
           contactHint: link,
         });
       }
-      continue;
-    }
-
-    const jsonRes = await safeFetchJson(`https://www.reddit.com/r/${sub}/new.json?limit=25&raw_json=1`);
-    if (jsonRes.ok) {
-      const children = Array.isArray(jsonRes.data?.data?.children) ? jsonRes.data.data.children : [];
-      rawCount += children.length;
-
-      for (const child of children) {
-        const post = child?.data;
-        if (!post) continue;
-        const permalink = post.permalink
-          ? `https://www.reddit.com${post.permalink}`
-          : String(post.url || '').trim();
-        candidates.push({
-          sourceName: `Reddit (r/${sub})`,
-          sourceUrl: permalink,
-          titleOrText: `${post.title || ''} ${post.selftext || ''}`.trim(),
-          authorOrRequester: post.author ? `u/${post.author}` : 'Reddit User',
-          location: 'Global / Online',
-          contactHint: permalink,
-        });
-      }
     } else {
-      errors.push(`r/${sub}: ${rssRes.error} | ${jsonRes.error}`);
+      errors.push(`r/${sub}: ${rssRes.error}`);
     }
   }
 
   return {
     candidates,
     rawCount,
-    mode: 'public-rss-json',
-    error: errors.length === TARGET_DEMAND_SUBREDDITS.length ? errors[0] : undefined,
+    mode: 'public-fallback',
+    error: candidates.length === 0 && errors.length > 0 ? errors[0] : undefined,
   };
 }
 
@@ -623,13 +627,18 @@ async function fetchGoogleAlertsRssCandidates(alertRssUrls = []) {
       continue;
     }
 
-    const entries = res.text.match(/<entry>[\s\S]*?<\/entry>/gi) || [];
-    rawCount += entries.length;
+    const atomEntries = res.text.match(/<entry[\s\S]*?<\/entry>/gi) || [];
+    const rssItems = res.text.match(/<item[\s\S]*?<\/item>/gi) || [];
+    const records = atomEntries.length > 0 ? atomEntries : rssItems;
+    rawCount += records.length;
 
-    for (const entry of entries) {
+    for (const entry of records) {
       const title = stripHtml(extractXmlTag(entry, 'title'));
-      const content = stripHtml(extractXmlTag(entry, 'content'));
-      let rawLink = entry.match(/<link[^>]+href="([^"]+)"/i)?.[1]?.trim() || '';
+      const content = stripHtml(extractXmlTag(entry, 'content') || extractXmlTag(entry, 'description'));
+      let rawLink =
+        entry.match(/<link[^>]+href="([^"]+)"/i)?.[1]?.trim() ||
+        stripHtml(extractXmlTag(entry, 'link')) ||
+        '';
 
       if (rawLink.includes('google.com/url?')) {
         try {
@@ -658,13 +667,13 @@ async function fetchGoogleAlertsRssCandidates(alertRssUrls = []) {
 export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUrls = []) {
   const envAlerts = (process.env.GOOGLE_ALERTS_RSS_URLS || '')
     .split(',')
-    .map((u) => u.trim().toLowerCase())
+    .map((u) => u.trim())
     .filter((u) => u.startsWith('http'));
   const allAlertUrls = Array.from(
     new Set([
-      ...DEFAULT_GOOGLE_ALERTS_RSS_URLS.map((u) => u.trim().toLowerCase()),
+      ...DEFAULT_GOOGLE_ALERTS_RSS_URLS.map((u) => u.trim()),
       ...envAlerts,
-      ...googleAlertRssUrls.map((u) => String(u || '').trim().toLowerCase()),
+      ...googleAlertRssUrls.map((u) => String(u || '').trim()),
     ])
   ).filter((u) => u.startsWith('http'));
 
@@ -733,18 +742,11 @@ export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUr
   }
 
   return { leads, diags };
-}
-
-/* ============================================================================
- * 3. SAAS LEADS (Direct Niche People Profiles via DEV.to — Zero Articles)
- * ========================================================================== */
-
+      }
 async function fetchDevToUserProfile(username) {
   if (!username) return null;
   const res = await safeFetchJson(
-    `https://dev.to/api/users/by_username?url=${encodeURIComponent(username)}`,
-    {},
-    7000
+    `https://dev.to/api/users/by_username?url=${encodeURIComponent(username)}`
   );
   return res.ok && res.data && typeof res.data === 'object' ? res.data : null;
 }
@@ -863,12 +865,7 @@ export async function fetchSaasLeads() {
       },
     ],
   };
-}
-
-/* ============================================================================
- * 4. DEDUPLICATION, SUPABASE UPSERT & HANDLER
- * ========================================================================== */
-
+      }
 export function deduplicateInMemory(leads) {
   const seenIds = new Set();
   const seenUrls = new Set();
