@@ -19,19 +19,23 @@ export type LeadType = "Demand" | "Supply" | "SaaS";
 export interface NormalizedLead {
   title: string;
   description: string;
-  url: string;
-  source: string;
   lead_type: LeadType;
+  country: string;
   location: string;
-  language: string;
-  skills: string[];
+  source: string;
+  platform: string;
+  source_url: string;
+  contact_url: string;
+  skill: string;
+  skill_needed: string;
+  category: string;
+  niche: string;
+  tags: string[];
+  status: string;
+  published_at: string;
   created_at: string;
 }
 
-/**
- * Unwraps Google Alerts / Google redirect wrappers (google.com/url?url=... or ?q=...)
- * and strips noisy tracking parameters so deduplication works reliably.
- */
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -70,9 +74,6 @@ export function unwrapDestinationUrl(rawUrl: string): string {
   }
 }
 
-/**
- * Strips HTML markup (such as <b> tags from Google Alerts RSS) and decodes basic entities.
- */
 export function cleanHtmlText(input: string): string {
   if (!input) return "";
   return input
@@ -88,11 +89,6 @@ export function cleanHtmlText(input: string): string {
     .trim();
 }
 
-/**
- * Rule-based Demand quality filter (0 AI cost).
- * Rejects self-promotion ("[for hire]"), agencies/academies, and commission recruiters,
- * while keeping genuine parent/student/client requests.
- */
 export function isValidDemandLead(title: string, description: string): boolean {
   const combined = `${title} ${description}`.toLowerCase();
 
@@ -118,26 +114,82 @@ export function isValidDemandLead(title: string, description: string): boolean {
   return intentSignals.every((rx) => rx.test(combined));
 }
 
-export function inferSkillsFromText(text: string): string[] {
+export function inferSkillDetails(text: string): {
+  primarySkill: string;
+  category: string;
+  tags: string[];
+} {
   const lower = text.toLowerCase();
-  const skillMap: Array<{ label: string; pattern: RegExp }> = [
-    { label: "Quran & Tajweed", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria)\b/i },
-    { label: "Arabic", pattern: /\b(arabic)\b/i },
-    { label: "Tutoring & Teaching", pattern: /\b(tutor|tutoring|teacher|teaching|instructor|educator|homeschool)\b/i },
-    { label: "Coaching", pattern: /\b(coach|coaching|mentor|mentoring)\b/i },
-    { label: "Languages & ESL", pattern: /\b(esl|ielts|toefl|english\s+teacher|language\s+tutor|urdu|french|spanish)\b/i },
-    { label: "Writing & Editing", pattern: /\b(writer|writing|copywriter|content|editor|proofread)\b/i },
-    { label: "Legal Writing", pattern: /\b(legal\s+writ|paralegal|contract\s+draft)\b/i },
-    { label: "Translation", pattern: /\b(translat|localiz|interpret)\b/i },
-    { label: "WordPress & Web", pattern: /\b(wordpress|shopify|webflow|web\s+design|ui\/ux)\b/i },
-    { label: "Virtual Assistant", pattern: /\b(virtual\s+assistant|\bva\b|admin\s+support|customer\s+support)\b/i },
+  const skillMap: Array<{ label: string; category: string; pattern: RegExp }> = [
+    {
+      label: "Quran & Tajweed",
+      category: "Quran & Islamic Studies",
+      pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria)\b/i,
+    },
+    {
+      label: "Arabic",
+      category: "Language & Translation",
+      pattern: /\b(arabic)\b/i,
+    },
+    {
+      label: "Tutoring & Teaching",
+      category: "Teaching & Education",
+      pattern: /\b(tutor|tutoring|teacher|teaching|instructor|educator|homeschool)\b/i,
+    },
+    {
+      label: "Coaching",
+      category: "Coaching & Mentorship",
+      pattern: /\b(coach|coaching|mentor|mentoring)\b/i,
+    },
+    {
+      label: "Languages & ESL",
+      category: "Language & Translation",
+      pattern: /\b(esl|ielts|toefl|english\s+teacher|language\s+tutor|urdu|french|spanish)\b/i,
+    },
+    {
+      label: "Writing & Editing",
+      category: "Freelancing & Business",
+      pattern: /\b(writer|writing|copywriter|content|editor|proofread)\b/i,
+    },
+    {
+      label: "Legal Writing",
+      category: "Freelancing & Business",
+      pattern: /\b(legal\s+writ|paralegal|contract\s+draft)\b/i,
+    },
+    {
+      label: "Translation",
+      category: "Language & Translation",
+      pattern: /\b(translat|localiz|interpret)\b/i,
+    },
+    {
+      label: "WordPress & Web",
+      category: "Technology",
+      pattern: /\b(wordpress|shopify|webflow|web\s+design|ui\/ux)\b/i,
+    },
+    {
+      label: "Virtual Assistant",
+      category: "Freelancing & Business",
+      pattern: /\b(virtual\s+assistant|\bva\b|admin\s+support|customer\s+support)\b/i,
+    },
   ];
 
-  const matched = skillMap.filter((s) => s.pattern.test(lower)).map((s) => s.label);
-  return matched.length > 0 ? matched : ["General"];
+  const matched = skillMap.filter((s) => s.pattern.test(lower));
+  if (matched.length === 0) {
+    return {
+      primarySkill: "Teaching & Services",
+      category: "Freelancing & Business",
+      tags: ["General"],
+    };
+  }
+
+  return {
+    primarySkill: matched[0].label,
+    category: matched[0].category,
+    tags: matched.map((m) => m.label),
+  };
 }
 
-export function inferLocationFromText(text: string, fallback = "Global / Remote"): string {
+export function inferCountryFromText(text: string, fallback = "Global / Remote"): string {
   const lower = text.toLowerCase();
   if (/\b(uk|united\s+kingdom|london|manchester|birmingham)\b/i.test(lower)) return "UK";
   if (/\b(usa|united\s+states|new\s+york|texas|california|florida|est|pst|cst)\b/i.test(lower)) return "US";
@@ -176,20 +228,16 @@ export function resolvePaidSearchBudget(params: {
     typeof params.maxSearchQueries === "number" ? params.maxSearchQueries : 3;
   const clamped = Math.max(0, Math.min(Math.floor(requested), MAX_QUERIES_PER_CLICK));
   return { allowedQueries: clamped, reason: "Approved within strict per-click cap." };
-}
+      }
 interface FeedConfig {
   name: string;
+  platform: string;
   url: string;
   leadType: LeadType;
-  defaultLocation?: string;
+  defaultCountry?: string;
   additiveKeywordBoost?: RegExp;
 }
 
-/**
- * Free RSS / Atom feeds across Demand, Supply, and SaaS.
- * Keeps existing Supply & SaaS feeds intact while adding Teachers & Coaches across all three.
- * Replace or append any custom Google Alerts RSS URLs in env vars (GOOGLE_ALERTS_DEMAND_FEEDS, etc.).
- */
 function getFreeFeedConfigs(): FeedConfig[] {
   const customDemandUrls = (process.env.GOOGLE_ALERTS_DEMAND_FEEDS || "")
     .split(",")
@@ -198,38 +246,44 @@ function getFreeFeedConfigs(): FeedConfig[] {
 
   const customDemandFeeds: FeedConfig[] = customDemandUrls.map((url, idx) => ({
     name: `Google Alerts Demand #${idx + 1}`,
+    platform: "Google Alerts RSS",
     url,
     leadType: "Demand",
-    defaultLocation: "Global / Remote",
+    defaultCountry: "Global / Remote",
   }));
 
   return [
     ...customDemandFeeds,
-    // Free community Demand feeds (includes tutors, Quran/Arabic teachers, coaches, writers, translators, VA)
+    // Free Demand feeds (tutors, Quran/Arabic teachers, coaches, writers, translators, VA)
     {
       name: "Reddit r/tutor Demand",
+      platform: "Reddit",
       url: "https://www.reddit.com/r/tutor/new/.rss",
       leadType: "Demand",
     },
     {
       name: "Reddit r/learn_arabic Demand",
+      platform: "Reddit",
       url: "https://www.reddit.com/r/learn_arabic/new/.rss",
       leadType: "Demand",
     },
     {
       name: "Reddit r/forhire Demand",
+      platform: "Reddit",
       url: "https://www.reddit.com/r/forhire/search.rss?q=hiring+OR+looking+for+tutor+OR+teacher+OR+coach+OR+writer+OR+translator&restrict_sr=1&sort=new",
       leadType: "Demand",
     },
     {
       name: "Reddit r/HireaWriter Demand",
+      platform: "Reddit",
       url: "https://www.reddit.com/r/HireaWriter/search.rss?q=hiring+OR+looking+for&restrict_sr=1&sort=new",
       leadType: "Demand",
     },
 
-    // Existing Supply feeds preserved + additive Teacher & Coach opportunities
+    // Supply feeds preserved + additive Teachers & Coaches
     {
-      name: "Remotive Teaching & Coaching Supply",
+      name: "Remotive Supply",
+      platform: "Remotive",
       url: "https://remotive.com/remote-jobs/feed",
       leadType: "Supply",
       additiveKeywordBoost:
@@ -237,53 +291,53 @@ function getFreeFeedConfigs(): FeedConfig[] {
     },
     {
       name: "WeWorkRemotely Supply",
+      platform: "We Work Remotely",
       url: "https://weworkremotely.com/remote-jobs.rss",
       leadType: "Supply",
       additiveKeywordBoost:
         /\b(teacher|teaching|tutor|coach|coaching|educator|writer|copywriter|translator|support|virtual\s+assistant|wordpress)\b/i,
     },
     {
-      name: "Reddit r/Teachers & Coaching Supply",
+      name: "Reddit r/Teachers Supply",
+      platform: "Reddit",
       url: "https://www.reddit.com/r/Teachers/search.rss?q=hiring+OR+online+teacher+OR+remote+tutor+OR+coach&restrict_sr=1&sort=new",
       leadType: "Supply",
     },
 
-    // Existing SaaS / Specialist leads preserved + additive Teachers & Coaches
+    // SaaS / Specialist feeds preserved + additive Teachers & Coaches
     {
-      name: "Reddit Online Teachers & Coaches SaaS",
+      name: "Reddit Online Teachers SaaS",
+      platform: "Reddit",
       url: "https://www.reddit.com/r/OnlineESLTeaching/new/.rss",
       leadType: "SaaS",
     },
     {
       name: "Reddit Coaching & Educators SaaS",
+      platform: "Reddit",
       url: "https://www.reddit.com/r/lifecoaching/new/.rss",
       leadType: "SaaS",
     },
     {
-      name: "Reddit Freelance Writers & Specialists SaaS",
+      name: "Reddit Freelance Writers SaaS",
+      platform: "Reddit",
       url: "https://www.reddit.com/r/freelanceWriters/new/.rss",
       leadType: "SaaS",
     },
   ];
 }
 
-/**
- * Lightweight XML/RSS/Atom entry parser (no external XML dependency needed).
- */
-function parseFeedEntries(xml: string): Array<{ title: string; link: string; summary: string; published: string }> {
+function parseFeedEntries(
+  xml: string
+): Array<{ title: string; link: string; summary: string; published: string }> {
   const entries: Array<{ title: string; link: string; summary: string; published: string }> = [];
-
-  // Match Atom <entry> or RSS <item>
   const blocks = xml.match(/<(entry|item)\b[\s\S]*?<\/\1>/gi) || [];
 
   for (const block of blocks) {
     const titleMatch = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
     const atomLinkMatch = block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
     const rssLinkMatch = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
-    const summaryMatch =
-      block.match(/<(content|summary|description)\b[^>]*>([\s\S]*?)<\/\1>/i);
-    const dateMatch =
-      block.match(/<(published|updated|pubDate)\b[^>]*>([\s\S]*?)<\/\1>/i);
+    const summaryMatch = block.match(/<(content|summary|description)\b[^>]*>([\s\S]*?)<\/\1>/i);
+    const dateMatch = block.match(/<(published|updated|pubDate)\b[^>]*>([\s\S]*?)<\/\1>/i);
 
     const rawLink = atomLinkMatch?.[1] || rssLinkMatch?.[1] || "";
     const title = cleanHtmlText(titleMatch?.[1] || "");
@@ -331,29 +385,39 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
         for (const item of items) {
           const combinedText = `${item.title} ${item.summary}`;
 
-          // Apply strict buyer/parent intent filter ONLY on Demand feeds
           if (feed.leadType === "Demand" && !isValidDemandLead(item.title, item.summary)) {
             continue;
           }
 
-          // For broad Supply/SaaS feeds with an additive boost filter, match target niches + teachers & coaches
-          if (
-            feed.additiveKeywordBoost &&
-            !feed.additiveKeywordBoost.test(combinedText)
-          ) {
+          if (feed.additiveKeywordBoost && !feed.additiveKeywordBoost.test(combinedText)) {
             continue;
           }
+
+          const country = inferCountryFromText(
+            combinedText,
+            feed.defaultCountry || "Global / Remote"
+          );
+          const skillInfo = inferSkillDetails(combinedText);
+          const nowIso = new Date().toISOString();
 
           leads.push({
             title: item.title.slice(0, 240),
             description: item.summary || item.title,
-            url: item.link,
-            source: feed.name,
             lead_type: feed.leadType,
-            location: inferLocationFromText(combinedText, feed.defaultLocation || "Global / Remote"),
-            language: "en",
-            skills: inferSkillsFromText(combinedText),
-            created_at: item.published,
+            country,
+            location: country,
+            source: feed.name,
+            platform: feed.platform,
+            source_url: item.link,
+            contact_url: item.link,
+            skill: skillInfo.primarySkill,
+            skill_needed: skillInfo.primarySkill,
+            category: skillInfo.category,
+            niche: skillInfo.primarySkill,
+            tags: skillInfo.tags,
+            status: "active",
+            published_at: item.published,
+            created_at: nowIso,
           });
         }
       } catch (err) {
@@ -363,29 +427,30 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
   );
 
   return { leads, errors };
-    }
-const GUARDED_SERP_QUERIES: Array<{ query: string; leadType: LeadType; location: string }> = [
+}
+const GUARDED_SERP_QUERIES: Array<{ query: string; leadType: LeadType; country: string }> = [
   {
     query: '"looking for" ("quran tutor" OR "arabic teacher" OR "tajweed teacher") online',
     leadType: "Demand",
-    location: "Global / Remote",
+    country: "Global / Remote",
   },
   {
     query: '"looking for" ("online tutor" OR "math teacher" OR "english teacher") parent OR student',
     leadType: "Demand",
-    location: "Global / Remote",
+    country: "Global / Remote",
   },
   {
     query: '"looking for" ("life coach" OR "career coach" OR "business coach") client',
     leadType: "Demand",
-    location: "Global / Remote",
+    country: "Global / Remote",
   },
   {
     query: '"hiring" ("remote teacher" OR "online coach" OR "freelance writer" OR "translator")',
     leadType: "Supply",
-    location: "Global / Remote",
+    country: "Global / Remote",
   },
 ];
+
 async function fetchGuardedPaidSerpLeads(allowedQueries: number): Promise<{
   leads: NormalizedLead[];
   queriesExecuted: number;
@@ -436,16 +501,29 @@ async function fetchGuardedPaidSerpLeads(allowedQueries: number): Promise<{
         if (!title || !url || !/^https?:\/\//i.test(url)) continue;
         if (item.leadType === "Demand" && !isValidDemandLead(title, desc)) continue;
 
+        const combinedText = `${title} ${desc}`;
+        const country = inferCountryFromText(combinedText, item.country);
+        const skillInfo = inferSkillDetails(combinedText);
+        const nowIso = new Date().toISOString();
+
         leads.push({
           title: title.slice(0, 240),
           description: desc.slice(0, 600),
-          url,
-          source: "BrightData SERP (Guarded)",
           lead_type: item.leadType,
-          location: inferLocationFromText(`${title} ${desc}`, item.location),
-          language: "en",
-          skills: inferSkillsFromText(`${title} ${desc}`),
-          created_at: new Date().toISOString(),
+          country,
+          location: country,
+          source: "BrightData SERP (Guarded)",
+          platform: "Google Search",
+          source_url: url,
+          contact_url: url,
+          skill: skillInfo.primarySkill,
+          skill_needed: skillInfo.primarySkill,
+          category: skillInfo.category,
+          niche: skillInfo.primarySkill,
+          tags: skillInfo.tags,
+          status: "active",
+          published_at: nowIso,
+          created_at: nowIso,
         });
       }
     } catch (err) {
@@ -462,7 +540,7 @@ function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
   const unique: NormalizedLead[] = [];
 
   for (const lead of items) {
-    const normUrl = lead.url.toLowerCase().replace(/\/+$/, "");
+    const normUrl = lead.source_url.toLowerCase().replace(/\/+$/, "");
     const normTitle = `${lead.lead_type}:${lead.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
 
     if (seenUrls.has(normUrl) || seenTitles.has(normTitle)) continue;
@@ -479,7 +557,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  // Protect endpoint from unauthorized/regular user triggers
   if (ADMIN_FETCH_SECRET) {
     const providedSecret =
       req.headers["x-admin-secret"] ||
@@ -501,7 +578,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const maxSearchQueries =
       typeof body.maxSearchQueries === "number" ? body.maxSearchQueries : 3;
 
-    // Check last paid SERP run timestamp from leads table to enforce cooldown
     let lastPaidRunAt: string | null = null;
     if (includePaidSearch) {
       const { data: latestPaid } = await supabase
@@ -521,26 +597,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       lastPaidRunAt,
     });
 
-    // 1. Always run free RSS/Atom feeds ($0 cost)
     const freeResult = await fetchFreeFeeds();
-
-    // 2. Run guarded Bright Data SERP only if explicitly opted in and approved
     const paidResult = await fetchGuardedPaidSerpLeads(budget.allowedQueries);
-
-    // 3. Combine and deduplicate before saving to Supabase
     const combined = deduplicateLeads([...freeResult.leads, ...paidResult.leads]);
 
     let savedCount = 0;
     if (combined.length > 0) {
       const { error: upsertError, data: upserted } = await supabase
         .from("leads")
-        .upsert(combined, { onConflict: "url", ignoreDuplicates: true })
+        .upsert(combined, { onConflict: "source_url", ignoreDuplicates: true })
         .select("id");
 
       if (upsertError) {
         return res.status(500).json({
           error: "Supabase upsert failed",
-          details: upsertError.message,
+          message: upsertError.message,
+          code: upsertError.code,
+          details: upsertError.details,
+          hint: upsertError.hint,
         });
       }
       savedCount = upserted?.length ?? combined.length;
@@ -564,4 +638,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-  }
+}
