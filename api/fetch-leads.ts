@@ -89,29 +89,29 @@ export function cleanHtmlText(input: string): string {
     .trim();
 }
 
+/**
+ * Balanced rule-based Demand filter (0 AI cost):
+ * Blocks obvious self-promos/academies/commission recruiters,
+ * while accepting genuine buyer/student/parent/client requests.
+ */
 export function isValidDemandLead(title: string, description: string): boolean {
   const combined = `${title} ${description}`.toLowerCase();
 
-  const rejectPatterns: RegExp[] = [
+  const hardRejects: RegExp[] = [
     /\[\s*for\s*hire\s*\]/i,
-    /\bi\s+am\s+(a|an)\s+(experienced\s+)?(quran|arabic|english|math|science)?\s*(tutor|teacher|coach|writer|translator|developer|designer|va)\b/i,
+    /\bi\s+am\s+(a|an)\s+(certified\s+|experienced\s+)?(quran|arabic|english|math|science)?\s*(tutor|teacher|coach|writer|translator|developer|designer|va)\b/i,
     /\bavailable\s+for\s+(hire|tutoring|teaching|coaching|work|projects)\b/i,
     /\boffering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)\s+(classes|lessons|services)\b/i,
-    /\b(academy|institute|coaching\s+center|tuition\s+center)\s+(admissions|enroll|register|hiring\s+commission)\b/i,
-    /\bcommission\s+basis\b/i,
-    /\bregister\s+as\s+a\s+tutor\b/i,
+    /\bcommission\s+only\b/i,
   ];
 
-  if (rejectPatterns.some((rx) => rx.test(combined))) {
+  if (hardRejects.some((rx) => rx.test(combined))) {
     return false;
   }
 
-  const intentSignals: RegExp[] = [
-    /\b(looking\s+for|need\s+(a|an)|hiring|seeking|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an))\b/i,
-    /\b(tutor|teacher|ustad|ustadha|qari|qaria|coach|mentor|writer|copywriter|translator|legal\s+writer|virtual\s+assistant|wordpress)\b/i,
-  ];
-
-  return intentSignals.every((rx) => rx.test(combined));
+  return /\b(looking\s+for|need\s+(a|an|help)|hiring|seeking|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an)|tutor|teacher|coach|mentor|writer|translator|virtual\s+assistant)\b/i.test(
+    combined
+  );
 }
 
 export function inferSkillDetails(text: string): {
@@ -122,44 +122,29 @@ export function inferSkillDetails(text: string): {
   const lower = text.toLowerCase();
   const skillMap: Array<{ label: string; category: string; pattern: RegExp }> = [
     {
-      label: "Quran & Tajweed",
+      label: "Quran & Islamic Studies",
       category: "Quran & Islamic Studies",
-      pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria)\b/i,
+      pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic)\b/i,
     },
     {
-      label: "Arabic",
-      category: "Language & Translation",
-      pattern: /\b(arabic)\b/i,
+      label: "Coaching & Mentorship",
+      category: "Coaching & Mentorship",
+      pattern: /\b(coach|coaching|mentor|mentoring|life\s+coach|career\s+coach)\b/i,
     },
     {
       label: "Tutoring & Teaching",
       category: "Teaching & Education",
-      pattern: /\b(tutor|tutoring|teacher|teaching|instructor|educator|homeschool)\b/i,
+      pattern: /\b(tutor|tutoring|teacher|teaching|instructor|educator|homeschool|school)\b/i,
     },
     {
-      label: "Coaching",
-      category: "Coaching & Mentorship",
-      pattern: /\b(coach|coaching|mentor|mentoring)\b/i,
-    },
-    {
-      label: "Languages & ESL",
+      label: "Language & Translation",
       category: "Language & Translation",
-      pattern: /\b(esl|ielts|toefl|english\s+teacher|language\s+tutor|urdu|french|spanish)\b/i,
+      pattern: /\b(arabic|esl|ielts|toefl|english|language|translat|localiz|urdu)\b/i,
     },
     {
       label: "Writing & Editing",
       category: "Freelancing & Business",
-      pattern: /\b(writer|writing|copywriter|content|editor|proofread)\b/i,
-    },
-    {
-      label: "Legal Writing",
-      category: "Freelancing & Business",
-      pattern: /\b(legal\s+writ|paralegal|contract\s+draft)\b/i,
-    },
-    {
-      label: "Translation",
-      category: "Language & Translation",
-      pattern: /\b(translat|localiz|interpret)\b/i,
+      pattern: /\b(writer|writing|copywriter|content|editor|proofread|legal\s+writ)\b/i,
     },
     {
       label: "WordPress & Web",
@@ -176,9 +161,9 @@ export function inferSkillDetails(text: string): {
   const matched = skillMap.filter((s) => s.pattern.test(lower));
   if (matched.length === 0) {
     return {
-      primarySkill: "Teaching & Services",
-      category: "Freelancing & Business",
-      tags: ["General"],
+      primarySkill: "Teaching & Coaching",
+      category: "Coaching & Mentorship",
+      tags: ["Teachers & Coaches"],
     };
   }
 
@@ -228,7 +213,7 @@ export function resolvePaidSearchBudget(params: {
     typeof params.maxSearchQueries === "number" ? params.maxSearchQueries : 3;
   const clamped = Math.max(0, Math.min(Math.floor(requested), MAX_QUERIES_PER_CLICK));
   return { allowedQueries: clamped, reason: "Approved within strict per-click cap." };
-      }
+        }
 interface FeedConfig {
   name: string;
   platform: string;
@@ -238,90 +223,90 @@ interface FeedConfig {
   additiveKeywordBoost?: RegExp;
 }
 
-function getFreeFeedConfigs(): FeedConfig[] {
-  const customDemandUrls = (process.env.GOOGLE_ALERTS_DEMAND_FEEDS || "")
+function parseEnvFeedUrls(envValue?: string): string[] {
+  return (envValue || "")
     .split(",")
     .map((u) => u.trim())
-    .filter(Boolean);
+    .filter((u) => /^https?:\/\//i.test(u));
+}
 
-  const customDemandFeeds: FeedConfig[] = customDemandUrls.map((url, idx) => ({
-    name: `Google Alerts Demand #${idx + 1}`,
-    platform: "Google Alerts RSS",
-    url,
-    leadType: "Demand",
-    defaultCountry: "Global / Remote",
-  }));
+function getFreeFeedConfigs(): FeedConfig[] {
+  const demandEnvFeeds: FeedConfig[] = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_DEMAND_FEEDS).map(
+    (url, i) => ({
+      name: `Demand Alert Feed #${i + 1}`,
+      platform: "Google Alerts RSS",
+      url,
+      leadType: "Demand",
+      defaultCountry: "Global / Remote",
+    })
+  );
+
+  const supplyEnvFeeds: FeedConfig[] = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SUPPLY_FEEDS).map(
+    (url, i) => ({
+      name: `Supply Alert Feed #${i + 1}`,
+      platform: "Google Alerts RSS",
+      url,
+      leadType: "Supply",
+      defaultCountry: "Global / Remote",
+    })
+  );
+
+  const saasEnvFeeds: FeedConfig[] = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SAAS_FEEDS).map(
+    (url, i) => ({
+      name: `SaaS Alert Feed #${i + 1}`,
+      platform: "Google Alerts RSS",
+      url,
+      leadType: "SaaS",
+      defaultCountry: "Global / Remote",
+    })
+  );
+
+  const teacherCoachRolePattern =
+    /\b(teacher|teaching|tutor|tutoring|coach|coaching|mentor|mentoring|instructor|educator|quran|arabic|esl|writer|copywriter|translator|virtual\s+assistant|wordpress)\b/i;
 
   return [
-    ...customDemandFeeds,
-    // Free Demand feeds (tutors, Quran/Arabic teachers, coaches, writers, translators, VA)
+    // DEMAND (buyer/client/student requests + teachers & coaches)
+    ...demandEnvFeeds,
     {
-      name: "Reddit r/tutor Demand",
-      platform: "Reddit",
-      url: "https://www.reddit.com/r/tutor/new/.rss",
+      name: "Workana / Freelance RSS Demand",
+      platform: "RSS Demand",
+      url: "https://www.freelancer.com/rss.xml",
       leadType: "Demand",
-    },
-    {
-      name: "Reddit r/learn_arabic Demand",
-      platform: "Reddit",
-      url: "https://www.reddit.com/r/learn_arabic/new/.rss",
-      leadType: "Demand",
-    },
-    {
-      name: "Reddit r/forhire Demand",
-      platform: "Reddit",
-      url: "https://www.reddit.com/r/forhire/search.rss?q=hiring+OR+looking+for+tutor+OR+teacher+OR+coach+OR+writer+OR+translator&restrict_sr=1&sort=new",
-      leadType: "Demand",
-    },
-    {
-      name: "Reddit r/HireaWriter Demand",
-      platform: "Reddit",
-      url: "https://www.reddit.com/r/HireaWriter/search.rss?q=hiring+OR+looking+for&restrict_sr=1&sort=new",
-      leadType: "Demand",
+      additiveKeywordBoost: teacherCoachRolePattern,
     },
 
-    // Supply feeds preserved + additive Teachers & Coaches
+    // SUPPLY (open roles + additive teachers & coaches)
+    ...supplyEnvFeeds,
     {
       name: "Remotive Supply",
       platform: "Remotive",
       url: "https://remotive.com/remote-jobs/feed",
       leadType: "Supply",
-      additiveKeywordBoost:
-        /\b(teacher|teaching|tutor|tutoring|coach|coaching|instructor|educator|curriculum|academic|writer|editor|translator|support|virtual\s+assistant|wordpress)\b/i,
+      additiveKeywordBoost: teacherCoachRolePattern,
     },
     {
       name: "WeWorkRemotely Supply",
       platform: "We Work Remotely",
       url: "https://weworkremotely.com/remote-jobs.rss",
       leadType: "Supply",
-      additiveKeywordBoost:
-        /\b(teacher|teaching|tutor|coach|coaching|educator|writer|copywriter|translator|support|virtual\s+assistant|wordpress)\b/i,
-    },
-    {
-      name: "Reddit r/Teachers Supply",
-      platform: "Reddit",
-      url: "https://www.reddit.com/r/Teachers/search.rss?q=hiring+OR+online+teacher+OR+remote+tutor+OR+coach&restrict_sr=1&sort=new",
-      leadType: "Supply",
+      additiveKeywordBoost: teacherCoachRolePattern,
     },
 
-    // SaaS / Specialist feeds preserved + additive Teachers & Coaches
+    // SAAS (coaches, educators, teachers, writers & specialists)
+    ...saasEnvFeeds,
     {
-      name: "Reddit Online Teachers SaaS",
-      platform: "Reddit",
-      url: "https://www.reddit.com/r/OnlineESLTeaching/new/.rss",
+      name: "Remotive Product & Education SaaS",
+      platform: "Remotive",
+      url: "https://remotive.com/remote-jobs/feed",
       leadType: "SaaS",
+      additiveKeywordBoost: /\b(coach|coaching|teacher|teaching|tutor|education|edtech|learning|writer|content|marketing)\b/i,
     },
     {
-      name: "Reddit Coaching & Educators SaaS",
-      platform: "Reddit",
-      url: "https://www.reddit.com/r/lifecoaching/new/.rss",
+      name: "WeWorkRemotely Coaching & Teaching SaaS",
+      platform: "We Work Remotely",
+      url: "https://weworkremotely.com/remote-jobs.rss",
       leadType: "SaaS",
-    },
-    {
-      name: "Reddit Freelance Writers SaaS",
-      platform: "Reddit",
-      url: "https://www.reddit.com/r/freelanceWriters/new/.rss",
-      leadType: "SaaS",
+      additiveKeywordBoost: /\b(coach|coaching|teacher|teaching|tutor|education|learning|writer|content)\b/i,
     },
   ];
 }
@@ -367,8 +352,9 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
         const timeout = setTimeout(() => controller.abort(), 12000);
         const res = await fetch(feed.url, {
           headers: {
-            "User-Agent": "OpportunityHubBot/1.0 (+https://opportunity-hub-umber.vercel.app)",
-            Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
+            "User-Agent":
+              "Mozilla/5.0 (compatible; OpportunityHub/1.0; +https://opportunity-hub-umber.vercel.app)",
+            Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
           },
           signal: controller.signal,
         });
@@ -638,4 +624,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-}
+  }
