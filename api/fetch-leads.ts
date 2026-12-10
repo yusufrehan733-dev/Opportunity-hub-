@@ -1,1083 +1,567 @@
-import crypto from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { createClient } from "@supabase/supabase-js";
 
-export const TARGET_DEMAND_SUBREDDITS = [
-  'forhire',
-  'HireaWriter',
-  'tutor',
-  'Teachers',
-  'learn_arabic',
-  'languagelearning',
-  'slavelabour',
-  'WorkOnline',
-];
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const ADMIN_FETCH_SECRET = process.env.ADMIN_FETCH_SECRET || "";
+const BRIGHTDATA_API_KEY = process.env.BRIGHTDATA_API_KEY || "";
+const BRIGHTDATA_SERP_ZONE = process.env.BRIGHTDATA_SERP_ZONE || "serp_api1";
 
-export const DEFAULT_GOOGLE_ALERTS_RSS_URLS = [
-  'https://www.google.com/alerts/feeds/01324639650958901536/10130363311486632596',
-  'https://www.google.com/alerts/feeds/01324639650958901536/3131717235522044812',
-  'https://www.google.com/alerts/feeds/01324639650958901536/11360271526949057779',
-  'https://www.google.com/alerts/feeds/01324639650958901536/11145831265099549837',
-  'https://www.google.com/alerts/feeds/01324639650958901536/4135429928785159088',
-  'https://www.google.com/alerts/feeds/01324639650958901536/4135429928785161657',
-  'https://www.google.com/alerts/feeds/01324639650958901536/15083515800224847351',
-  'https://www.google.com/alerts/feeds/01324639650958901536/7639495820320299354',
-  'https://www.google.com/alerts/feeds/01324639650958901536/15914666556705141481',
-  'https://www.google.com/alerts/feeds/01324639650958901536/1354416917919003804',
-];
+const MAX_QUERIES_PER_CLICK = 4;
+const COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours between credit-using runs
 
-const BLOCKED_DOMAINS = [
-  'example.com',
-  'localhost',
-  '127.0.0.1',
-  'facebook.com/login',
-  'instagram.com/accounts',
-  'upwork.com',
-  'freelancer.com',
-  'fiverr.com',
-  'indeed.com',
-  'glassdoor.com',
-];
+const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { persistSession: false },
+});
 
-function getSupabaseClient() {
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
+export type LeadType = "Demand" | "Supply" | "SaaS";
 
-  if (!supabaseUrl || !serviceKey) {
-    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variables');
+export interface NormalizedLead {
+  title: string;
+  description: string;
+  url: string;
+  source: string;
+  lead_type: LeadType;
+  location: string;
+  language: string;
+  skills: string[];
+  created_at: string;
+}
+
+/**
+ * Unwraps Google Alerts / Google redirect wrappers (google.com/url?url=... or ?q=...)
+ * and strips noisy tracking parameters so deduplication works reliably.
+ */
+export function unwrapDestinationUrl(rawUrl: string): string {
+  if (!rawUrl) return "";
+  let cleaned = rawUrl.trim();
+
+  try {
+    const parsed = new URL(cleaned);
+    if (
+      parsed.hostname.includes("google.") &&
+      (parsed.pathname === "/url" || parsed.pathname === "/local/url")
+    ) {
+      const target = parsed.searchParams.get("url") || parsed.searchParams.get("q");
+      if (target && /^https?:\/\//i.test(target)) {
+        cleaned = target.trim();
+      }
+    }
+
+    const finalUrl = new URL(cleaned);
+    const trackingKeys = [
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "utm_term",
+      "utm_content",
+      "fbclid",
+      "gclid",
+      "usg",
+      "ved",
+      "rct",
+      "ct",
+      "cd",
+    ];
+    trackingKeys.forEach((key) => finalUrl.searchParams.delete(key));
+    return finalUrl.toString();
+  } catch {
+    return cleaned;
   }
-
-  return createClient(supabaseUrl, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
 }
 
-function normalizeUrl(rawUrl = '') {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return '';
-  return trimmed.replace(/^https?:\/\/(www\.)?arbeitnow\.co\.uk/i, 'https://www.arbeitnow.com');
-}
-
-function extractEmail(text = '') {
-  const match = String(text || '').match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-  if (!match) return null;
-  const email = match[0].toLowerCase();
-  if (email.endsWith('.png') || email.endsWith('.jpg') || email.includes('example.com')) return null;
-  return email;
-}
-
-function stripHtml(html = '') {
-  return String(html || '')
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
+/**
+ * Strips HTML markup (such as <b> tags from Google Alerts RSS) and decodes basic entities.
+ */
+export function cleanHtmlText(input: string): string {
+  if (!input) return "";
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
-    .replace(/\s+/g, ' ')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
-function extractXmlTag(xml = '', tagName = '') {
-  if (!xml || !tagName) return '';
-  const safeTag = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = String(xml).match(new RegExp(`<${safeTag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${safeTag}>`, 'i'));
-  return match ? match[1] : '';
-}
+/**
+ * Rule-based Demand quality filter (0 AI cost).
+ * Rejects self-promotion ("[for hire]"), agencies/academies, and commission recruiters,
+ * while keeping genuine parent/student/client requests.
+ */
+export function isValidDemandLead(title: string, description: string): boolean {
+  const combined = `${title} ${description}`.toLowerCase();
 
-function isBlockedUrl(url = '') {
-  const lower = String(url || '').toLowerCase().trim();
-  if (!lower.startsWith('http://') && !lower.startsWith('https://')) return true;
-  return BLOCKED_DOMAINS.some((domain) => lower.includes(domain));
-}
-
-function isNoisyOrScam(text = '') {
-  const lower = String(text || '').toLowerCase();
-  if (!lower.trim()) return true;
-  return /\b(crypto|forex|binary options|adult|nsfw|casino|gambling|escort|sugar daddy|get rich quick|registration fee|pay to apply)\b/i.test(
-    lower
-  );
-}
-
-function isExcludedEngineeringRole(titleOrText = '') {
-  const lower = String(titleOrText || '').toLowerCase();
-  return /\b(software engineer|backend engineer|frontend engineer|full[- ]?stack engineer|devops|site reliability|sre|cloud engineer|data engineer|machine learning engineer|ml engineer|ai engineer|qa engineer|test engineer|security engineer|network engineer|systems engineer|embedded engineer|mechanical engineer|electrical engineer|civil engineer|chemical engineer|engineering manager|vp of engineering|principal engineer|staff engineer|solutions architect|platform engineer|infrastructure engineer|ios developer|android developer|mobile developer|blockchain developer|solidity|kubernetes|terraform)\b/i.test(
-    lower
-  );
-}
-
-function matchesTargetNiche(text = '') {
-  const lower = String(text || '').toLowerCase();
-  return /\b(tutor|tutoring|teacher|teaching|educator|instructor|esl|ielts|toefl|coach|coaching|mentor|mentorship|language|arabic|quran|tajweed|islamic|sharia|fiqh|usul|english|urdu|punjabi|french|spanish|german|course|curriculum|academic|training|math|mathematics|physics|chemistry|biology|sociology|psychology|anthropology|history|geography|writer|writing|content writer|copywriter|copywriting|technical writer|editor|proofreader|ghostwriter|article writing|blog writing|translation|translator|interpreter|localization|legal writer|legal writing|paralegal|contract drafting|legal research|compliance writer|wordpress|web developer|web development|web design|web designer|ux|ui|ux\/ui|virtual assistant|it support|painter)\b/i.test(
-    lower
-  );
-}
-
-function matchesSupplyNiche(title = '', description = '') {
-  const combined = `${title} ${description}`;
-  if (isNoisyOrScam(combined)) return false;
-  if (isExcludedEngineeringRole(title)) return false;
-  return matchesTargetNiche(title);
-}
-
-function isSelfPromoPost(text = '') {
-  const lower = String(text || '').toLowerCase();
-  return /^\s*\[?\s*for hire\s*\]?/i.test(lower) || /\b(for hire:|offering tutoring|i am a tutor|hire me)\b/i.test(lower);
-}
-
-function hasExplicitRequestIntent(text = '') {
-  const lower = String(text || '').toLowerCase();
-  if (isSelfPromoPost(lower)) return false;
-  return /\b(\[hiring\]|\[task\]|looking for|hiring|need a|need an|need someone|needed|required|seeking|wanted|anyone know|recommend a|recommendations for|looking to hire|want to hire|searching for|need help with|help needed|where can i find|can someone teach|willing to pay|budget|in search of)\b/i.test(
-    lower
-  );
-}
-
-function buildLeadRow(fields = {}) {
-  const sourceUrl = normalizeUrl(fields.source_url);
-  const title = String(fields.title || '').trim();
-  const description = String(fields.description || '').trim();
-  const leadType = String(fields.lead_type || 'Supply').trim();
-  const detectedEmail = fields.contact_email
-    ? String(fields.contact_email).trim()
-    : extractEmail(`${title} ${description}`);
-  const contactUrl =
-    normalizeUrl(fields.contact_url) ||
-    (detectedEmail ? `mailto:${detectedEmail}` : sourceUrl);
-
-  const externalId =
-    String(fields.external_id || '').trim() ||
-    crypto
-      .createHash('sha256')
-      .update(`${leadType}|${fields.source || ''}|${sourceUrl}|${title}`)
-      .digest('hex')
-      .slice(0, 32);
-
-  return {
-    external_id: externalId,
-    lead_type: leadType,
-    source: String(fields.source || 'Unknown').trim(),
-    platform: String(fields.platform || fields.source || 'Web').trim(),
-    source_url: sourceUrl,
-    title: title || 'Opportunity Lead',
-    description,
-    company: fields.company ? String(fields.company).trim() : null,
-    client_name: fields.client_name ? String(fields.client_name).trim() : null,
-    location: fields.location ? String(fields.location).trim() : 'Global / Remote',
-    country: fields.country ? String(fields.country).trim() : null,
-    contact_url: contactUrl,
-    contact_email: detectedEmail,
-    status: String(fields.status || 'new').trim(),
-    raw_data: fields.raw_data ?? null,
-  };
-}
-
-async function safeFetchText(url, init = {}) {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    const resp = await fetch(url, {
-      ...init,
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'OpportunityHubBot/1.0 (+https://opportunity-hub-umber.vercel.app)',
-        Accept: 'application/rss+xml, application/xml, text/xml, text/html, application/json;q=0.9, */*;q=0.8',
-        ...(init.headers || {}),
-      },
-    });
-    clearTimeout(timer);
-
-    if (!resp.ok) {
-      return { ok: false, text: '', error: `HTTP ${resp.status} ${resp.statusText}` };
-    }
-
-    const text = await resp.text();
-    return { ok: true, text };
-  } catch (err) {
-    return { ok: false, text: '', error: err?.message || String(err) };
-  }
-}
-
-async function safeFetchJson(url, init = {}) {
-  const textRes = await safeFetchText(url, {
-    ...init,
-    headers: {
-      Accept: 'application/json, text/plain, */*',
-      ...(init.headers || {}),
-    },
-  });
-
-  if (!textRes.ok) {
-    return { ok: false, data: null, error: textRes.error };
-  }
-
-  try {
-    const data = JSON.parse(textRes.text);
-    return { ok: true, data };
-  } catch (err) {
-    return { ok: false, data: null, error: `Invalid JSON: ${err?.message || String(err)}` };
-  }
-}
-
-/* ============================================================================
- * 1. SUPPLY LEADS (Strictly Niche-Matched Roles — Zero Heavy Engineering)
- * ========================================================================== */
-
-async function fetchHimalayasSupply() {
-  const res = await safeFetchJson('https://himalayas.app/jobs/api');
-  if (!res.ok) {
-    return {
-      leads: [],
-      diags: [{ source: 'Himalayas', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
-    };
-  }
-
-  const rawJobs = Array.isArray(res.data?.jobs) ? res.data.jobs : [];
-  const leads = [];
-
-  for (const j of rawJobs) {
-    const sourceUrl = normalizeUrl(j?.applicationLink || j?.url || '');
-    const title = String(j?.title || '').trim();
-    const desc = stripHtml(j?.description || j?.excerpt);
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || !matchesSupplyNiche(title, desc)) continue;
-
-    leads.push(
-      buildLeadRow({
-        lead_type: 'Supply',
-        source: 'Himalayas',
-        platform: 'Himalayas',
-        source_url: sourceUrl,
-        title,
-        description: desc.slice(0, 500),
-        company: String(j?.companyName || 'Company').trim(),
-        location:
-          Array.isArray(j?.locationRestrictions) && j.locationRestrictions.length > 0
-            ? j.locationRestrictions.join(', ')
-            : 'Global / Remote',
-        contact_url: sourceUrl,
-        raw_data: j,
-      })
-    );
-  }
-
-  return {
-    leads,
-    diags: [{ source: 'Himalayas', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
-  };
-}
-
-async function fetchArbeitnowSupply() {
-  const res = await safeFetchJson('https://www.arbeitnow.com/api/job-board-api?page=1');
-  if (!res.ok) {
-    return {
-      leads: [],
-      diags: [{ source: 'Arbeitnow', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
-    };
-  }
-
-  const rawJobs = Array.isArray(res.data?.data) ? res.data.data : [];
-  const leads = [];
-
-  for (const j of rawJobs) {
-    const sourceUrl = normalizeUrl(j?.url || '');
-    const title = String(j?.title || '').trim();
-    const org = String(j?.company_name || 'Employer').trim();
-    const desc = stripHtml(j?.description);
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || !matchesSupplyNiche(title, desc)) continue;
-
-    leads.push(
-      buildLeadRow({
-        lead_type: 'Supply',
-        source: 'Arbeitnow',
-        platform: 'Arbeitnow',
-        source_url: sourceUrl,
-        title,
-        description: desc.slice(0, 500),
-        company: org,
-        location: String(j?.location || (j?.remote ? 'Remote / Europe' : 'Europe')).trim(),
-        contact_url: sourceUrl,
-        raw_data: j,
-      })
-    );
-  }
-
-  return {
-    leads,
-    diags: [{ source: 'Arbeitnow', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
-  };
-}
-
-async function fetchRemotiveSupply() {
-  const res = await safeFetchJson('https://remotive.com/api/remote-jobs?limit=100');
-  if (!res.ok) {
-    return {
-      leads: [],
-      diags: [{ source: 'Remotive', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
-    };
-  }
-
-  const rawJobs = Array.isArray(res.data?.jobs) ? res.data.jobs : [];
-  const leads = [];
-
-  for (const j of rawJobs) {
-    const sourceUrl = normalizeUrl(j?.url || '');
-    const title = String(j?.title || '').trim();
-    const desc = stripHtml(j?.description);
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || !matchesSupplyNiche(title, desc)) continue;
-
-    leads.push(
-      buildLeadRow({
-        lead_type: 'Supply',
-        source: 'Remotive',
-        platform: 'Remotive',
-        source_url: sourceUrl,
-        title,
-        description: desc.slice(0, 500),
-        company: String(j?.company_name || 'Company').trim(),
-        location: String(j?.candidate_required_location || 'Global / Remote').trim(),
-        contact_url: sourceUrl,
-        raw_data: j,
-      })
-    );
-  }
-
-  return {
-    leads,
-    diags: [{ source: 'Remotive', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
-  };
-}
-
-async function fetchRemoteOkSupply() {
-  const res = await safeFetchJson('https://remoteok.com/api');
-  if (!res.ok) {
-    return {
-      leads: [],
-      diags: [{ source: 'Remote OK', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
-    };
-  }
-
-  const rawJobs = Array.isArray(res.data)
-    ? res.data.filter((item) => item && typeof item === 'object' && item.position)
-    : [];
-  const leads = [];
-
-  for (const j of rawJobs) {
-    const sourceUrl = normalizeUrl(j?.url || (j?.slug ? `https://remoteok.com/l/${j.slug}` : ''));
-    const title = String(j?.position || '').trim();
-    const desc = stripHtml(j?.description);
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || !matchesSupplyNiche(title, desc)) continue;
-
-    leads.push(
-      buildLeadRow({
-        lead_type: 'Supply',
-        source: 'Remote OK',
-        platform: 'Remote OK',
-        source_url: sourceUrl,
-        title,
-        description: desc.slice(0, 500),
-        company: String(j?.company || 'Company').trim(),
-        location: String(j?.location || 'Global / Remote').trim(),
-        contact_url: sourceUrl,
-        raw_data: j,
-      })
-    );
-  }
-
-  return {
-    leads,
-    diags: [{ source: 'Remote OK', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
-  };
-}
-
-async function fetchWeWorkRemotelySupply() {
-  const res = await safeFetchText('https://weworkremotely.com/remote-jobs.rss');
-  if (!res.ok) {
-    return {
-      leads: [],
-      diags: [{ source: 'We Work Remotely', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
-    };
-  }
-
-  const itemMatches = res.text.match(/<item>[\s\S]*?<\/item>/gi) || [];
-  const leads = [];
-
-  for (const rawItem of itemMatches) {
-    const rawTitle = stripHtml(extractXmlTag(rawItem, 'title'));
-    const link = normalizeUrl(stripHtml(extractXmlTag(rawItem, 'link')));
-    const region = stripHtml(extractXmlTag(rawItem, 'region')) || 'Global / Remote';
-    const desc = stripHtml(extractXmlTag(rawItem, 'description'));
-
-    const [companyPart, ...roleParts] = rawTitle.split(':');
-    const org = roleParts.length > 0 ? companyPart.trim() : 'We Work Remotely Employer';
-    const roleTitle = roleParts.length > 0 ? roleParts.join(':').trim() : rawTitle;
-
-    if (!link || isBlockedUrl(link) || !matchesSupplyNiche(roleTitle, desc)) continue;
-
-    leads.push(
-      buildLeadRow({
-        lead_type: 'Supply',
-        source: 'We Work Remotely',
-        platform: 'We Work Remotely',
-        source_url: link,
-        title: roleTitle,
-        description: desc.slice(0, 500),
-        company: org,
-        location: region,
-        contact_url: link,
-        raw_data: { rawTitle, link, region },
-      })
-    );
-  }
-
-  return {
-    leads,
-    diags: [{ source: 'We Work Remotely', leadType: 'Supply', rawCount: itemMatches.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
-  };
-}
-
-async function fetchWorkingNomadsSupply() {
-  const res = await safeFetchJson('https://www.workingnomads.com/api/exposed_jobs/');
-  if (!res.ok) {
-    return {
-      leads: [],
-      diags: [{ source: 'Working Nomads', leadType: 'Supply', rawCount: 0, keptCount: 0, insertedCount: 0, duplicateCount: 0, error: res.error }],
-    };
-  }
-
-  const rawJobs = Array.isArray(res.data) ? res.data : [];
-  const leads = [];
-
-  for (const j of rawJobs) {
-    const sourceUrl = normalizeUrl(j?.url || '');
-    const title = String(j?.title || '').trim();
-    const desc = stripHtml(j?.description);
-    if (!sourceUrl || isBlockedUrl(sourceUrl) || !matchesSupplyNiche(title, desc)) continue;
-
-    leads.push(
-      buildLeadRow({
-        lead_type: 'Supply',
-        source: 'Working Nomads',
-        platform: 'Working Nomads',
-        source_url: sourceUrl,
-        title,
-        description: desc.slice(0, 500),
-        company: String(j?.company_name || 'Company').trim(),
-        location: String(j?.location || 'Global / Remote').trim(),
-        contact_url: sourceUrl,
-        raw_data: j,
-      })
-    );
-  }
-
-  return {
-    leads,
-    diags: [{ source: 'Working Nomads', leadType: 'Supply', rawCount: rawJobs.length, keptCount: leads.length, insertedCount: 0, duplicateCount: 0 }],
-  };
-}
-
-export async function fetchSupplyLeads() {
-  const results = await Promise.all([
-    fetchRemoteOkSupply(),
-    fetchWeWorkRemotelySupply(),
-    fetchArbeitnowSupply(),
-    fetchWorkingNomadsSupply(),
-    fetchHimalayasSupply(),
-    fetchRemotiveSupply(),
-  ]);
-
-  return {
-    leads: results.flatMap((r) => r.leads),
-    diags: results.flatMap((r) => r.diags),
-  };
-    }
-async function getRedditOAuthToken() {
-  const clientId = process.env.REDDIT_CLIENT_ID;
-  const clientSecret = process.env.REDDIT_CLIENT_SECRET;
-  if (!clientId || !clientSecret) return null;
-
-  const authHeader = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
-  const res = await safeFetchJson('https://www.reddit.com/api/v1/access_token', {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${authHeader}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: 'grant_type=client_credentials',
-  });
-
-  if (!res.ok || !res.data?.access_token) return null;
-  return String(res.data.access_token);
-}
-
-async function fetchRedditDemandCandidates() {
-  const candidates = [];
-  let rawCount = 0;
-
-  const token = await getRedditOAuthToken();
-  if (token) {
-    const joinedSubs = TARGET_DEMAND_SUBREDDITS.join('+');
-    const res = await safeFetchJson(`https://oauth.reddit.com/r/${joinedSubs}/new?limit=100`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-
-    if (res.ok) {
-      const children = Array.isArray(res.data?.data?.children) ? res.data.data.children : [];
-      rawCount += children.length;
-
-      for (const child of children) {
-        const post = child?.data;
-        if (!post) continue;
-        const permalink = post.permalink
-          ? `https://www.reddit.com${post.permalink}`
-          : String(post.url || '').trim();
-        candidates.push({
-          sourceName: `Reddit (${post.subreddit_name_prefixed || 'r/demand'})`,
-          sourceUrl: permalink,
-          titleOrText: `${post.title || ''} ${post.selftext || ''}`.trim(),
-          authorOrRequester: post.author ? `u/${post.author}` : 'Reddit User',
-          location: 'Global / Online',
-          contactHint: permalink,
-          requireExplicitIntent: true,
-        });
-      }
-      return { candidates, rawCount, mode: 'oauth' };
-    }
-  }
-
-  const pullPushQueries = [
-    'hiring tutor OR teacher OR quran OR arabic',
-    'hiring writer OR copywriter OR translator OR legal',
-    'looking for tutor OR coach OR wordpress OR virtual assistant',
+  const rejectPatterns: RegExp[] = [
+    /\[\s*for\s*hire\s*\]/i,
+    /\bi\s+am\s+(a|an)\s+(experienced\s+)?(quran|arabic|english|math|science)?\s*(tutor|teacher|coach|writer|translator|developer|designer|va)\b/i,
+    /\bavailable\s+for\s+(hire|tutoring|teaching|coaching|work|projects)\b/i,
+    /\boffering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)\s+(classes|lessons|services)\b/i,
+    /\b(academy|institute|coaching\s+center|tuition\s+center)\s+(admissions|enroll|register|hiring\s+commission)\b/i,
+    /\bcommission\s+basis\b/i,
+    /\bregister\s+as\s+a\s+tutor\b/i,
   ];
-  const errors = [];
 
-  for (const q of pullPushQueries) {
-    const ppUrl = `https://api.pullpush.io/reddit/search/submission/?q=${encodeURIComponent(q)}&subreddit=${encodeURIComponent(TARGET_DEMAND_SUBREDDITS.join(','))}&size=50&sort=desc&sort_type=created_utc`;
-    const ppRes = await safeFetchJson(ppUrl);
-    if (ppRes.ok && Array.isArray(ppRes.data?.data)) {
-      rawCount += ppRes.data.data.length;
-      for (const post of ppRes.data.data) {
-        if (!post) continue;
-        const permalink = post.full_link
-          ? String(post.full_link).trim()
-          : post.permalink
-          ? `https://www.reddit.com${post.permalink}`
-          : '';
-        if (!permalink) continue;
-        candidates.push({
-          sourceName: `Reddit (r/${post.subreddit || 'demand'})`,
-          sourceUrl: permalink,
-          titleOrText: `${post.title || ''} ${post.selftext || ''}`.trim(),
-          authorOrRequester: post.author ? `u/${post.author}` : 'Reddit User',
-          location: 'Global / Online',
-          contactHint: permalink,
-          requireExplicitIntent: true,
-        });
-      }
-    } else if (!ppRes.ok) {
-      errors.push(`PullPush: ${ppRes.error}`);
-    }
+  if (rejectPatterns.some((rx) => rx.test(combined))) {
+    return false;
   }
 
-  return {
-    candidates,
-    rawCount,
-    mode: candidates.length > 0 ? 'pullpush-search' : 'public-fallback',
-    error: candidates.length === 0 && errors.length > 0 ? errors[0] : undefined,
-  };
-}
-
-async function fetchHackerNewsDemandCandidates() {
-  const queries = [
-    'hiring tutor teacher writing translation',
-    'looking for tutor coach copywriter wordpress',
+  const intentSignals: RegExp[] = [
+    /\b(looking\s+for|need\s+(a|an)|hiring|seeking|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an))\b/i,
+    /\b(tutor|teacher|ustad|ustadha|qari|qaria|coach|mentor|writer|copywriter|translator|legal\s+writer|virtual\s+assistant|wordpress)\b/i,
   ];
-  const candidates = [];
-  let rawCount = 0;
 
-  for (const q of queries) {
-    const url = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&tags=comment&hitsPerPage=50`;
-    const res = await safeFetchJson(url);
-    if (!res.ok || !Array.isArray(res.data?.hits)) continue;
-    rawCount += res.data.hits.length;
+  return intentSignals.every((rx) => rx.test(combined));
+}
 
-    for (const hit of res.data.hits) {
-      const commentText = stripHtml(hit?.comment_text || '');
-      if (!commentText) continue;
-      const hnUrl = hit?.objectID
-        ? `https://news.ycombinator.com/item?id=${hit.objectID}`
-        : '';
-      if (!hnUrl) continue;
+export function inferSkillsFromText(text: string): string[] {
+  const lower = text.toLowerCase();
+  const skillMap: Array<{ label: string; pattern: RegExp }> = [
+    { label: "Quran & Tajweed", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria)\b/i },
+    { label: "Arabic", pattern: /\b(arabic)\b/i },
+    { label: "Tutoring & Teaching", pattern: /\b(tutor|tutoring|teacher|teaching|instructor|educator|homeschool)\b/i },
+    { label: "Coaching", pattern: /\b(coach|coaching|mentor|mentoring)\b/i },
+    { label: "Languages & ESL", pattern: /\b(esl|ielts|toefl|english\s+teacher|language\s+tutor|urdu|french|spanish)\b/i },
+    { label: "Writing & Editing", pattern: /\b(writer|writing|copywriter|content|editor|proofread)\b/i },
+    { label: "Legal Writing", pattern: /\b(legal\s+writ|paralegal|contract\s+draft)\b/i },
+    { label: "Translation", pattern: /\b(translat|localiz|interpret)\b/i },
+    { label: "WordPress & Web", pattern: /\b(wordpress|shopify|webflow|web\s+design|ui\/ux)\b/i },
+    { label: "Virtual Assistant", pattern: /\b(virtual\s+assistant|\bva\b|admin\s+support|customer\s+support)\b/i },
+  ];
 
-      candidates.push({
-        sourceName: 'Hacker News Requests',
-        sourceUrl: hnUrl,
-        titleOrText: commentText,
-        authorOrRequester: hit?.author ? `hn:${hit.author}` : 'HN Requester',
-        location: 'Global / Remote',
-        contactHint: hnUrl,
-        requireExplicitIntent: true,
-      });
+  const matched = skillMap.filter((s) => s.pattern.test(lower)).map((s) => s.label);
+  return matched.length > 0 ? matched : ["General"];
+}
+
+export function inferLocationFromText(text: string, fallback = "Global / Remote"): string {
+  const lower = text.toLowerCase();
+  if (/\b(uk|united\s+kingdom|london|manchester|birmingham)\b/i.test(lower)) return "UK";
+  if (/\b(usa|united\s+states|new\s+york|texas|california|florida|est|pst|cst)\b/i.test(lower)) return "US";
+  if (/\b(canada|toronto|vancouver|ontario)\b/i.test(lower)) return "Canada";
+  if (/\b(uae|dubai|abu\s+dhabi|sharjah)\b/i.test(lower)) return "UAE";
+  if (/\b(saudi|riyadh|jeddah|ksa)\b/i.test(lower)) return "Saudi Arabia";
+  if (/\b(pakistan|rawalpindi|islamabad|lahore|karachi)\b/i.test(lower)) return "Pakistan";
+  if (/\b(australia|sydney|melbourne)\b/i.test(lower)) return "Australia";
+  return fallback;
+}
+
+export function resolvePaidSearchBudget(params: {
+  includePaidSearch?: boolean;
+  maxSearchQueries?: number;
+  lastPaidRunAt?: string | null;
+}): { allowedQueries: number; reason: string } {
+  if (!params.includePaidSearch) {
+    return { allowedQueries: 0, reason: "Paid/credit search is off by default ($0 run)." };
+  }
+
+  if (!BRIGHTDATA_API_KEY) {
+    return { allowedQueries: 0, reason: "BRIGHTDATA_API_KEY not configured." };
+  }
+
+  if (params.lastPaidRunAt) {
+    const elapsed = Date.now() - new Date(params.lastPaidRunAt).getTime();
+    if (!Number.isNaN(elapsed) && elapsed < COOLDOWN_MS) {
+      return {
+        allowedQueries: 0,
+        reason: "Cooldown active (6h) to protect Bright Data credits.",
+      };
     }
   }
 
-  return { candidates, rawCount };
+  const requested =
+    typeof params.maxSearchQueries === "number" ? params.maxSearchQueries : 3;
+  const clamped = Math.max(0, Math.min(Math.floor(requested), MAX_QUERIES_PER_CLICK));
+  return { allowedQueries: clamped, reason: "Approved within strict per-click cap." };
+}
+interface FeedConfig {
+  name: string;
+  url: string;
+  leadType: LeadType;
+  defaultLocation?: string;
+  additiveKeywordBoost?: RegExp;
 }
 
-async function fetchGoogleAlertsRssCandidates(alertRssUrls = []) {
-  const candidates = [];
-  const errors = [];
-  let rawCount = 0;
-
-  const results = await Promise.all(alertRssUrls.map((feedUrl) => safeFetchText(feedUrl)));
-
-  for (const res of results) {
-    if (!res.ok) {
-      errors.push(res.error);
-      continue;
-    }
-
-    const atomEntries = res.text.match(/<entry[\s\S]*?<\/entry>/gi) || [];
-    const rssItems = res.text.match(/<item[\s\S]*?<\/item>/gi) || [];
-    const records = atomEntries.length > 0 ? atomEntries : rssItems;
-    rawCount += records.length;
-
-    for (const entry of records) {
-      const title = stripHtml(extractXmlTag(entry, 'title'));
-      const content = stripHtml(extractXmlTag(entry, 'content') || extractXmlTag(entry, 'description'));
-      let rawLink =
-        entry.match(/<link[^>]+href="([^"]+)"/i)?.[1]?.trim() ||
-        stripHtml(extractXmlTag(entry, 'link')) ||
-        '';
-
-      if (rawLink.includes('google.com/url?')) {
-        try {
-          const parsedUrl = new URL(rawLink);
-          const actualTarget = parsedUrl.searchParams.get('url') || parsedUrl.searchParams.get('q');
-          if (actualTarget) rawLink = actualTarget;
-        } catch {
-          // Keep original link
-        }
-      }
-
-      candidates.push({
-        sourceName: 'Google Alerts RSS',
-        sourceUrl: rawLink,
-        titleOrText: `${title} ${content}`.trim(),
-        authorOrRequester: 'Web Requester',
-        location: 'Global / Online',
-        contactHint: rawLink,
-        requireExplicitIntent: false,
-      });
-    }
-  }
-
-  return { candidates, rawCount, errors };
-}
-
-export async function fetchDemandLeads(externalCandidates = [], googleAlertRssUrls = []) {
-  const envAlerts = (process.env.GOOGLE_ALERTS_RSS_URLS || '')
-    .split(',')
+/**
+ * Free RSS / Atom feeds across Demand, Supply, and SaaS.
+ * Keeps existing Supply & SaaS feeds intact while adding Teachers & Coaches across all three.
+ * Replace or append any custom Google Alerts RSS URLs in env vars (GOOGLE_ALERTS_DEMAND_FEEDS, etc.).
+ */
+function getFreeFeedConfigs(): FeedConfig[] {
+  const customDemandUrls = (process.env.GOOGLE_ALERTS_DEMAND_FEEDS || "")
+    .split(",")
     .map((u) => u.trim())
-    .filter((u) => u.startsWith('http'));
-  const allAlertUrls = Array.from(
-    new Set([
-      ...DEFAULT_GOOGLE_ALERTS_RSS_URLS.map((u) => u.trim()),
-      ...envAlerts,
-      ...googleAlertRssUrls.map((u) => String(u || '').trim()),
-    ])
-  ).filter((u) => u.startsWith('http'));
+    .filter(Boolean);
 
-  const [redditRes, hnRes, alertsRes] = await Promise.all([
-    fetchRedditDemandCandidates(),
-    fetchHackerNewsDemandCandidates(),
-    allAlertUrls.length > 0
-      ? fetchGoogleAlertsRssCandidates(allAlertUrls)
-      : Promise.resolve({ candidates: [], rawCount: 0, errors: [] }),
-  ]);
+  const customDemandFeeds: FeedConfig[] = customDemandUrls.map((url, idx) => ({
+    name: `Google Alerts Demand #${idx + 1}`,
+    url,
+    leadType: "Demand",
+    defaultLocation: "Global / Remote",
+  }));
 
-  const allCandidates = [
-    ...externalCandidates,
-    ...redditRes.candidates,
-    ...hnRes.candidates,
-    ...alertsRes.candidates,
-  ];
-  const leads = [];
-
-  for (const item of allCandidates) {
-    const cleanText = stripHtml(item.titleOrText);
-    const sourceUrl = normalizeUrl(item.sourceUrl || '');
-    const needsIntentCheck = item.requireExplicitIntent !== false;
-
-    if (
-      !sourceUrl ||
-      isBlockedUrl(sourceUrl) ||
-      isNoisyOrScam(cleanText) ||
-      isSelfPromoPost(cleanText) ||
-      isExcludedEngineeringRole(cleanText) ||
-      !matchesTargetNiche(cleanText) ||
-      (needsIntentCheck && !hasExplicitRequestIntent(cleanText))
-    ) {
-      continue;
-    }
-
-    const srcName = item.sourceName || 'Community Request Feed';
-    leads.push(
-      buildLeadRow({
-        lead_type: 'Demand',
-        source: srcName,
-        platform: srcName.startsWith('Reddit')
-          ? 'Reddit'
-          : srcName.startsWith('Hacker News')
-          ? 'Hacker News'
-          : 'Web',
-        source_url: sourceUrl,
-        title: cleanText.slice(0, 120) || 'Demand Request',
-        description: cleanText.slice(0, 500),
-        client_name: (item.authorOrRequester || 'Requester').trim(),
-        location: (item.location || 'Global / Remote').trim(),
-        contact_url: normalizeUrl(item.contactHint || sourceUrl),
-        raw_data: item,
-      })
-    );
-  }
-
-  const diags = [
+  return [
+    ...customDemandFeeds,
+    // Free community Demand feeds (includes tutors, Quran/Arabic teachers, coaches, writers, translators, VA)
     {
-      source: `Reddit (${redditRes.mode})`,
-      leadType: 'Demand',
-      rawCount: redditRes.rawCount + externalCandidates.length,
-      keptCount: leads.filter((l) => l.source.startsWith('Reddit')).length,
-      insertedCount: 0,
-      duplicateCount: 0,
-      error: redditRes.error,
+      name: "Reddit r/tutor Demand",
+      url: "https://www.reddit.com/r/tutor/new/.rss",
+      leadType: "Demand",
     },
     {
-      source: 'Hacker News Requests',
-      leadType: 'Demand',
-      rawCount: hnRes.rawCount,
-      keptCount: leads.filter((l) => l.source === 'Hacker News Requests').length,
-      insertedCount: 0,
-      duplicateCount: 0,
+      name: "Reddit r/learn_arabic Demand",
+      url: "https://www.reddit.com/r/learn_arabic/new/.rss",
+      leadType: "Demand",
+    },
+    {
+      name: "Reddit r/forhire Demand",
+      url: "https://www.reddit.com/r/forhire/search.rss?q=hiring+OR+looking+for+tutor+OR+teacher+OR+coach+OR+writer+OR+translator&restrict_sr=1&sort=new",
+      leadType: "Demand",
+    },
+    {
+      name: "Reddit r/HireaWriter Demand",
+      url: "https://www.reddit.com/r/HireaWriter/search.rss?q=hiring+OR+looking+for&restrict_sr=1&sort=new",
+      leadType: "Demand",
+    },
+
+    // Existing Supply feeds preserved + additive Teacher & Coach opportunities
+    {
+      name: "Remotive Teaching & Coaching Supply",
+      url: "https://remotive.com/remote-jobs/feed",
+      leadType: "Supply",
+      additiveKeywordBoost:
+        /\b(teacher|teaching|tutor|tutoring|coach|coaching|instructor|educator|curriculum|academic|writer|editor|translator|support|virtual\s+assistant|wordpress)\b/i,
+    },
+    {
+      name: "WeWorkRemotely Supply",
+      url: "https://weworkremotely.com/remote-jobs.rss",
+      leadType: "Supply",
+      additiveKeywordBoost:
+        /\b(teacher|teaching|tutor|coach|coaching|educator|writer|copywriter|translator|support|virtual\s+assistant|wordpress)\b/i,
+    },
+    {
+      name: "Reddit r/Teachers & Coaching Supply",
+      url: "https://www.reddit.com/r/Teachers/search.rss?q=hiring+OR+online+teacher+OR+remote+tutor+OR+coach&restrict_sr=1&sort=new",
+      leadType: "Supply",
+    },
+
+    // Existing SaaS / Specialist leads preserved + additive Teachers & Coaches
+    {
+      name: "Reddit Online Teachers & Coaches SaaS",
+      url: "https://www.reddit.com/r/OnlineESLTeaching/new/.rss",
+      leadType: "SaaS",
+    },
+    {
+      name: "Reddit Coaching & Educators SaaS",
+      url: "https://www.reddit.com/r/lifecoaching/new/.rss",
+      leadType: "SaaS",
+    },
+    {
+      name: "Reddit Freelance Writers & Specialists SaaS",
+      url: "https://www.reddit.com/r/freelanceWriters/new/.rss",
+      leadType: "SaaS",
     },
   ];
-
-  if (allAlertUrls.length > 0) {
-    diags.push({
-      source: 'Google Alerts RSS',
-      leadType: 'Demand',
-      rawCount: alertsRes.rawCount,
-      keptCount: leads.filter((l) => l.source === 'Google Alerts RSS').length,
-      insertedCount: 0,
-      duplicateCount: 0,
-      error: alertsRes.errors.length > 0 ? alertsRes.errors.join(' | ') : undefined,
-    });
-  }
-
-  return { leads, diags };
-}
-async function fetchDevToUserProfile(username) {
-  if (!username) return null;
-  const res = await safeFetchJson(
-    `https://dev.to/api/users/by_username?url=${encodeURIComponent(username)}`
-  );
-  return res.ok && res.data && typeof res.data === 'object' ? res.data : null;
 }
 
-export async function fetchSaasLeads() {
-  const tags = ['teaching', 'education', 'career', 'mentorship', 'coaching', 'learning', 'writing'];
-  const tagResults = await Promise.all(
-    tags.map((tag) => safeFetchJson(`https://dev.to/api/articles?tag=${encodeURIComponent(tag)}&per_page=25`))
-  );
+/**
+ * Lightweight XML/RSS/Atom entry parser (no external XML dependency needed).
+ */
+function parseFeedEntries(xml: string): Array<{ title: string; link: string; summary: string; published: string }> {
+  const entries: Array<{ title: string; link: string; summary: string; published: string }> = [];
 
-  const rawArticles = [];
-  const errors = [];
-  for (const res of tagResults) {
-    if (res.ok && Array.isArray(res.data)) rawArticles.push(...res.data);
-    else if (!res.ok) errors.push(res.error);
-  }
+  // Match Atom <entry> or RSS <item>
+  const blocks = xml.match(/<(entry|item)\b[\s\S]*?<\/\1>/gi) || [];
 
-  const candidateMap = new Map();
-  for (const art of rawArticles) {
-    const user = art?.user || {};
-    const username = String(user?.username || '').trim();
-    const personName = String(user?.name || '').trim();
-    const tagsStr = Array.isArray(art?.tag_list) ? art.tag_list.join(', ') : '';
-    const desc = stripHtml(art?.description);
-    const title = String(art?.title || '').trim();
-    const blob = `${personName} ${username} ${title} ${desc} ${tagsStr}`;
+  for (const block of blocks) {
+    const titleMatch = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+    const atomLinkMatch = block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
+    const rssLinkMatch = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
+    const summaryMatch =
+      block.match(/<(content|summary|description)\b[^>]*>([\s\S]*?)<\/\1>/i);
+    const dateMatch =
+      block.match(/<(published|updated|pubDate)\b[^>]*>([\s\S]*?)<\/\1>/i);
 
-    if (!username || !personName || isNoisyOrScam(blob) || !matchesTargetNiche(blob)) continue;
-    if (!candidateMap.has(username)) {
-      candidateMap.set(username, {
-        username,
-        personName,
-        websiteUrl: typeof user?.website_url === 'string' ? user.website_url.trim() : '',
-        tagsStr,
-        sampleDesc: desc,
-      });
+    const rawLink = atomLinkMatch?.[1] || rssLinkMatch?.[1] || "";
+    const title = cleanHtmlText(titleMatch?.[1] || "");
+    const link = unwrapDestinationUrl(cleanHtmlText(rawLink));
+    const summary = cleanHtmlText(summaryMatch?.[2] || "").slice(0, 600);
+    const published = dateMatch?.[2]
+      ? new Date(cleanHtmlText(dateMatch[2])).toISOString()
+      : new Date().toISOString();
+
+    if (title && link && /^https?:\/\//i.test(link)) {
+      entries.push({ title, link, summary, published });
     }
   }
 
-  const selectedCandidates = Array.from(candidateMap.values()).slice(0, 20);
-  const profiles = await Promise.all(
-    selectedCandidates.map((c) => fetchDevToUserProfile(c.username))
+  return entries;
+}
+
+async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
+  const feeds = getFreeFeedConfigs();
+  const leads: NormalizedLead[] = [];
+  const errors: string[] = [];
+
+  await Promise.all(
+    feeds.map(async (feed) => {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12000);
+        const res = await fetch(feed.url, {
+          headers: {
+            "User-Agent": "OpportunityHubBot/1.0 (+https://opportunity-hub-umber.vercel.app)",
+            Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
+          },
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+
+        if (!res.ok) {
+          errors.push(`${feed.name}: HTTP ${res.status}`);
+          return;
+        }
+
+        const xml = await res.text();
+        const items = parseFeedEntries(xml);
+
+        for (const item of items) {
+          const combinedText = `${item.title} ${item.summary}`;
+
+          // Apply strict buyer/parent intent filter ONLY on Demand feeds
+          if (feed.leadType === "Demand" && !isValidDemandLead(item.title, item.summary)) {
+            continue;
+          }
+
+          // For broad Supply/SaaS feeds with an additive boost filter, match target niches + teachers & coaches
+          if (
+            feed.additiveKeywordBoost &&
+            !feed.additiveKeywordBoost.test(combinedText)
+          ) {
+            continue;
+          }
+
+          leads.push({
+            title: item.title.slice(0, 240),
+            description: item.summary || item.title,
+            url: item.link,
+            source: feed.name,
+            lead_type: feed.leadType,
+            location: inferLocationFromText(combinedText, feed.defaultLocation || "Global / Remote"),
+            language: "en",
+            skills: inferSkillsFromText(combinedText),
+            created_at: item.published,
+          });
+        }
+      } catch (err) {
+        errors.push(`${feed.name}: ${err instanceof Error ? err.message : "Unknown error"}`);
+      }
+    })
   );
 
-  const leads = [];
-  for (let i = 0; i < selectedCandidates.length; i++) {
-    const c = selectedCandidates[i];
-    const profile = profiles[i] || {};
+  return { leads, errors };
+    }
+const GUARDED_SERP_QUERIES: Array<{ query: string; leadType: LeadType; location: string }> = [
+  {
+    query: '"looking for" ("quran tutor" OR "arabic teacher" OR "tajweed teacher") online',
+    leadType: "Demand",
+    location: "Global / Remote",
+  },
+  {
+    query: '"looking for" ("online tutor" OR "math teacher" OR "english teacher") parent OR student',
+    leadType: "Demand",
+    location: "Global / Remote",
+  },
+  {
+    query: '"looking for" ("life coach" OR "career coach" OR "business coach") client',
+    leadType: "Demand",
+    location: "Global / Remote",
+  },
+  {
+    query: '"hiring" ("remote teacher" OR "online coach" OR "freelance writer" OR "translator")',
+    leadType: "Supply",
+    location: "Global / Remote",
+  },
+];
+async function fetchGuardedPaidSerpLeads(allowedQueries: number): Promise<{
+  leads: NormalizedLead[];
+  queriesExecuted: number;
+  errors: string[];
+}> {
+  if (allowedQueries <= 0) {
+    return { leads: [], queriesExecuted: 0, errors: [] };
+  }
 
-    const fullName = String(profile?.name || c.personName).trim();
-    const bio = stripHtml(profile?.summary || '');
-    const userLocation = String(profile?.location || '').trim();
-    const website = normalizeUrl(profile?.website_url || c.websiteUrl || '');
-    const twitter = profile?.twitter_username ? `https://x.com/${profile.twitter_username}` : '';
-    const github = profile?.github_username ? `https://github.com/${profile.github_username}` : '';
-    const devProfileUrl = `https://dev.to/${c.username}`;
+  const batch = GUARDED_SERP_QUERIES.slice(0, allowedQueries);
+  const leads: NormalizedLead[] = [];
+  const errors: string[] = [];
+  let queriesExecuted = 0;
 
-    const combinedCheck = `${fullName} ${bio} ${c.tagsStr} ${c.sampleDesc}`;
-    if (!fullName || isNoisyOrScam(combinedCheck) || !matchesTargetNiche(combinedCheck)) continue;
-
-    const contactUrl =
-      (website && !isBlockedUrl(website) ? website : '') ||
-      twitter ||
-      github ||
-      devProfileUrl;
-
-    const professionalInfo = [
-      bio || null,
-      c.tagsStr ? `Specialty: ${c.tagsStr}` : null,
-      website && !isBlockedUrl(website) ? `Website: ${website}` : null,
-      twitter ? `X: ${twitter}` : null,
-    ]
-      .filter(Boolean)
-      .join(' | ');
-
-    leads.push(
-      buildLeadRow({
-        external_id: `person-devto-${c.username}`.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32),
-        lead_type: 'SaaS',
-        source: 'DEV.to People',
-        platform: 'DEV.to',
-        source_url: contactUrl,
-        title: fullName,
-        description: (professionalInfo || `Niche Specialist (${c.tagsStr})`).slice(0, 400),
-        company: c.tagsStr || 'Independent Specialist',
-        client_name: fullName,
-        location: userLocation || 'Location not listed',
-        country: userLocation || null,
-        contact_url: contactUrl,
-        contact_email: extractEmail(`${bio} ${website}`),
-        raw_data: {
-          name: fullName,
-          username: c.username,
-          location: userLocation || null,
-          bio: bio || null,
-          website_url: website || null,
-          twitter_url: twitter || null,
-          github_url: github || null,
-          devto_profile: devProfileUrl,
+  for (const item of batch) {
+    try {
+      const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(item.query)}&num=10&hl=en`;
+      const res = await fetch("https://api.brightdata.com/request", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${BRIGHTDATA_API_KEY}`,
         },
-      })
-    );
+        body: JSON.stringify({
+          zone: BRIGHTDATA_SERP_ZONE,
+          url: searchUrl,
+          format: "json",
+        }),
+      });
+
+      queriesExecuted += 1;
+
+      if (!res.ok) {
+        errors.push(`BrightData SERP (${item.leadType}): HTTP ${res.status}`);
+        continue;
+      }
+
+      const raw = await res.json();
+      const bodyObj = typeof raw?.body === "string" ? JSON.parse(raw.body) : raw?.body || raw;
+      const organic: Array<{ title?: string; link?: string; description?: string; snippet?: string }> =
+        bodyObj?.organic || bodyObj?.results || [];
+
+      for (const hit of organic) {
+        const title = cleanHtmlText(hit.title || "");
+        const url = unwrapDestinationUrl(hit.link || "");
+        const desc = cleanHtmlText(hit.description || hit.snippet || title);
+
+        if (!title || !url || !/^https?:\/\//i.test(url)) continue;
+        if (item.leadType === "Demand" && !isValidDemandLead(title, desc)) continue;
+
+        leads.push({
+          title: title.slice(0, 240),
+          description: desc.slice(0, 600),
+          url,
+          source: "BrightData SERP (Guarded)",
+          lead_type: item.leadType,
+          location: inferLocationFromText(`${title} ${desc}`, item.location),
+          language: "en",
+          skills: inferSkillsFromText(`${title} ${desc}`),
+          created_at: new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      errors.push(`BrightData SERP error: ${err instanceof Error ? err.message : "Unknown error"}`);
+    }
   }
 
-  return {
-    leads,
-    diags: [
-      {
-        source: 'DEV.to People',
-        leadType: 'SaaS',
-        rawCount: rawArticles.length,
-        keptCount: leads.length,
-        insertedCount: 0,
-        duplicateCount: 0,
-        error: errors.length === tags.length ? errors[0] : undefined,
-      },
-    ],
-  };
- }
+  return { leads, queriesExecuted, errors };
+}
 
-export function deduplicateInMemory(leads) {
-  const seenIds = new Set();
-  const seenUrls = new Set();
-  const unique = [];
+function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  const unique: NormalizedLead[] = [];
 
-  for (const lead of leads) {
-    const idKey = String(lead.external_id || '').toLowerCase().trim();
-    const urlKey = String(lead.source_url || '').toLowerCase().trim();
-    if (!idKey || seenIds.has(idKey) || (urlKey && seenUrls.has(urlKey))) continue;
-    seenIds.add(idKey);
-    if (urlKey) seenUrls.add(urlKey);
+  for (const lead of items) {
+    const normUrl = lead.url.toLowerCase().replace(/\/+$/, "");
+    const normTitle = `${lead.lead_type}:${lead.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
+
+    if (seenUrls.has(normUrl) || seenTitles.has(normTitle)) continue;
+    seenUrls.add(normUrl);
+    seenTitles.add(normTitle);
     unique.push(lead);
   }
 
   return unique;
 }
 
-function findMatchingDiag(lead, diags) {
-  const exact = diags.find(
-    (d) => d.leadType === lead.lead_type && d.source.toLowerCase() === String(lead.source || '').toLowerCase()
-  );
-  if (exact) return exact;
-
-  if (lead.lead_type === 'Demand' && String(lead.source || '').startsWith('Reddit')) {
-    return diags.find((d) => d.leadType === 'Demand' && d.source.startsWith('Reddit'));
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== "POST" && req.method !== "GET") {
+    return res.status(405).json({ error: "Method not allowed" });
   }
 
-  return diags.find((d) => d.leadType === lead.lead_type);
-}
+  // Protect endpoint from unauthorized/regular user triggers
+  if (ADMIN_FETCH_SECRET) {
+    const providedSecret =
+      req.headers["x-admin-secret"] ||
+      (typeof req.query.secret === "string" ? req.query.secret : "") ||
+      (req.body && typeof req.body.secret === "string" ? req.body.secret : "");
 
-export async function saveLeadsToSupabase(supabase, leads, diags) {
-  let totalInserted = 0;
-  let totalDuplicates = 0;
-  const dbErrors = [];
-
-  for (const lead of leads) {
-    const matchedDiag = findMatchingDiag(lead, diags);
-
-    const { error } = await supabase
-      .from('leads')
-      .upsert(lead, { onConflict: 'external_id', ignoreDuplicates: true });
-
-    if (!error) {
-      totalInserted += 1;
-      if (matchedDiag) matchedDiag.insertedCount += 1;
-      continue;
+    if (providedSecret !== ADMIN_FETCH_SECRET) {
+      return res.status(401).json({ error: "Unauthorized fetch trigger" });
     }
-
-    if (error.code === '23505') {
-      totalDuplicates += 1;
-      if (matchedDiag) matchedDiag.duplicateCount += 1;
-      continue;
-    }
-
-    if (error.code === '42P10') {
-      const insertRes = await supabase.from('leads').insert(lead);
-      if (!insertRes.error) {
-        totalInserted += 1;
-        if (matchedDiag) matchedDiag.insertedCount += 1;
-        continue;
-      }
-      if (insertRes.error.code === '23505') {
-        totalDuplicates += 1;
-        if (matchedDiag) matchedDiag.duplicateCount += 1;
-        continue;
-      }
-      const msg = `[${lead.source} | ${lead.lead_type}] (${insertRes.error.code || 'DB_ERR'}): ${insertRes.error.message}`;
-      if (dbErrors.length < 10 && !dbErrors.includes(msg)) dbErrors.push(msg);
-      if (matchedDiag && !matchedDiag.error) matchedDiag.error = insertRes.error.message;
-      continue;
-    }
-
-    const msg = `[${lead.source} | ${lead.lead_type}] (${error.code || 'DB_ERR'}): ${error.message}`;
-    if (dbErrors.length < 10 && !dbErrors.includes(msg)) dbErrors.push(msg);
-    if (matchedDiag && !matchedDiag.error) matchedDiag.error = error.message;
   }
 
-  return { totalInserted, totalDuplicates, dbErrors };
-}
-
-export async function runAllLeadPipelines(options = {}) {
-  const {
-    externalDemandCandidates = [],
-    googleAlertRssUrls = [],
-  } = options;
-
-  const [supplyRes, demandRes, saasRes] = await Promise.all([
-    fetchSupplyLeads(),
-    fetchDemandLeads(externalDemandCandidates, googleAlertRssUrls),
-    fetchSaasLeads(),
-  ]);
-
-  const uniqueLeads = deduplicateInMemory([
-    ...supplyRes.leads,
-    ...demandRes.leads,
-    ...saasRes.leads,
-  ]);
-  const diagnostics = [
-    ...(supplyRes.diags || []),
-    ...(demandRes.diags || []),
-    ...(saasRes.diags || (saasRes.diag ? [saasRes.diag] : [])),
-  ];
-
-  let totalInserted = 0;
-  let totalDuplicates = 0;
-  let dbErrors = [];
-  let persisted = false;
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(500).json({ error: "Missing Supabase server credentials" });
+  }
 
   try {
-    const supabase = getSupabaseClient();
-    const saveRes = await saveLeadsToSupabase(supabase, uniqueLeads, diagnostics);
-    totalInserted = saveRes.totalInserted;
-    totalDuplicates = saveRes.totalDuplicates;
-    dbErrors = saveRes.dbErrors;
-    persisted = true;
-  } catch (dbInitErr) {
-    dbErrors.push(`Supabase client unavailable: ${dbInitErr?.message || String(dbInitErr)}`);
-  }
+    const body = typeof req.body === "object" && req.body !== null ? req.body : {};
+    const includePaidSearch = Boolean(body.includePaidSearch);
+    const maxSearchQueries =
+      typeof body.maxSearchQueries === "number" ? body.maxSearchQueries : 3;
 
-  return {
-    leads: uniqueLeads,
-    diagnostics,
-    totalInserted,
-    totalDuplicates,
-    dbErrors,
-    persisted,
-  };
-}
+    // Check last paid SERP run timestamp from leads table to enforce cooldown
+    let lastPaidRunAt: string | null = null;
+    if (includePaidSearch) {
+      const { data: latestPaid } = await supabase
+        .from("leads")
+        .select("created_at")
+        .eq("source", "BrightData SERP (Guarded)")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-export async function fetchLeadsHandler(req, res) {
-  res.setHeader('Content-Type', 'application/json');
-
-  try {
-    let body = req.body;
-    if (typeof body === 'string' && body.trim()) {
-      try {
-        body = JSON.parse(body);
-      } catch {
-        body = {};
-      }
+      lastPaidRunAt = latestPaid?.created_at || null;
     }
-    if (!body || typeof body !== 'object') body = {};
 
-    const result = await runAllLeadPipelines({
-      externalDemandCandidates: Array.isArray(body.demandCandidates) ? body.demandCandidates : [],
-      googleAlertRssUrls: Array.isArray(body.googleAlertRssUrls) ? body.googleAlertRssUrls : [],
+    const budget = resolvePaidSearchBudget({
+      includePaidSearch,
+      maxSearchQueries,
+      lastPaidRunAt,
     });
 
-    res.status(200).json({
+    // 1. Always run free RSS/Atom feeds ($0 cost)
+    const freeResult = await fetchFreeFeeds();
+
+    // 2. Run guarded Bright Data SERP only if explicitly opted in and approved
+    const paidResult = await fetchGuardedPaidSerpLeads(budget.allowedQueries);
+
+    // 3. Combine and deduplicate before saving to Supabase
+    const combined = deduplicateLeads([...freeResult.leads, ...paidResult.leads]);
+
+    let savedCount = 0;
+    if (combined.length > 0) {
+      const { error: upsertError, data: upserted } = await supabase
+        .from("leads")
+        .upsert(combined, { onConflict: "url", ignoreDuplicates: true })
+        .select("id");
+
+      if (upsertError) {
+        return res.status(500).json({
+          error: "Supabase upsert failed",
+          details: upsertError.message,
+        });
+      }
+      savedCount = upserted?.length ?? combined.length;
+    }
+
+    return res.status(200).json({
       ok: true,
-      persisted: result.persisted,
       summary: {
-        fetchedUnique: result.leads.length,
-        byType: {
-          Supply: result.leads.filter((l) => l.lead_type === 'Supply').length,
-          Demand: result.leads.filter((l) => l.lead_type === 'Demand').length,
-          SaaS: result.leads.filter((l) => l.lead_type === 'SaaS').length,
-        },
-        totalInserted: result.totalInserted,
-        totalDuplicates: result.totalDuplicates,
+        freeFetched: freeResult.leads.length,
+        paidFetched: paidResult.leads.length,
+        paidQueriesExecuted: paidResult.queriesExecuted,
+        paidStatus: budget.reason,
+        deduplicatedTotal: combined.length,
+        savedToSupabase: savedCount,
       },
-      diagnostics: result.diagnostics,
-      ...(result.dbErrors.length > 0 ? { dbErrors: result.dbErrors } : {}),
-      leads: result.leads,
+      warnings: [...freeResult.errors, ...paidResult.errors],
     });
   } catch (err) {
-    console.error('[fetchLeadsHandler] Unexpected error:', err);
-    res.status(500).json({
-      ok: false,
-      error: err?.message || 'Unexpected error in lead ingestion pipeline',
+    return res.status(500).json({
+      error: "Unexpected fetch-leads failure",
+      details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-}
-
-export const fetchLeads = fetchLeadsHandler;
-export default fetchLeadsHandler;
+  }
