@@ -15,7 +15,7 @@ const COOLDOWN_MS = 3 * 60 * 60 * 1000; // 3 hours between credit-using runs
 // Strict freshness & free-feed caps
 const DEMAND_MAX_AGE_HOURS = 72; // Demand leads MUST be <= 72 hours old
 const GENERAL_MAX_AGE_DAYS = 14; // Supply & SaaS profile freshness window
-const MAX_FREE_LEADS_PER_BUCKET = 30;
+const MAX_FREE_LEADS_PER_BUCKET = 35;
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false },
@@ -156,6 +156,22 @@ export function extractDirectEmail(text: string): string {
   return match ? match[0].toLowerCase() : "";
 }
 
+export function extractExternalPortfolioUrl(text: string, fallbackUrl: string): string {
+  const urls = text.match(/https?:\/\/[^\s<>"')]+/gi) || [];
+  for (const raw of urls) {
+    const cleaned = unwrapDestinationUrl(raw);
+    if (
+      cleaned &&
+      !cleaned.includes("reddit.com") &&
+      !cleaned.includes("redd.it") &&
+      !isBlockedMarketplaceUrl(cleaned)
+    ) {
+      return cleaned;
+    }
+  }
+  return fallbackUrl;
+}
+
 export function isArticleOrMarketplaceNoise(
   title: string,
   description: string,
@@ -221,6 +237,10 @@ export function isValidDemandLead(
   );
 }
 
+/**
+ * Validates SaaS specialist/freelancer/teacher/coach profile leads.
+ * Rejects [Hiring] buyer posts, corporate job ads, and bidding sites.
+ */
 export function isValidSpecialistProfileLead(
   title: string,
   description: string,
@@ -230,9 +250,12 @@ export function isValidSpecialistProfileLead(
 
   const combined = `${title} ${description}`;
   const lower = combined.toLowerCase();
+  const lowerTitle = title.toLowerCase();
 
+  // Reject buyer/hiring requests so Demand and SaaS never mix
   if (
-    /\b(fulltime\s+permanent|salary\s*\d+|apply\s+now|job\s+requirements|bachelor'?s\s+and\s+master'?s)\b/i.test(
+    /\[\s*hiring\s*\]/i.test(lowerTitle) ||
+    /\b(we\s+are\s+hiring|fulltime\s+permanent|salary\s*\d+|apply\s+now|job\s+requirements|bachelor'?s\s+and\s+master'?s|looking\s+to\s+hire)\b/i.test(
       lower
     )
   ) {
@@ -240,17 +263,18 @@ export function isValidSpecialistProfileLead(
   }
 
   const hasTargetSpecialistRole =
-    /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|esl|freelance\s+writer|copywriter|editor|translator|virtual\s+assistant|\bva\b|wordpress|web\s+designer|consultant|specialist)\b/i.test(
+    /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|esl|ielts|freelance\s+writer|copywriter|ghostwriter|editor|proofreader|translator|interpreter|virtual\s+assistant|\bva\b|wordpress|shopify|web\s+designer|consultant|specialist)\b/i.test(
       lower
     );
 
-  const hasProfileOrContactSignal =
+  const hasProfileOrServiceSignal =
+    /\[\s*for\s*hire\s*\]/i.test(lowerTitle) ||
     Boolean(extractDirectEmail(combined)) ||
-    /\b(linkedin\.com\/in\/|available|for\s+hire|portfolio|website|contact|email|remote|years\s+of\s+experience|i\s+help|i\s+teach|i\s+coach)\b/i.test(
+    /\b(for\s+hire|available|offering|linkedin\.com\/in\/|portfolio|website|contact|email|dm\s+me|remote|years\s+of\s+experience|i\s+help|i\s+teach|i\s+coach|i\s+write|i\s+translate)\b/i.test(
       lower
     );
 
-  return hasTargetSpecialistRole && hasProfileOrContactSignal;
+  return hasTargetSpecialistRole && hasProfileOrServiceSignal;
 }
 
 export function inferSkillDetails(text: string): {
@@ -389,7 +413,7 @@ export function resolvePaidDemandBudget(params: {
     remainingToday: remainingToday - clamped,
     reason: `Approved (${clamped} queries; ${remainingToday - clamped} left today out of ${DAILY_QUERY_CEILING}/day).`,
   };
-  }
+   }
 interface FeedConfig {
   name: string;
   platform: string;
@@ -438,7 +462,10 @@ function getRssFeedConfigs(): FeedConfig[] {
   );
 
   return [
+    // 1. Free Demand feeds (strictly <= 72 hours old, zero bidding sites)
     ...demandEnvFeeds,
+
+    // 2. Free Supply feeds (Teachers, Tutors, Coaches, Writers, Translators, VAs, WordPress/Web)
     ...supplyEnvFeeds,
     {
       name: "Remotive Supply",
@@ -461,14 +488,56 @@ function getRssFeedConfigs(): FeedConfig[] {
       leadType: "Supply",
       requireTitleNicheMatch: true,
     },
+
+    // 3. Built-in $0 SaaS Specialist & Freelancer Profile Feeds (Teachers, Tutors, Coaches, Writers, VAs)
     ...saasEnvFeeds,
+    {
+      name: "r/forhire Specialist Profiles",
+      platform: "Community Specialist Directory",
+      url: "https://www.reddit.com/r/forhire/search.rss?q=%22for+hire%22+(tutor+OR+teacher+OR+coach+OR+writer+OR+translator+OR+wordpress+OR+%22virtual+assistant%22)&restrict_sr=1&sort=new",
+      leadType: "SaaS",
+      defaultCountry: "Global / Remote",
+    },
+    {
+      name: "r/HireaWriter Specialist Profiles",
+      platform: "Community Specialist Directory",
+      url: "https://www.reddit.com/r/HireaWriter/search.rss?q=%22for+hire%22&restrict_sr=1&sort=new",
+      leadType: "SaaS",
+      defaultCountry: "Global / Remote",
+    },
+    {
+      name: "r/tutor Specialist Profiles",
+      platform: "Community Specialist Directory",
+      url: "https://www.reddit.com/r/tutor/new.rss",
+      leadType: "SaaS",
+      defaultCountry: "Global / Remote",
+    },
+    {
+      name: "r/virtualassistant Specialist Profiles",
+      platform: "Community Specialist Directory",
+      url: "https://www.reddit.com/r/virtualassistant/search.rss?q=%22for+hire%22&restrict_sr=1&sort=new",
+      leadType: "SaaS",
+      defaultCountry: "Global / Remote",
+    },
   ];
 }
 
 function parseFeedEntries(
   xml: string
-): Array<{ title: string; link: string; summary: string; published: string | null }> {
-  const entries: Array<{ title: string; link: string; summary: string; published: string | null }> = [];
+): Array<{
+  title: string;
+  link: string;
+  summary: string;
+  author: string;
+  published: string | null;
+}> {
+  const entries: Array<{
+    title: string;
+    link: string;
+    summary: string;
+    author: string;
+    published: string | null;
+  }> = [];
   const blocks = xml.match(/<(entry|item)\b[\s\S]*?<\/\1>/gi) || [];
 
   for (const block of blocks) {
@@ -476,12 +545,14 @@ function parseFeedEntries(
     const atomLinkMatch = block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
     const rssLinkMatch = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
     const summaryMatch = block.match(/<(content|summary|description)\b[^>]*>([\s\S]*?)<\/\1>/i);
+    const authorMatch = block.match(/<(?:author|dc:creator)\b[^>]*>([\s\S]*?)<\/(?:author|dc:creator)>/i);
     const dateMatch = block.match(/<(published|updated|pubDate)\b[^>]*>([\s\S]*?)<\/\1>/i);
 
     const rawLink = atomLinkMatch?.[1] || rssLinkMatch?.[1] || "";
     const title = cleanHtmlText(titleMatch?.[1] || "");
     const link = unwrapDestinationUrl(cleanHtmlText(rawLink));
-    const summary = cleanHtmlText(summaryMatch?.[2] || "").slice(0, 600);
+    const summary = cleanHtmlText(summaryMatch?.[2] || "").slice(0, 700);
+    const author = cleanHtmlText(authorMatch?.[1] || "").replace(/^\/u\//i, "").trim();
 
     let published: string | null = null;
     if (dateMatch?.[2]) {
@@ -492,7 +563,7 @@ function parseFeedEntries(
     }
 
     if (title && link && /^https?:\/\//i.test(link)) {
-      entries.push({ title, link, summary, published });
+      entries.push({ title, link, summary, author, published });
     }
   }
 
@@ -555,6 +626,10 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
           );
           const skillInfo = inferSkillDetails(combinedText);
           const email = extractDirectEmail(combinedText);
+          const contactUrl =
+            feed.leadType === "SaaS"
+              ? extractExternalPortfolioUrl(combinedText, item.link)
+              : item.link;
           const nowIso = new Date().toISOString();
 
           leads.push({
@@ -566,10 +641,10 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
             source: feed.name,
             platform: feed.platform,
             source_url: item.link,
-            contact_url: item.link,
+            contact_url: contactUrl,
             contact_email: email,
-            contact_name: "",
-            name: "",
+            contact_name: item.author || "",
+            name: item.author || "",
             skill: skillInfo.primarySkill,
             skill_needed: skillInfo.primarySkill,
             category: skillInfo.category,
@@ -593,7 +668,7 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
   ];
 
   return { leads: cappedFree, errors };
-    }
+      }
 const MARKETPLACE_EXCLUSIONS =
   "-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com";
 
