@@ -3,7 +3,6 @@ import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-const ADMIN_FETCH_SECRET = process.env.ADMIN_FETCH_SECRET || "";
 const BRIGHTDATA_API_KEY = process.env.BRIGHTDATA_API_KEY || "";
 const BRIGHTDATA_SERP_ZONE = process.env.BRIGHTDATA_SERP_ZONE || "serp_api1";
 
@@ -65,6 +64,7 @@ export function isBlockedMarketplaceUrl(url: string): boolean {
     return false;
   }
 }
+
 export function isFreshDemandLead(publishedIso?: string | null): boolean {
   if (!publishedIso) return false;
   const ms = new Date(publishedIso).getTime();
@@ -78,6 +78,7 @@ export function isFreshGeneralLead(publishedIso?: string | null): boolean {
   const ms = new Date(publishedIso).getTime();
   return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
 }
+
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -96,6 +97,7 @@ export function unwrapDestinationUrl(rawUrl: string): string {
     return cleaned;
   }
 }
+
 export function cleanHtmlText(input: string): string {
   if (!input) return "";
   return input
@@ -105,10 +107,12 @@ export function cleanHtmlText(input: string): string {
     .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ")
     .replace(/\s+/g, " ").trim();
 }
+
 export function extractDirectEmail(text: string): string {
   const m = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
   return m ? m[0].toLowerCase() : "";
 }
+
 export function extractPortfolioUrl(text: string, fallback: string): string {
   const urls = text.match(/https?:\/\/[^\s<>"')]+/gi) || [];
   for (const raw of urls) {
@@ -126,6 +130,7 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
     combined
   );
 }
+
 export function matchesTargetNicheTitle(title: string): boolean {
   if (/\b(defi|crypto|blockchain|trader|quant|firmware|embedded|devops|sre|kernel|c\+\+|rust\s+engineer|software\s+engineering|machine\s+learning|data\s+scientist|account\s+executive|sdr|bdr|nurse|pharmacist)\b/i.test(title)) {
     return false;
@@ -134,6 +139,7 @@ export function matchesTargetNicheTitle(title: string): boolean {
     title
   );
 }
+
 export function isValidDemandLead(title: string, description: string, url: string, publishedIso?: string | null): boolean {
   if (!isFreshDemandLead(publishedIso) || isArticleOrMarketplaceNoise(title, description, url)) return false;
   const combined = `${title} ${description}`.toLowerCase();
@@ -142,6 +148,7 @@ export function isValidDemandLead(title: string, description: string, url: strin
   }
   return /\b(looking\s+for|need\s+(a|an|help)|hiring|seeking|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an)|tutor|teacher|coach|mentor|writer|translator|virtual\s+assistant)\b/i.test(combined);
 }
+
 export function isValidSpecialistProfileLead(title: string, description: string, url: string): boolean {
   if (isArticleOrMarketplaceNoise(title, description, url)) return false;
   const combined = `${title} ${description}`;
@@ -153,6 +160,7 @@ export function isValidSpecialistProfileLead(title: string, description: string,
   const hasProfileSignal = /\[\s*for\s*hire\s*\]/i.test(title) || Boolean(extractDirectEmail(combined)) || /\b(for\s+hire|available|offering|linkedin\.com\/in\/|portfolio|website|contact|email|dm\s+me|remote|years\s+of\s+experience|i\s+help|i\s+teach|i\s+coach|i\s+write|i\s+translate)\b/i.test(lower);
   return hasRole && hasProfileSignal;
 }
+
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -182,6 +190,7 @@ export function inferCountryFromText(text: string, fallback = "Global / Remote")
   if (/\b(pakistan|rawalpindi|islamabad|lahore|karachi|pkr)\b/i.test(text)) return "Pakistan";
   return fallback;
 }
+
 export function resolvePaidDemandBudget(params: {
   includePaidSearch?: boolean;
   maxSearchQueries?: number;
@@ -201,7 +210,7 @@ export function resolvePaidDemandBudget(params: {
   const requested = typeof params.maxSearchQueries === "number" ? params.maxSearchQueries : MAX_QUERIES_PER_CLICK;
   const clamped = Math.max(0, Math.min(Math.floor(requested), MAX_QUERIES_PER_CLICK, remainingToday));
   return { allowedQueries: clamped, remainingToday: remainingToday - clamped, reason: `Approved (${clamped} queries; ${remainingToday - clamped} left today).` };
-}
+  }
 interface FeedConfig {
   name: string;
   platform: string;
@@ -255,6 +264,7 @@ function parseFeedEntries(xml: string) {
   }
   return entries;
 }
+
 async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -305,7 +315,7 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
     ],
     errors,
   };
-      }
+}
 const MARKETPLACE_EXCLUSIONS =
   "-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com";
 
@@ -352,6 +362,7 @@ const DEMAND_SERP_POOL: DemandSerpSlot[] = [
   { nicheLabel: "VA & WordPress Request", countryLabel: "Global / Remote", query: `("recommend a" OR "looking for a") ("virtual assistant" OR "wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
   { nicheLabel: "IELTS & ESL Request", countryLabel: "Global / Remote", query: `("recommend a" OR "looking for an") ("ielts tutor" OR "esl teacher" OR "english tutor") ${MARKETPLACE_EXCLUSIONS}` },
 ];
+
 function selectDemandQueryBatch(allowedQueries: number, targetCountry: string, rotationIndex: number): DemandSerpSlot[] {
   if (allowedQueries <= 0) return [];
   const filter = (targetCountry || "").trim().toLowerCase();
@@ -373,7 +384,6 @@ function selectDemandQueryBatch(allowedQueries: number, targetCountry: string, r
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
     }
-
 async function fetchPaidDemandSerpLeads(slots: DemandSerpSlot[]) {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -446,11 +456,6 @@ function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST" && req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
-  if (!ADMIN_FETCH_SECRET) return res.status(500).json({ error: "ADMIN_FETCH_SECRET must be set" });
-
-  const authHeader = req.headers.authorization || "";
-  const secret = req.headers["x-admin-secret"] || (authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "") || (typeof req.query.secret === "string" ? req.query.secret : "") || (req.body?.secret || "");
-  if (secret !== ADMIN_FETCH_SECRET) return res.status(401).json({ error: "Unauthorized: Admin fetch access only" });
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return res.status(500).json({ error: "Missing Supabase server credentials" });
 
   try {
@@ -516,4 +521,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err) {
     return res.status(500).json({ error: "Unexpected fetch-leads failure", details: err instanceof Error ? err.message : "Unknown error" });
   }
-        }
+      }
