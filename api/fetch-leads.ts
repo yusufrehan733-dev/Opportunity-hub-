@@ -7,8 +7,15 @@ const ADMIN_FETCH_SECRET = process.env.ADMIN_FETCH_SECRET || "";
 const BRIGHTDATA_API_KEY = process.env.BRIGHTDATA_API_KEY || "";
 const BRIGHTDATA_SERP_ZONE = process.env.BRIGHTDATA_SERP_ZONE || "serp_api1";
 
-const MAX_QUERIES_PER_CLICK = 4;
-const COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours between credit-using runs
+// 5,000 credits/month pacing: 40 queries/click x 3 runs/day = 120/day (~3,600/month, ~1,400 buffer)
+const MAX_QUERIES_PER_CLICK = 40;
+const DAILY_QUERY_CEILING = 135;
+const COOLDOWN_MS = 3 * 60 * 60 * 1000; // 3 hours between credit-using runs
+
+// Strict freshness & free-feed caps
+const DEMAND_MAX_AGE_HOURS = 72; // Demand leads MUST be <= 72 hours old
+const GENERAL_MAX_AGE_DAYS = 14; // Supply & SaaS profile freshness window
+const MAX_FREE_LEADS_PER_BUCKET = 30;
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false },
@@ -26,7 +33,9 @@ export interface NormalizedLead {
   platform: string;
   source_url: string;
   contact_url: string;
-  company: string;
+  contact_email: string;
+  contact_name: string;
+  name: string;
   skill: string;
   skill_needed: string;
   category: string;
@@ -37,7 +46,7 @@ export interface NormalizedLead {
   created_at: string;
 }
 
-const BIDDING_DOMAINS = [
+const BLOCKED_MARKETPLACE_DOMAINS = [
   "freelancer.com",
   "freelancer.in",
   "upwork.com",
@@ -47,15 +56,46 @@ const BIDDING_DOMAINS = [
   "truelancer.com",
   "workana.com",
   "99designs.com",
+  "bark.com",
+  "thumbtack.com",
+  "teacheron.com",
+  "superprof.com",
+  "preply.com",
+  "wyzant.com",
+  "urbanpro.com",
+  "care.com",
+  "mytutor.co.uk",
+  "firsttutors.com",
+  "italki.com",
 ];
 
-export function isBiddingPlatformUrl(url: string): boolean {
+export function isBlockedMarketplaceUrl(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase();
-    return BIDDING_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+    return BLOCKED_MARKETPLACE_DOMAINS.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`)
+    );
   } catch {
     return false;
   }
+}
+
+export function isFreshDemandLead(publishedIso?: string | null): boolean {
+  if (!publishedIso) return false;
+  const publishedMs = new Date(publishedIso).getTime();
+  if (Number.isNaN(publishedMs)) return false;
+
+  const ageMs = Date.now() - publishedMs;
+  const maxAgeMs = DEMAND_MAX_AGE_HOURS * 60 * 60 * 1000;
+  return ageMs >= -10 * 60 * 1000 && ageMs <= maxAgeMs;
+}
+
+export function isFreshGeneralLead(publishedIso?: string | null): boolean {
+  if (!publishedIso) return true;
+  const publishedMs = new Date(publishedIso).getTime();
+  if (Number.isNaN(publishedMs)) return true;
+  const maxAgeMs = GENERAL_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  return Date.now() - publishedMs <= maxAgeMs;
 }
 
 export function unwrapDestinationUrl(rawUrl: string): string {
@@ -111,35 +151,35 @@ export function cleanHtmlText(input: string): string {
     .trim();
 }
 
-/**
- * Rejects blog articles, news stories, tutorials, and bidding platforms across ALL lead types.
- */
-export function isArticleOrBiddingNoise(title: string, description: string, url: string): boolean {
-  if (!url || isBiddingPlatformUrl(url)) return true;
+export function extractDirectEmail(text: string): string {
+  const match = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+  return match ? match[0].toLowerCase() : "";
+}
+
+export function isArticleOrMarketplaceNoise(
+  title: string,
+  description: string,
+  url: string
+): boolean {
+  if (!url || isBlockedMarketplaceUrl(url)) return true;
 
   const lowerTitle = title.toLowerCase();
   const combined = `${title} ${description}`.toLowerCase();
 
-  const articlePatterns: RegExp[] = [
-    /^show\s+hn:/i,
-    /^ask\s+hn:/i,
+  const noisePatterns: RegExp[] = [
     /\b(how\s+to|step-by-step|ultimate\s+guide|beginner'?s\s+guide|top\s+\d+|best\s+\d+|\d+\s+ways\s+to|\d+\s+tips\s+for)\b/i,
     /\b(new\s+york\s+times|forbes|medium\.com|dev\.to|substack|wikipedia|youtube\.com|youtu\.be)\b/i,
-    /\b(place\s+a\s+bid|submit\s+a\s+proposal\s+on\s+(upwork|freelancer|fiverr))\b/i,
+    /\b(place\s+a\s+bid|submit\s+a\s+proposal|bid\s+on\s+this\s+project|buy\s+credits\s+to\s+apply|upwork|fiverr|freelancer\.com|teacheron|superprof|preply|wyzant|bark\.com|thumbtack|italki)\b/i,
   ];
 
-  if (articlePatterns.some((rx) => rx.test(lowerTitle) || rx.test(combined))) {
-    return true;
-  }
-
-  return false;
+  return noisePatterns.some((rx) => rx.test(lowerTitle) || rx.test(combined));
 }
 
 export function matchesTargetNicheTitle(title: string): boolean {
   const lower = title.toLowerCase();
 
   const unrelatedRoleRejects =
-    /\b(defi|crypto|blockchain|trader|quant|firmware|embedded|devops|sre|kernel|c\+\+|rust\s+engineer|software\s+engineering\s+manager|staff\s+engineer|principal\s+engineer|account\s+executive|sdr|bdr|nurse|pharmacist)\b/i;
+    /\b(defi|crypto|blockchain|trader|quant|firmware|embedded|devops|sre|kernel|c\+\+|rust\s+engineer|software\s+engineering|machine\s+learning|data\s+scientist|account\s+executive|sdr|bdr|nurse|pharmacist)\b/i;
 
   if (unrelatedRoleRejects.test(lower)) {
     return false;
@@ -151,8 +191,14 @@ export function matchesTargetNicheTitle(title: string): boolean {
   return targetNichePattern.test(lower);
 }
 
-export function isValidDemandLead(title: string, description: string, url: string): boolean {
-  if (isArticleOrBiddingNoise(title, description, url)) return false;
+export function isValidDemandLead(
+  title: string,
+  description: string,
+  url: string,
+  publishedIso?: string | null
+): boolean {
+  if (!isFreshDemandLead(publishedIso)) return false;
+  if (isArticleOrMarketplaceNoise(title, description, url)) return false;
 
   const combined = `${title} ${description}`.toLowerCase();
 
@@ -163,6 +209,7 @@ export function isValidDemandLead(title: string, description: string, url: strin
     /\bavailable\s+for\s+(hire|tutoring|teaching|coaching|work|projects)\b/i,
     /\boffering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)\s+(classes|lessons|services)\b/i,
     /\bcommission\s+only\b/i,
+    /\bregister\s+as\s+a\s+tutor\b/i,
   ];
 
   if (hardRejects.some((rx) => rx.test(combined))) {
@@ -172,6 +219,38 @@ export function isValidDemandLead(title: string, description: string, url: strin
   return /\b(looking\s+for|need\s+(a|an|help)|hiring|seeking|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an)|tutor|teacher|coach|mentor|writer|translator|virtual\s+assistant)\b/i.test(
     combined
   );
+}
+
+export function isValidSpecialistProfileLead(
+  title: string,
+  description: string,
+  url: string
+): boolean {
+  if (isArticleOrMarketplaceNoise(title, description, url)) return false;
+
+  const combined = `${title} ${description}`;
+  const lower = combined.toLowerCase();
+
+  if (
+    /\b(fulltime\s+permanent|salary\s*\d+|apply\s+now|job\s+requirements|bachelor'?s\s+and\s+master'?s)\b/i.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+
+  const hasTargetSpecialistRole =
+    /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|esl|freelance\s+writer|copywriter|editor|translator|virtual\s+assistant|\bva\b|wordpress|web\s+designer|consultant|specialist)\b/i.test(
+      lower
+    );
+
+  const hasProfileOrContactSignal =
+    Boolean(extractDirectEmail(combined)) ||
+    /\b(linkedin\.com\/in\/|available|for\s+hire|portfolio|website|contact|email|remote|years\s+of\s+experience|i\s+help|i\s+teach|i\s+coach)\b/i.test(
+      lower
+    );
+
+  return hasTargetSpecialistRole && hasProfileOrContactSignal;
 }
 
 export function inferSkillDetails(text: string): {
@@ -184,27 +263,27 @@ export function inferSkillDetails(text: string): {
     {
       label: "Quran & Islamic Studies",
       category: "Quran & Islamic Studies",
-      pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic)\b/i,
+      pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i,
     },
     {
       label: "Coaching & Mentorship",
       category: "Coaching & Mentorship",
-      pattern: /\b(coach|coaching|mentor|mentoring|life\s+coach|career\s+coach|business\s+coach)\b/i,
+      pattern: /\b(coach|coaching|mentor|mentoring|life\s+coach|career\s+coach|business\s+coach|adhd\s+coach|study\s+coach)\b/i,
     },
     {
       label: "Teaching & Tutoring",
       category: "Teaching & Tutoring",
-      pattern: /\b(tutor|tutoring|teacher|teaching|instructor|educator|homeschool|curriculum|math|science)\b/i,
+      pattern: /\b(tutor|tutoring|teacher|teaching|instructor|educator|homeschool|curriculum|math|science|igcse|gcse|ib|sat)\b/i,
     },
     {
       label: "Language & Translation",
       category: "Language & Translation",
-      pattern: /\b(arabic|esl|ielts|toefl|english|language|translat|localiz|interpret|urdu)\b/i,
+      pattern: /\b(arabic|esl|ielts|toefl|english|language|translat|localiz|interpret|urdu|french)\b/i,
     },
     {
       label: "Writing & Editing",
       category: "Writing & Editing",
-      pattern: /\b(writer|writing|copywriter|content|editor|proofread|legal\s+writ)\b/i,
+      pattern: /\b(writer|writing|copywriter|ghostwriter|content|editor|proofread|legal\s+writ)\b/i,
     },
     {
       label: "WordPress & Web",
@@ -214,7 +293,7 @@ export function inferSkillDetails(text: string): {
     {
       label: "Virtual Assistant",
       category: "Virtual Assistant",
-      pattern: /\b(virtual\s+assistant|\bva\b|admin\s+support|customer\s+support|community)\b/i,
+      pattern: /\b(virtual\s+assistant|executive\s+assistant|\bva\b|admin\s+support|customer\s+support|community)\b/i,
     },
   ];
 
@@ -236,27 +315,53 @@ export function inferSkillDetails(text: string): {
 
 export function inferCountryFromText(text: string, fallback = "Global / Remote"): string {
   const lower = text.toLowerCase();
-  if (/\b(uk|united\s+kingdom|london|manchester|birmingham)\b/i.test(lower)) return "UK";
-  if (/\b(usa|united\s+states|new\s+york|texas|california|florida|est|pst|cst)\b/i.test(lower)) return "US";
-  if (/\b(canada|toronto|vancouver|ontario)\b/i.test(lower)) return "Canada";
-  if (/\b(uae|dubai|abu\s+dhabi|sharjah)\b/i.test(lower)) return "UAE";
-  if (/\b(saudi|riyadh|jeddah|ksa)\b/i.test(lower)) return "Saudi Arabia";
-  if (/\b(pakistan|rawalpindi|islamabad|lahore|karachi)\b/i.test(lower)) return "Pakistan";
-  if (/\b(australia|sydney|melbourne)\b/i.test(lower)) return "Australia";
+
+  if (/\b(kuwait|kuwait\s+city|hawalli|salmiya|ahmadi|jahra|kwd)\b/i.test(lower)) return "Kuwait";
+  if (/\b(uae|united\s+arab\s+emirates|dubai|abu\s+dhabi|sharjah|ajman|aed)\b/i.test(lower)) return "UAE";
+  if (/\b(saudi|saudi\s+arabia|riyadh|jeddah|dammam|makkah|madinah|ksa|sar)\b/i.test(lower)) return "Saudi Arabia";
+  if (/\b(qatar|doha|al\s+wakrah|al\s+rayyan|qar)\b/i.test(lower)) return "Qatar";
+  if (/\b(bahrain|manama|riffa|muharraq|bhd)\b/i.test(lower)) return "Bahrain";
+  if (/\b(oman|muscat|salalah|sohar|omr)\b/i.test(lower)) return "Oman";
+  if (/\b(uk|united\s+kingdom|england|scotland|london|manchester|birmingham|leeds|gbp|£)\b/i.test(lower)) return "UK";
+  if (/\b(usa|united\s+states|new\s+york|texas|california|florida|chicago|est|pst|cst)\b/i.test(lower)) return "US";
+  if (/\b(canada|toronto|vancouver|montreal|calgary|ottawa|ontario|cad)\b/i.test(lower)) return "Canada";
+  if (/\b(australia|sydney|melbourne|brisbane|perth|aud)\b/i.test(lower)) return "Australia";
+  if (/\b(pakistan|rawalpindi|islamabad|lahore|karachi|pkr)\b/i.test(lower)) return "Pakistan";
+
   return fallback;
 }
 
-export function resolvePaidSearchBudget(params: {
+export function resolvePaidDemandBudget(params: {
   includePaidSearch?: boolean;
   maxSearchQueries?: number;
   lastPaidRunAt?: string | null;
-}): { allowedQueries: number; reason: string } {
+  todayQueriesUsed?: number;
+}): { allowedQueries: number; remainingToday: number; reason: string } {
+  const usedToday = params.todayQueriesUsed ?? 0;
+  const remainingToday = Math.max(0, DAILY_QUERY_CEILING - usedToday);
+
   if (!params.includePaidSearch) {
-    return { allowedQueries: 0, reason: "Paid/credit search is off by default ($0 run)." };
+    return {
+      allowedQueries: 0,
+      remainingToday,
+      reason: "Bright Data Demand search is off by default ($0 run).",
+    };
   }
 
   if (!BRIGHTDATA_API_KEY) {
-    return { allowedQueries: 0, reason: "BRIGHTDATA_API_KEY not configured." };
+    return {
+      allowedQueries: 0,
+      remainingToday,
+      reason: "BRIGHTDATA_API_KEY not configured.",
+    };
+  }
+
+  if (remainingToday <= 0) {
+    return {
+      allowedQueries: 0,
+      remainingToday: 0,
+      reason: `Daily query budget reached (${DAILY_QUERY_CEILING}/day) to stretch 5,000 credits all month.`,
+    };
   }
 
   if (params.lastPaidRunAt) {
@@ -264,16 +369,27 @@ export function resolvePaidSearchBudget(params: {
     if (!Number.isNaN(elapsed) && elapsed < COOLDOWN_MS) {
       return {
         allowedQueries: 0,
-        reason: "Cooldown active (6h) to protect Bright Data credits.",
+        remainingToday,
+        reason: "Cooldown active (3h) to pace 3 daily runs across the month.",
       };
     }
   }
 
   const requested =
-    typeof params.maxSearchQueries === "number" ? params.maxSearchQueries : 3;
-  const clamped = Math.max(0, Math.min(Math.floor(requested), MAX_QUERIES_PER_CLICK));
-  return { allowedQueries: clamped, reason: "Approved within strict per-click cap." };
-}
+    typeof params.maxSearchQueries === "number"
+      ? params.maxSearchQueries
+      : MAX_QUERIES_PER_CLICK;
+  const clamped = Math.max(
+    0,
+    Math.min(Math.floor(requested), MAX_QUERIES_PER_CLICK, remainingToday)
+  );
+
+  return {
+    allowedQueries: clamped,
+    remainingToday: remainingToday - clamped,
+    reason: `Approved (${clamped} queries; ${remainingToday - clamped} left today out of ${DAILY_QUERY_CEILING}/day).`,
+  };
+  }
 interface FeedConfig {
   name: string;
   platform: string;
@@ -313,7 +429,7 @@ function getRssFeedConfigs(): FeedConfig[] {
 
   const saasEnvFeeds: FeedConfig[] = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SAAS_FEEDS).map(
     (url, i) => ({
-      name: `SaaS Alert #${i + 1}`,
+      name: `Specialist Profile Alert #${i + 1}`,
       platform: "Google Alerts RSS",
       url,
       leadType: "SaaS",
@@ -322,10 +438,7 @@ function getRssFeedConfigs(): FeedConfig[] {
   );
 
   return [
-    // 1. DEMAND RSS feeds (Google Alerts — filtered against articles & bidding platforms)
     ...demandEnvFeeds,
-
-    // 2. SUPPLY RSS feeds (Direct roles for Teachers, Tutors, Coaches, Writers, Translators, VAs)
     ...supplyEnvFeeds,
     {
       name: "Remotive Supply",
@@ -348,22 +461,14 @@ function getRssFeedConfigs(): FeedConfig[] {
       leadType: "Supply",
       requireTitleNicheMatch: true,
     },
-
-    // 3. SAAS RSS feeds (Real SaaS / EdTech / Coaching / Creator companies — NOT articles)
     ...saasEnvFeeds,
   ];
 }
 
 function parseFeedEntries(
   xml: string
-): Array<{ title: string; link: string; summary: string; company: string; published: string }> {
-  const entries: Array<{
-    title: string;
-    link: string;
-    summary: string;
-    company: string;
-    published: string;
-  }> = [];
+): Array<{ title: string; link: string; summary: string; published: string | null }> {
+  const entries: Array<{ title: string; link: string; summary: string; published: string | null }> = [];
   const blocks = xml.match(/<(entry|item)\b[\s\S]*?<\/\1>/gi) || [];
 
   for (const block of blocks) {
@@ -371,163 +476,27 @@ function parseFeedEntries(
     const atomLinkMatch = block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
     const rssLinkMatch = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
     const summaryMatch = block.match(/<(content|summary|description)\b[^>]*>([\s\S]*?)<\/\1>/i);
-    const companyMatch = block.match(/<(company|dc:creator|author)\b[^>]*>([\s\S]*?)<\/\1>/i);
     const dateMatch = block.match(/<(published|updated|pubDate)\b[^>]*>([\s\S]*?)<\/\1>/i);
 
     const rawLink = atomLinkMatch?.[1] || rssLinkMatch?.[1] || "";
     const title = cleanHtmlText(titleMatch?.[1] || "");
     const link = unwrapDestinationUrl(cleanHtmlText(rawLink));
     const summary = cleanHtmlText(summaryMatch?.[2] || "").slice(0, 600);
-    const company = cleanHtmlText(companyMatch?.[2] || "");
-    const published = dateMatch?.[2]
-      ? new Date(cleanHtmlText(dateMatch[2])).toISOString()
-      : new Date().toISOString();
+
+    let published: string | null = null;
+    if (dateMatch?.[2]) {
+      const parsed = new Date(cleanHtmlText(dateMatch[2]));
+      if (!Number.isNaN(parsed.getTime())) {
+        published = parsed.toISOString();
+      }
+    }
 
     if (title && link && /^https?:\/\//i.test(link)) {
-      entries.push({ title, link, summary, company, published });
+      entries.push({ title, link, summary, published });
     }
   }
 
   return entries;
-}
-
-/**
- * Reliable free JSON APIs (no bidding sites, no articles):
- * - HN Algolia comments -> Direct Demand buyer posts (people/founders seeking freelancers/tutors/coaches/writers)
- * - Arbeitnow JSON API -> Direct Supply openings + Real SaaS/EdTech/Coaching companies
- */
-async function fetchReliableJsonSources(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
-  const leads: NormalizedLead[] = [];
-  const errors: string[] = [];
-  const nowIso = new Date().toISOString();
-
-  // A. Direct Demand from HN "Seeking freelancer / Who is hiring" buyer comments (direct contact, no bidding)
-  try {
-    const hnDemandUrl =
-      "https://hn.algolia.com/api/v1/search_by_date?query=%22seeking%20freelancer%22%20OR%20%22looking%20for%20a%20tutor%22%20OR%20%22looking%20for%20a%20coach%22%20OR%20%22looking%20for%20a%20writer%22&tags=comment&hitsPerPage=30";
-    const res = await fetch(hnDemandUrl);
-    if (res.ok) {
-      const data = await res.json();
-      for (const hit of data?.hits || []) {
-        const rawText = cleanHtmlText(hit.comment_text || "");
-        if (!rawText || rawText.length < 40) continue;
-
-        const firstLine = rawText.split(/[.!?]/)[0]?.trim() || rawText.slice(0, 110);
-        const title = firstLine.slice(0, 160);
-        const url = `https://news.ycombinator.com/item?id=${hit.objectID}`;
-
-        if (!isValidDemandLead(title, rawText)) continue;
-        const country = inferCountryFromText(rawText, "Global / Remote");
-        const skillInfo = inferSkillDetails(rawText);
-
-        leads.push({
-          title,
-          description: rawText.slice(0, 600),
-          lead_type: "Demand",
-          country,
-          location: country,
-          source: "Direct Client Demand",
-          platform: "Direct Community",
-          source_url: url,
-          contact_url: url,
-          company: hit.author || "",
-          skill: skillInfo.primarySkill,
-          skill_needed: skillInfo.primarySkill,
-          category: skillInfo.category,
-          niche: skillInfo.primarySkill,
-          tags: skillInfo.tags,
-          status: "active",
-          published_at: hit.created_at || nowIso,
-          created_at: nowIso,
-        });
-      }
-    } else {
-      errors.push(`HN Demand API: HTTP ${res.status}`);
-    }
-  } catch (err) {
-    errors.push(`HN Demand API: ${err instanceof Error ? err.message : "Unknown error"}`);
-  }
-
-  // B. Arbeitnow Public Job Board JSON API -> Direct Supply + Real SaaS Companies (zero articles)
-  try {
-    const res = await fetch("https://www.arbeitnow.com/api/job-board-api");
-    if (res.ok) {
-      const data = await res.json();
-      const jobs = Array.isArray(data?.data) ? data.data : [];
-
-      for (const job of jobs.slice(0, 80)) {
-        const title = cleanHtmlText(job.title || "");
-        const url = unwrapDestinationUrl(job.url || "");
-        const desc = cleanHtmlText(job.description || title);
-        const companyName = cleanHtmlText(job.company_name || "");
-
-        if (!title || !url || isArticleOrBiddingNoise(title, desc, url)) continue;
-
-        const combined = `${title} ${companyName} ${job.location || ""} ${desc}`;
-        const country = inferCountryFromText(combined, job.remote ? "Global / Remote" : "Europe");
-        const skillInfo = inferSkillDetails(combined);
-
-        // 1) Direct Supply lead when title matches Teachers, Coaches, Writers, Translators, VAs
-        if (matchesTargetNicheTitle(title)) {
-          leads.push({
-            title: title.slice(0, 240),
-            description: desc.slice(0, 600) || title,
-            lead_type: "Supply",
-            country,
-            location: job.location || country,
-            source: "Arbeitnow Supply",
-            platform: "Arbeitnow",
-            source_url: url,
-            contact_url: url,
-            company: companyName,
-            skill: skillInfo.primarySkill,
-            skill_needed: skillInfo.primarySkill,
-            category: skillInfo.category,
-            niche: skillInfo.primarySkill,
-            tags: skillInfo.tags,
-            status: "active",
-            published_at: nowIso,
-            created_at: nowIso,
-          });
-        }
-
-        // 2) Real SaaS / EdTech / Coaching / Digital Platform prospect (company-level lead, NOT an article)
-        const isSaasOrEdtechCompany =
-          /\b(saas|software|platform|edtech|e-learning|learning|academy|coaching|education|language|ai|cloud|app)\b/i.test(
-            `${companyName} ${desc.slice(0, 350)}`
-          );
-
-        if (companyName && isSaasOrEdtechCompany) {
-          leads.push({
-            title: `${companyName} — ${title}`.slice(0, 240),
-            description: desc.slice(0, 600) || title,
-            lead_type: "SaaS",
-            country,
-            location: job.location || country,
-            source: "SaaS & EdTech Companies",
-            platform: "Arbeitnow",
-            source_url: `${url}#saas`,
-            contact_url: url,
-            company: companyName,
-            skill: skillInfo.primarySkill,
-            skill_needed: skillInfo.primarySkill,
-            category: skillInfo.category,
-            niche: skillInfo.primarySkill,
-            tags: skillInfo.tags,
-            status: "active",
-            published_at: nowIso,
-            created_at: nowIso,
-          });
-        }
-      }
-    } else {
-      errors.push(`Arbeitnow API: HTTP ${res.status}`);
-    }
-  } catch (err) {
-    errors.push(`Arbeitnow API: ${err instanceof Error ? err.message : "Unknown error"}`);
-  }
-
-  return { leads, errors };
 }
 
 async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
@@ -535,9 +504,8 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
 
-  const [jsonResult] = await Promise.all([
-    fetchReliableJsonSources(),
-    ...feeds.map(async (feed) => {
+  await Promise.all(
+    feeds.map(async (feed) => {
       try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 12000);
@@ -560,11 +528,19 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
         const items = parseFeedEntries(xml);
 
         for (const item of items) {
-          if (isArticleOrBiddingNoise(item.title, item.summary, item.link)) {
-            continue;
+          if (feed.leadType === "Demand") {
+            if (!isValidDemandLead(item.title, item.summary, item.link, item.published)) {
+              continue;
+            }
+          } else {
+            if (!isFreshGeneralLead(item.published)) continue;
+            if (isArticleOrMarketplaceNoise(item.title, item.summary, item.link)) continue;
           }
 
-          if (feed.leadType === "Demand" && !isValidDemandLead(item.title, item.summary, item.link)) {
+          if (
+            feed.leadType === "SaaS" &&
+            !isValidSpecialistProfileLead(item.title, item.summary, item.link)
+          ) {
             continue;
           }
 
@@ -572,12 +548,13 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
             continue;
           }
 
-          const combinedText = `${item.title} ${item.company} ${item.summary}`;
+          const combinedText = `${item.title} ${item.summary}`;
           const country = inferCountryFromText(
             combinedText,
             feed.defaultCountry || "Global / Remote"
           );
           const skillInfo = inferSkillDetails(combinedText);
+          const email = extractDirectEmail(combinedText);
           const nowIso = new Date().toISOString();
 
           leads.push({
@@ -590,249 +567,168 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
             platform: feed.platform,
             source_url: item.link,
             contact_url: item.link,
-            company: item.company,
+            contact_email: email,
+            contact_name: "",
+            name: "",
             skill: skillInfo.primarySkill,
             skill_needed: skillInfo.primarySkill,
             category: skillInfo.category,
             niche: skillInfo.primarySkill,
             tags: skillInfo.tags,
             status: "active",
-            published_at: item.published,
+            published_at: item.published || nowIso,
             created_at: nowIso,
           });
         }
       } catch (err) {
         errors.push(`${feed.name}: ${err instanceof Error ? err.message : "Unknown error"}`);
       }
-    }),
-  ]);
+    })
+  );
 
-  return {
-    leads: [...jsonResult.leads, ...leads],
-    errors: [...jsonResult.errors, ...errors],
-  };
-      }
-const GUARDED_SERP_QUERIES: Array<{ query: string; leadType: LeadType; country: string }> = [
-  {
-    query:
-      '"looking for" ("quran tutor" OR "arabic teacher" OR "tajweed teacher") online -site:upwork.com -site:fiverr.com -site:freelancer.com',
-    leadType: "Demand",
-    country: "Global / Remote",
-  },
-  {
-    query:
-      '"looking for" ("online tutor" OR "math teacher" OR "english teacher") parent OR student -site:upwork.com -site:fiverr.com -site:freelancer.com',
-    leadType: "Demand",
-    country: "Global / Remote",
-  },
-  {
-    query:
-      '"looking for" ("life coach" OR "career coach" OR "business coach") client -site:upwork.com -site:fiverr.com -site:freelancer.com',
-    leadType: "Demand",
-    country: "Global / Remote",
-  },
-  {
-    query:
-      '"hiring" ("remote teacher" OR "online coach" OR "freelance writer" OR "translator") -site:upwork.com -site:fiverr.com -site:freelancer.com',
-    leadType: "Supply",
-    country: "Global / Remote",
-  },
-];
+  const cappedFree: NormalizedLead[] = [
+    ...leads.filter((l) => l.lead_type === "Demand").slice(0, MAX_FREE_LEADS_PER_BUCKET),
+    ...leads.filter((l) => l.lead_type === "Supply").slice(0, MAX_FREE_LEADS_PER_BUCKET),
+    ...leads.filter((l) => l.lead_type === "SaaS").slice(0, MAX_FREE_LEADS_PER_BUCKET),
+  ];
 
-async function fetchGuardedPaidSerpLeads(allowedQueries: number): Promise<{
-  leads: NormalizedLead[];
+  return { leads: cappedFree, errors };
+    }
+const MARKETPLACE_EXCLUSIONS =
+  "-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com";
+
+interface DemandSerpSlot {
+  nicheLabel: string;
+  countryLabel: string;
+  gl?: string;
+  query: string;
+}
+
+export interface YieldStat {
+  country: string;
+  niche: string;
   queriesExecuted: number;
-  errors: string[];
-}> {
-  if (allowedQueries <= 0) {
-    return { leads: [], queriesExecuted: 0, errors: [] };
-  }
-
-  const batch = GUARDED_SERP_QUERIES.slice(0, allowedQueries);
-  const leads: NormalizedLead[] = [];
-  const errors: string[] = [];
-  let queriesExecuted = 0;
-
-  for (const item of batch) {
-    try {
-      const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(item.query)}&num=10&hl=en`;
-      const res = await fetch("https://api.brightdata.com/request", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${BRIGHTDATA_API_KEY}`,
-        },
-        body: JSON.stringify({
-          zone: BRIGHTDATA_SERP_ZONE,
-          url: searchUrl,
-          format: "json",
-        }),
-      });
-
-      queriesExecuted += 1;
-
-      if (!res.ok) {
-        errors.push(`BrightData SERP (${item.leadType}): HTTP ${res.status}`);
-        continue;
-      }
-
-      const raw = await res.json();
-      const bodyObj = typeof raw?.body === "string" ? JSON.parse(raw.body) : raw?.body || raw;
-      const organic: Array<{ title?: string; link?: string; description?: string; snippet?: string }> =
-        bodyObj?.organic || bodyObj?.results || [];
-
-      for (const hit of organic) {
-        const title = cleanHtmlText(hit.title || "");
-        const url = unwrapDestinationUrl(hit.link || "");
-        const desc = cleanHtmlText(hit.description || hit.snippet || title);
-
-        if (!title || !url || !/^https?:\/\//i.test(url)) continue;
-        if (isArticleOrBiddingNoise(title, desc, url)) continue;
-        if (item.leadType === "Demand" && !isValidDemandLead(title, desc, url)) continue;
-
-        const combinedText = `${title} ${desc}`;
-        const country = inferCountryFromText(combinedText, item.country);
-        const skillInfo = inferSkillDetails(combinedText);
-        const nowIso = new Date().toISOString();
-
-        leads.push({
-          title: title.slice(0, 240),
-          description: desc.slice(0, 600),
-          lead_type: item.leadType,
-          country,
-          location: country,
-          source: "BrightData SERP (Guarded)",
-          platform: "Google Search",
-          source_url: url,
-          contact_url: url,
-          company: "",
-          skill: skillInfo.primarySkill,
-          skill_needed: skillInfo.primarySkill,
-          category: skillInfo.category,
-          niche: skillInfo.primarySkill,
-          tags: skillInfo.tags,
-          status: "active",
-          published_at: nowIso,
-          created_at: nowIso,
-        });
-      }
-    } catch (err) {
-      errors.push(`BrightData SERP error: ${err instanceof Error ? err.message : "Unknown error"}`);
-    }
-  }
-
-  return { leads, queriesExecuted, errors };
+  leadsFound: number;
 }
 
-function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
-  const seenUrls = new Set<string>();
-  const seenTitles = new Set<string>();
-  const unique: NormalizedLead[] = [];
+const DEMAND_SERP_POOL: DemandSerpSlot[] = [
+  // === RUN 1 (Queries 1-40): GULF & KUWAIT FOCUS ===
+  { nicheLabel: "Quran & Tajweed", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "IGCSE & School Tutoring", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("math tutor" OR "english tutor" OR "science tutor" OR "igcse tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & Mentorship", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("life coach" OR "career coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Writing & Virtual Assistant", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("content writer" OR "copywriter" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
 
-  for (const lead of items) {
-    const normUrl = `${lead.lead_type}:${lead.source_url.toLowerCase().replace(/\/+$/, "")}`;
-    const normTitle = `${lead.lead_type}:${lead.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
+  { nicheLabel: "Quran & Tajweed", countryLabel: "Qatar", gl: "qa", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "Qatar", gl: "qa", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "arabic translator" OR "translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "School & IELTS Tutoring", countryLabel: "Qatar", gl: "qa", query: `"looking for" ("math tutor" OR "english tutor" OR "ielts tutor" OR "online tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & Writing", countryLabel: "Qatar", gl: "qa", query: `"looking for" ("life coach" OR "business coach" OR "freelance writer" OR "copywriter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Virtual Assistant & Web", countryLabel: "Qatar", gl: "qa", query: `"looking for" ("virtual assistant" OR "wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
 
-    if (seenUrls.has(normUrl) || seenTitles.has(normTitle)) continue;
-    seenUrls.add(normUrl);
-    seenTitles.add(normTitle);
-    unique.push(lead);
-  }
+  { nicheLabel: "Quran & Tajweed", countryLabel: "UAE", gl: "ae", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed" OR "hifz teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "UAE", gl: "ae", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "IGCSE, IB & IELTS Tutoring", countryLabel: "UAE", gl: "ae", query: `"looking for" ("online tutor" OR "math tutor" OR "english tutor" OR "ielts tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Executive & Life Coaching", countryLabel: "UAE", gl: "ae", query: `"looking for" ("life coach" OR "career coach" OR "executive coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Copywriting & Legal Writing", countryLabel: "UAE", gl: "ae", query: `"looking for" ("copywriter" OR "content writer" OR "legal writer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Virtual Assistant & WordPress", countryLabel: "UAE", gl: "ae", query: `"looking for" ("virtual assistant" OR "wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
 
-  return unique;
-}
+  { nicheLabel: "Quran & Hifz", countryLabel: "Saudi Arabia", gl: "sa", query: `"looking for" ("quran tutor" OR "hifz teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "Saudi Arabia", gl: "sa", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "English & STEM Tutoring", countryLabel: "Saudi Arabia", gl: "sa", query: `"looking for" ("english tutor" OR "math tutor" OR "science tutor" OR "online teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & Consulting", countryLabel: "Saudi Arabia", gl: "sa", query: `"looking for" ("life coach" OR "business coach" OR "career coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Writing & Virtual Assistant", countryLabel: "Saudi Arabia", gl: "sa", query: `"looking for" ("content writer" OR "copywriter" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== "POST" && req.method !== "GET") {
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+  { nicheLabel: "Quran & Arabic", countryLabel: "Bahrain", gl: "bh", query: `"looking for" ("quran tutor" OR "arabic tutor" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring & Translation", countryLabel: "Bahrain", gl: "bh", query: `"looking for" ("online tutor" OR "english tutor" OR "math tutor" OR "translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "Oman", gl: "om", query: `"looking for" ("quran tutor" OR "arabic tutor" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring & Translation", countryLabel: "Oman", gl: "om", query: `"looking for" ("online tutor" OR "english tutor" OR "math tutor" OR "translator") ${MARKETPLACE_EXCLUSIONS}` },
 
-  if (ADMIN_FETCH_SECRET) {
-    const providedSecret =
-      req.headers["x-admin-secret"] ||
-      (typeof req.query.secret === "string" ? req.query.secret : "") ||
-      (req.body && typeof req.body.secret === "string" ? req.body.secret : "");
+  { nicheLabel: "Quran & Tajweed", countryLabel: "US", gl: "us", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Academic Tutoring", countryLabel: "US", gl: "us", query: `"looking for" ("math tutor" OR "science tutor" OR "homeschool teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Life & Career Coaching", countryLabel: "US", gl: "us", query: `"looking for" ("life coach" OR "career coach" OR "adhd coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "UK", gl: "gb", query: `"looking for" ("quran tutor" OR "arabic teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "GCSE & School Tutoring", countryLabel: "UK", gl: "gb", query: `"looking for" ("maths tutor" OR "english tutor" OR "gcse tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Tutoring", countryLabel: "Canada", gl: "ca", query: `"looking for" ("quran tutor" OR "arabic tutor" OR "math tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Urdu Translation", countryLabel: "Global / Remote", query: `"looking for" ("arabic translator" OR "urdu translator" OR "translator" OR "interpreter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Legal & Contract Writing", countryLabel: "Global / Remote", query: `"looking for" ("legal writer" OR "contract writer" OR "paralegal writer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Content & Copywriting", countryLabel: "Global / Remote", query: `"looking for" ("freelance writer" OR "content writer" OR "copywriter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Virtual Assistant", countryLabel: "Global / Remote", query: `"looking for" ("virtual assistant" OR "executive assistant" OR "admin support") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "WordPress & Web", countryLabel: "Global / Remote", query: `"looking for" ("wordpress developer" OR "wordpress designer" OR "shopify designer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Female Quran Teacher", countryLabel: "Global / Remote", query: `"looking for" ("female quran teacher" OR "female quran tutor" OR "ustadha") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "IELTS & ESL Coaching", countryLabel: "Global / Remote", query: `"looking for" ("ielts tutor" OR "esl teacher" OR "english speaking coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Business & Study Coaching", countryLabel: "Global / Remote", query: `"need a" ("business coach" OR "study coach" OR "accountability coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Editing & Proofreading", countryLabel: "Global / Remote", query: `"looking for" ("editor" OR "proofreader" OR "book editor") ${MARKETPLACE_EXCLUSIONS}` },
 
-    if (providedSecret !== ADMIN_FETCH_SECRET) {
-      return res.status(401).json({ error: "Unauthorized fetch trigger" });
-    }
-  }
+  // === RUN 2 (Queries 41-80): UK, CANADA & GLOBAL REMOTE FOCUS ===
+  { nicheLabel: "Quran & Tajweed", countryLabel: "UK", gl: "gb", query: `"need a" ("quran tutor" OR "quran teacher" OR "tajweed teacher" OR "female quran") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Islamic Studies", countryLabel: "UK", gl: "gb", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "islamic studies teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "GCSE & A-Level Tutoring", countryLabel: "UK", gl: "gb", query: `"looking for" ("online tutor" OR "maths tutor" OR "science tutor" OR "a level tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "English & 11+ Tutoring", countryLabel: "UK", gl: "gb", query: `"looking for" ("english tutor" OR "11 plus tutor" OR "homeschool tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Life & Career Coaching", countryLabel: "UK", gl: "gb", query: `"looking for" ("life coach" OR "career coach" OR "executive coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Business & Mindset Coaching", countryLabel: "UK", gl: "gb", query: `"need a" ("business coach" OR "mindset coach" OR "adhd coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Content & Copywriting", countryLabel: "UK", gl: "gb", query: `"looking for" ("freelance writer" OR "copywriter" OR "content writer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Legal Writing & Editing", countryLabel: "UK", gl: "gb", query: `"looking for" ("legal writer" OR "editor" OR "proofreader") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Translation & Localization", countryLabel: "UK", gl: "gb", query: `"looking for" ("translator" OR "arabic translator" OR "interpreter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Virtual Assistant & WordPress", countryLabel: "UK", gl: "gb", query: `"looking for" ("virtual assistant" OR "wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
 
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    return res.status(500).json({ error: "Missing Supabase server credentials" });
-  }
+  { nicheLabel: "Quran & Tajweed", countryLabel: "Canada", gl: "ca", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Islamic Studies", countryLabel: "Canada", gl: "ca", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "islamic studies") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Math, Science & French Tutoring", countryLabel: "Canada", gl: "ca", query: `"looking for" ("math tutor" OR "science tutor" OR "french tutor" OR "online tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "English & IELTS Tutoring", countryLabel: "Canada", gl: "ca", query: `"looking for" ("english tutor" OR "esl tutor" OR "ielts tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Life & Career Coaching", countryLabel: "Canada", gl: "ca", query: `"looking for" ("life coach" OR "career coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Writing & Editing", countryLabel: "Canada", gl: "ca", query: `"looking for" ("freelance writer" OR "copywriter" OR "content writer" OR "editor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Translation & Interpretation", countryLabel: "Canada", gl: "ca", query: `"looking for" ("translator" OR "arabic translator" OR "french translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Virtual Assistant & WordPress", countryLabel: "Canada", gl: "ca", query: `"looking for" ("virtual assistant" OR "wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
 
-  try {
-    const body = typeof req.body === "object" && req.body !== null ? req.body : {};
-    const includePaidSearch = Boolean(body.includePaidSearch);
-    const maxSearchQueries =
-      typeof body.maxSearchQueries === "number" ? body.maxSearchQueries : 3;
+  { nicheLabel: "Quran & Tajweed", countryLabel: "Kuwait", gl: "kw", query: `"need a" ("quran tutor" OR "quran teacher" OR "tajweed" OR "arabic teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Private School Tutoring", countryLabel: "Kuwait", gl: "kw", query: `"need a" ("math tutor" OR "english tutor" OR "physics tutor" OR "chemistry tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Translation & Writing", countryLabel: "Kuwait", gl: "kw", query: `"need a" ("arabic translator" OR "translator" OR "content writer" OR "copywriter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "Qatar", gl: "qa", query: `"need a" ("quran tutor" OR "arabic tutor" OR "arabic teacher" OR "translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "UAE", gl: "ae", query: `"need a" ("quran tutor" OR "arabic tutor" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring & Coaching", countryLabel: "UAE", gl: "ae", query: `"need a" ("math tutor" OR "english tutor" OR "life coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "Saudi Arabia", gl: "sa", query: `"need a" ("quran tutor" OR "arabic tutor" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring & Coaching", countryLabel: "Saudi Arabia", gl: "sa", query: `"need a" ("english tutor" OR "math tutor" OR "life coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
 
-    let lastPaidRunAt: string | null = null;
-    if (includePaidSearch) {
-      const { data: latestPaid } = await supabase
-        .from("leads")
-        .select("created_at")
-        .eq("source", "BrightData SERP (Guarded)")
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+  { nicheLabel: "Quran & Arabic", countryLabel: "US", gl: "us", query: `"need a" ("quran tutor" OR "arabic tutor" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Homeschool & STEM Tutoring", countryLabel: "US", gl: "us", query: `"need a" ("math tutor" OR "science tutor" OR "homeschool teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & Mentorship", countryLabel: "US", gl: "us", query: `"need a" ("life coach" OR "career coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Writing & Legal", countryLabel: "US", gl: "us", query: `"need a" ("freelance writer" OR "copywriter" OR "legal writer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "VA & WordPress", countryLabel: "US", gl: "us", query: `"need a" ("virtual assistant" OR "wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Tajweed", countryLabel: "Global / Remote", query: `"seeking" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "Global / Remote", query: `"seeking" ("arabic tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Academic Tutoring", countryLabel: "Global / Remote", query: `"seeking" ("online tutor" OR "math tutor" OR "english tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & Mentorship", countryLabel: "Global / Remote", query: `"seeking" ("life coach" OR "career coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Copywriting & Ghostwriting", countryLabel: "Global / Remote", query: `"seeking" ("freelance writer" OR "copywriter" OR "ghostwriter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Legal Writing", countryLabel: "Global / Remote", query: `"seeking" ("legal writer" OR "contract writer" OR "editor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Virtual Assistant", countryLabel: "Global / Remote", query: `"seeking" ("virtual assistant" OR "executive assistant") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "WordPress & Web", countryLabel: "Global / Remote", query: `"seeking" ("wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Language Teaching", countryLabel: "Global / Remote", query: `"seeking" ("esl teacher" OR "ielts tutor" OR "language tutor") ${MARKETPLACE_EXCLUSIONS}` },
 
-      lastPaidRunAt = latestPaid?.created_at || null;
-    }
+  // === RUN 3 (Queries 81-120): US & NORTH AMERICA PRIME TIME + ALL-NICHE TOP-UP ===
+  { nicheLabel: "Quran & Tajweed", countryLabel: "US", gl: "us", query: `"looking for" ("quran tutor" OR "tajweed teacher" OR "hifz teacher" OR "ustadha") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Islamic Studies", countryLabel: "US", gl: "us", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "islamic studies teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Math & Science Tutoring", countryLabel: "US", gl: "us", query: `"looking for" ("math tutor" OR "chemistry tutor" OR "physics tutor" OR "calculus tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "English, Reading & SAT Tutoring", countryLabel: "US", gl: "us", query: `"looking for" ("english tutor" OR "reading tutor" OR "sat tutor" OR "writing tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Homeschool & Special Ed", countryLabel: "US", gl: "us", query: `"looking for" ("homeschool teacher" OR "homeschool tutor" OR "special education tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Life & Mindset Coaching", countryLabel: "US", gl: "us", query: `"looking for" ("life coach" OR "mindset coach" OR "wellness coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Career, Executive & ADHD Coaching", countryLabel: "US", gl: "us", query: `"looking for" ("career coach" OR "executive coach" OR "adhd coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Content & Copywriting", countryLabel: "US", gl: "us", query: `"looking for" ("freelance writer" OR "content writer" OR "copywriter" OR "ghostwriter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Legal Writing & Editing", countryLabel: "US", gl: "us", query: `"looking for" ("legal writer" OR "contract drafting" OR "editor" OR "proofreader") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Translation & Interpretation", countryLabel: "US", gl: "us", query: `"looking for" ("arabic translator" OR "spanish translator" OR "translator" OR "interpreter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Virtual Assistant", countryLabel: "US", gl: "us", query: `"looking for" ("virtual assistant" OR "executive assistant" OR "admin assistant") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "WordPress & Web", countryLabel: "US", gl: "us", query: `"looking for" ("wordpress developer" OR "wordpress designer" OR "webflow designer") ${MARKETPLACE_EXCLUSIONS}` },
 
-    const budget = resolvePaidSearchBudget({
-      includePaidSearch,
-      maxSearchQueries,
-      lastPaidRunAt,
-    });
+  { nicheLabel: "Quran & Arabic", countryLabel: "Canada", gl: "ca", query: `"need a" ("quran tutor" OR "arabic tutor" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "School & Math Tutoring", countryLabel: "Canada", gl: "ca", query: `"need a" ("math tutor" OR "english tutor" OR "science tutor" OR "french tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & Writing", countryLabel: "Canada", gl: "ca", query: `"need a" ("life coach" OR "career coach" OR "freelance writer" OR "copywriter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Translation & VA", countryLabel: "Canada", gl: "ca", query: `"need a" ("translator" OR "arabic translator" OR "virtual assistant" OR "wordpress") ${MARKETPLACE_EXCLUSIONS}` },
 
-    const freeResult = await fetchFreeFeeds();
-    const paidResult = await fetchGuardedPaidSerpLeads(budget.allowedQueries);
-    const combined = deduplicateLeads([...freeResult.leads, ...paidResult.leads]);
+  { nicheLabel: "Quran & Arabic", countryLabel: "UK", gl: "gb", query: `"seeking" ("quran tutor" OR "arabic teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring & Coaching", countryLabel: "UK", gl: "gb", query: `"seeking" ("maths tutor" OR "english tutor" OR "life coach" OR "career coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Writing, Translation & VA", countryLabel: "UK", gl: "gb", query: `"seeking" ("freelance writer" OR "copywriter" OR "translator" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
 
-    const byType = {
-      Demand: combined.filter((l) => l.lead_type === "Demand").length,
-      Supply: combined.filter((l) => l.lead_type === "Supply").length,
-      SaaS: combined.filter((l) => l.lead_type === "SaaS").length,
-    };
-
-    let savedCount = 0;
-    if (combined.length > 0) {
-      const { error: upsertError, data: upserted } = await supabase
-        .from("leads")
-        .upsert(combined, { onConflict: "source_url", ignoreDuplicates: true })
-        .select("id");
-
-      if (upsertError) {
-        return res.status(500).json({
-          error: "Supabase upsert failed",
-          message: upsertError.message,
-          code: upsertError.code,
-          details: upsertError.details,
-          hint: upsertError.hint,
-        });
-      }
-      savedCount = upserted?.length ?? combined.length;
-    }
-
-    return res.status(200).json({
-      ok: true,
-      summary: {
-        freeFetched: freeResult.leads.length,
-        paidFetched: paidResult.leads.length,
-        paidQueriesExecuted: paidResult.queriesExecuted,
-        paidStatus: budget.reason,
-        deduplicatedTotal: combined.length,
-        byType,
-        savedToSupabase: savedCount,
-      },
-      warnings: [...freeResult.errors, ...paidResult.errors],
-    });
-  } catch (err) {
-    return res.status(500).json({
-      error: "Unexpected fetch-leads failure",
-      details: err instanceof Error ? err.message : "Unknown error",
-    });
-  }
-       }
+  { nicheLabel: "Quran & Tajweed", countryLabel: "Kuwait", gl: "kw", query: `"seeking" ("quran tutor" OR "quran teacher" OR "arabic teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring & Translation", countryLabel: "Kuwait", gl: "kw", query: `"seeking" ("math tutor" OR "english tutor" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran, Arabic & Translation", countryLabel: "Qatar", gl: "qa", query: `"seeking" ("quran tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran, Arabic & Tutoring", countryLabel: "UAE", gl: "ae", query: `"seeking" ("quran tutor" OR "arabic teacher" OR "online tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching, Writing & VA", countryLabel: "UAE", gl: "ae", query: `"seeking" ("life coach" OR "business coach"
