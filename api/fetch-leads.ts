@@ -155,12 +155,32 @@ export function isValidSpecialistProfileLead(title: string, description: string,
   if (isArticleOrMarketplaceNoise(title, description, url)) return false;
   const combined = `${title} ${description}`;
   const lower = combined.toLowerCase();
-  if (/\[\s*hiring\s*\]/i.test(title) || /\b(we\s+are\s+hiring|fulltime\s+permanent|salary\s*\d+|apply\s+now|job\s+requirements|looking\s+to\s+hire)\b/i.test(lower)) {
+
+  if (
+    /\[\s*hiring\s*\]|\bhiring\b|\bwe\s+are\s+hiring\b|\bfull[- ]?time\b|\bsalary\b|\bapply\s+now\b|\bjob\s+description\b|\blooking\s+to\s+hire\b|\bposition\b|\bvacanc/i.test(
+      lower
+    )
+  ) {
     return false;
   }
-  const hasRole = /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|esl|ielts|freelance\s+writer|copywriter|ghostwriter|editor|proofreader|translator|interpreter|virtual\s+assistant|\bva\b|wordpress|shopify|web\s+designer|consultant|specialist)\b/i.test(lower);
-  const hasProfileSignal = /\[\s*for\s*hire\s*\]/i.test(title) || Boolean(extractDirectEmail(combined)) || /\b(for\s+hire|available|offering|linkedin\.com\/in\/|portfolio|website|contact|email|dm\s+me|remote|years\s+of\s+experience|i\s+help|i\s+teach|i\s+coach|i\s+write|i\s+translate)\b/i.test(lower);
-  return hasRole && hasProfileSignal;
+  if (
+    /\b(agency|agencies|studio|studios|collective|firm|group|company|enterprise|inc\.?|ltd\.?|llc|gmbh|team\s+of\s+\d+|our\s+team|we\s+offer\s+full[- ]service)\b/i.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+
+  const hasRole =
+    /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|nazra|hifz|arabic|esl|ielts|writer|copywriter|ghostwriter|editor|proofreader|translator|interpreter|virtual\s+assistant|\bva\b|wordpress|shopify|webflow|web\s+designer|ui\/ux)\b/i.test(
+      lower
+    );
+  const hasIndividualSignal =
+    /\[\s*for\s*hire\s*\]|\bfor\s+hire\b|\bi\s+am\b|\bi'm\b|\bi\s+(teach|coach|tutor|write|edit|translate|design|build|help)\b|\bavailable\b|\bfreelance\b|\bindependent\b|\bportfolio\b|\bemail\b|\bdm\b/i.test(
+      lower
+    ) || Boolean(extractDirectEmail(combined));
+
+  return hasRole && hasIndividualSignal;
 }
 
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
@@ -233,9 +253,6 @@ function getRssFeedConfigs(): FeedConfig[] {
   const supplyEnv = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SUPPLY_FEEDS).map((url, i) => ({
     name: `Supply Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "Supply" as const, defaultCountry: "Global / Remote",
   }));
-  const saasEnv = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SAAS_FEEDS).map((url, i) => ({
-    name: `SaaS Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "SaaS" as const, defaultCountry: "Global / Remote",
-  }));
 
   return [
     ...demandEnv,
@@ -243,7 +260,6 @@ function getRssFeedConfigs(): FeedConfig[] {
     { name: "Remotive Supply", platform: "Remotive", url: "https://remotive.com/remote-jobs/feed", leadType: "Supply", requireTitleNicheMatch: true },
     { name: "WeWorkRemotely Supply", platform: "We Work Remotely", url: "https://weworkremotely.com/remote-jobs.rss", leadType: "Supply", requireTitleNicheMatch: true },
     { name: "Jobicy Supply", platform: "Jobicy", url: "https://jobicy.com/feed/newjobs", leadType: "Supply", requireTitleNicheMatch: true },
-    ...saasEnv,
   ];
 }
 
@@ -263,174 +279,102 @@ function parseFeedEntries(xml: string) {
   return entries;
 }
 
-async function safeFetchJson<T>(endpoint: string, timeoutMs = 10000): Promise<{ data: T | null; error?: string }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(endpoint, {
-      signal: controller.signal,
-      headers: { Accept: "application/json", "User-Agent": "OpportunityHub-SaaSFetcher/1.0" },
-    });
-    if (!res.ok) return { data: null, error: `HTTP ${res.status}` };
-    return { data: (await res.json()) as T };
-  } catch (err) {
-    return { data: null, error: err instanceof Error ? err.message : "Request failed" };
-  } finally {
-    clearTimeout(timer);
-  }
-        }
-function buildCleanLeadSummary(opts: {
-  role: string;
+function formatIndividualSaasCard(opts: {
+  personOrRole: string;
   skill: string;
   country: string;
   contactEmail?: string;
   contactUrl: string;
-  company?: string;
 }): string {
-  return [
-    `Role: ${opts.role}`,
-    opts.company ? `Org: ${opts.company}` : "",
-    `Skill: ${opts.skill}`,
-    `Country: ${opts.country}`,
-    opts.contactEmail ? `Email: ${opts.contactEmail}` : `Contact: ${opts.contactUrl}`,
-  ].filter(Boolean).join(" | ");
+  const contact = opts.contactEmail ? `Email: ${opts.contactEmail}` : `Contact: ${opts.contactUrl}`;
+  return `${opts.personOrRole} | ${opts.skill} | ${opts.country} | ${contact}`;
 }
 
-async function fetchFreeSaasApiLeads(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
-  const matchedLeads: NormalizedLead[] = [];
+async function fetchIndividualSaasLeads(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
+  const leads: NormalizedLead[] = [];
   const errors: string[] = [];
-  const nowIso = new Date().toISOString();
+  const saasFeeds = [
+    ...parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SAAS_FEEDS).map((url, i) => ({
+      name: `SaaS Person Alert #${i + 1}`,
+      platform: "Google Alerts RSS",
+      url,
+      defaultCountry: "Global / Remote",
+    })),
+    {
+      name: "HN Who Wants to Be Hired RSS",
+      platform: "Hacker News",
+      url: "https://hnrss.org/newest?q=%22for+hire%22+OR+%22freelance%22+(tutor+OR+teacher+OR+coach+OR+writer+OR+translator+OR+wordpress)",
+      defaultCountry: "Global / Remote",
+    },
+  ];
 
-  const [remotiveRes, arbeitnowRes] = await Promise.all([
-    safeFetchJson<{
-      jobs?: Array<{
-        title?: string;
-        company_name?: string;
-        candidate_required_location?: string;
-        description?: string;
-        url?: string;
-        publication_date?: string;
-      }>;
-    }>("https://remotive.com/api/remote-jobs?limit=100"),
-    safeFetchJson<{
-      data?: Array<{
-        title?: string;
-        company_name?: string;
-        location?: string;
-        description?: string;
-        url?: string;
-        created_at?: number | string;
-      }>;
-    }>("https://www.arbeitnow.com/api/job-board-api"),
-  ]);
+  await Promise.all(
+    saasFeeds.map(async (feed) => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        const res = await fetch(feed.url, {
+          signal: controller.signal,
+          headers: { "User-Agent": "OpportunityHub-IndividualSaas/1.0", Accept: "application/rss+xml, application/xml, text/xml, */*" },
+        });
+        clearTimeout(timer);
+        if (!res.ok) return void errors.push(`${feed.name}: HTTP ${res.status}`);
 
-  if (remotiveRes.error) errors.push(`Remotive SaaS API: ${remotiveRes.error}`);
-  if (arbeitnowRes.error) errors.push(`Arbeitnow SaaS API: ${arbeitnowRes.error}`);
+        for (const item of parseFeedEntries(await res.text())) {
+          if (!isFreshGeneralLead(item.published)) continue;
+          if (!isValidSpecialistProfileLead(item.title, item.summary, item.link)) continue;
 
-  if (Array.isArray(remotiveRes.data?.jobs)) {
-    for (const job of remotiveRes.data.jobs) {
-      const title = cleanHtmlText(job.title || "");
-      const url = unwrapDestinationUrl(job.url || "");
-      if (!title || !url || !/^https?:\/\//i.test(url) || !matchesTargetNicheTitle(title)) continue;
+          const combined = `${item.title} ${item.summary}`;
+          const country = inferCountryFromText(combined, feed.defaultCountry);
+          const skillInfo = inferSkillDetails(combined);
+          const email = extractDirectEmail(combined);
+          const contactUrl = extractPortfolioUrl(combined, item.link);
+          const personLabel = (item.author || item.title).slice(0, 120);
+          const nowIso = new Date().toISOString();
 
-      const company = cleanHtmlText(job.company_name || "");
-      const rawDesc = cleanHtmlText(job.description || "");
-      if (isArticleOrMarketplaceNoise(title, rawDesc, url)) continue;
-
-      const parsedDate = job.publication_date ? new Date(job.publication_date) : null;
-      const publishedAt = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : nowIso;
-      if (!isFreshGeneralLead(publishedAt)) continue;
-
-      const combined = `${title} ${company} ${job.candidate_required_location || ""} ${rawDesc}`;
-      const country = inferCountryFromText(combined, cleanHtmlText(job.candidate_required_location || "") || "Global / Remote");
-      const skillInfo = inferSkillDetails(combined);
-      const email = extractDirectEmail(combined);
-      const contactUrl = extractPortfolioUrl(combined, url);
-
-      matchedLeads.push({
-        title: title.slice(0, 240),
-        description: buildCleanLeadSummary({ role: title, skill: skillInfo.primarySkill, country, contactEmail: email, contactUrl, company }),
-        lead_type: "SaaS",
-        country,
-        location: country,
-        source: "Remotive SaaS API",
-        platform: "Remotive API",
-        source_url: url,
-        contact_url: contactUrl,
-        contact_email: email,
-        contact_name: company,
-        name: company,
-        skill: skillInfo.primarySkill,
-        skill_needed: skillInfo.primarySkill,
-        category: skillInfo.category,
-        niche: skillInfo.primarySkill,
-        tags: skillInfo.tags,
-        status: "active",
-        published_at: publishedAt,
-        created_at: nowIso,
-      });
-    }
-  }
-
-  if (Array.isArray(arbeitnowRes.data?.data)) {
-    for (const post of arbeitnowRes.data.data) {
-      const title = cleanHtmlText(post.title || "");
-      const url = unwrapDestinationUrl(post.url || "");
-      if (!title || !url || !/^https?:\/\//i.test(url) || !matchesTargetNicheTitle(title)) continue;
-
-      const company = cleanHtmlText(post.company_name || "");
-      const rawDesc = cleanHtmlText(post.description || "");
-      if (isArticleOrMarketplaceNoise(title, rawDesc, url)) continue;
-
-      let publishedAt = nowIso;
-      if (typeof post.created_at === "number") {
-        publishedAt = new Date(post.created_at * 1000).toISOString();
-      } else if (typeof post.created_at === "string") {
-        const d = new Date(post.created_at);
-        if (!Number.isNaN(d.getTime())) publishedAt = d.toISOString();
+          leads.push({
+            title: `${personLabel} — ${skillInfo.primarySkill}`.slice(0, 240),
+            description: formatIndividualSaasCard({
+              personOrRole: personLabel,
+              skill: skillInfo.primarySkill,
+              country,
+              contactEmail: email,
+              contactUrl,
+            }),
+            lead_type: "SaaS",
+            country,
+            location: country,
+            source: feed.name,
+            platform: feed.platform,
+            source_url: item.link,
+            contact_url: contactUrl,
+            contact_email: email,
+            contact_name: item.author || personLabel,
+            name: personLabel,
+            skill: skillInfo.primarySkill,
+            skill_needed: skillInfo.primarySkill,
+            category: skillInfo.category,
+            niche: skillInfo.primarySkill,
+            tags: skillInfo.tags,
+            status: "active",
+            published_at: item.published || nowIso,
+            created_at: nowIso,
+          });
+        }
+      } catch (err) {
+        errors.push(`${feed.name}: ${err instanceof Error ? err.message : "Unknown error"}`);
       }
-      if (!isFreshGeneralLead(publishedAt)) continue;
+    })
+  );
 
-      const combined = `${title} ${company} ${post.location || ""} ${rawDesc}`;
-      const country = inferCountryFromText(combined, cleanHtmlText(post.location || "") || "Global / Remote");
-      const skillInfo = inferSkillDetails(combined);
-      const email = extractDirectEmail(combined);
-      const contactUrl = extractPortfolioUrl(combined, url);
-
-      matchedLeads.push({
-        title: title.slice(0, 240),
-        description: buildCleanLeadSummary({ role: title, skill: skillInfo.primarySkill, country, contactEmail: email, contactUrl, company }),
-        lead_type: "SaaS",
-        country,
-        location: country,
-        source: "Arbeitnow SaaS API",
-        platform: "Arbeitnow API",
-        source_url: url,
-        contact_url: contactUrl,
-        contact_email: email,
-        contact_name: company,
-        name: company,
-        skill: skillInfo.primarySkill,
-        skill_needed: skillInfo.primarySkill,
-        category: skillInfo.category,
-        niche: skillInfo.primarySkill,
-        tags: skillInfo.tags,
-        status: "active",
-        published_at: publishedAt,
-        created_at: nowIso,
-      });
+  return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
     }
-  }
-
-  return { leads: matchedLeads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-}
-
 async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
 
-  const [saasApiResult] = await Promise.all([
-    fetchFreeSaasApiLeads(),
+  const [saasResult] = await Promise.all([
+    fetchIndividualSaasLeads(),
     Promise.all(
       getRssFeedConfigs().map(async (feed) => {
         try {
@@ -470,7 +414,7 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
     ),
   ]);
 
-  const allSaas = [...saasApiResult.leads, ...leads.filter((l) => l.lead_type === "SaaS")].slice(0, MAX_FREE_LEADS_PER_BUCKET);
+  const allSaas = [...saasResult.leads, ...leads.filter((l) => l.lead_type === "SaaS")].slice(0, MAX_FREE_LEADS_PER_BUCKET);
 
   return {
     leads: [
@@ -478,9 +422,10 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
       ...leads.filter((l) => l.lead_type === "Supply").slice(0, MAX_FREE_LEADS_PER_BUCKET),
       ...allSaas,
     ],
-    errors: [...errors, ...saasApiResult.errors],
+    errors: [...errors, ...saasResult.errors],
   };
-  }
+}
+
 const MARKETPLACE_EXCLUSIONS =
   "-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com";
 
@@ -548,8 +493,7 @@ function selectDemandQueryBatch(allowedQueries: number, targetCountry: string, r
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-}
-
+          }
 async function fetchPaidDemandSerpLeads(slots: DemandSerpSlot[]) {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -687,4 +631,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err) {
     return res.status(500).json({ error: "Unexpected fetch-leads failure", details: err instanceof Error ? err.message : "Unknown error" });
   }
-  }
+            }
