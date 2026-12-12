@@ -1,14 +1,26 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
+import * as envModule from "../env";
 
-const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-const BRIGHTDATA_API_KEY = process.env.BRIGHTDATA_API_KEY || "";
-const BRIGHTDATA_SERP_ZONE = process.env.BRIGHTDATA_SERP_ZONE || "serp_api1";
+const envCfg =
+  (envModule as { env?: Record<string, string | undefined>; default?: Record<string, string | undefined> }).env ||
+  (envModule as { default?: Record<string, string | undefined> }).default ||
+  (envModule as Record<string, string | undefined>);
 
-// 5,000 credits/month pacing: 40 queries/click x 3 runs/day = 120/day (~3,600/month)
+const SUPABASE_URL =
+  envCfg.SUPABASE_URL ||
+  envCfg.NEXT_PUBLIC_SUPABASE_URL ||
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  "";
+const SUPABASE_SERVICE_ROLE_KEY =
+  envCfg.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const SEARLO_API_KEY = envCfg.SEARLO_API_KEY || process.env.SEARLO_API_KEY || "";
+
+// Pace 1: 100 queries/day max (~30 days on 3,000 free Searlo credits at 1 credit /search/web call)
+const SEARLO_DAILY_CAP = 100;
 const MAX_QUERIES_PER_CLICK = 40;
-const DAILY_QUERY_CEILING = 135;
+const DAILY_QUERY_CEILING = 100;
 const COOLDOWN_MS = 3 * 60 * 60 * 1000;
 const DEMAND_MAX_AGE_HOURS = 72;
 const GENERAL_MAX_AGE_DAYS = 14;
@@ -163,7 +175,6 @@ export function isValidSpecialistProfileLead(title: string, description: string,
   const combined = `${title} ${description}`;
   const lower = combined.toLowerCase();
 
-  // Block job vacancies and agencies/companies
   if (
     /\[\s*hiring\s*\]|\bwe\s+are\s+hiring\b|\bfull[- ]?time\b|\bsalary\b|\bapply\s+now\b|\bjob\s+description\b|\blooking\s+to\s+hire\b|\bvacanc/i.test(
       lower
@@ -179,12 +190,41 @@ export function isValidSpecialistProfileLead(title: string, description: string,
     return false;
   }
 
-  // Require one of your target specialist niches
   return /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|nazra|hifz|arabic|esl|ielts|english\s+tutor|math\s+tutor|science\s+tutor|writer|copywriter|ghostwriter|editor|proofreader|translator|interpreter|virtual\s+assistant|\bva\b|wordpress|shopify|webflow|web\s+designer|ui\/ux)\b/i.test(
     lower
   );
 }
 
+export function isGoldDemandLead(
+  title: string,
+  description: string,
+  url: string,
+  publishedIso?: string | null
+): boolean {
+  if (!isValidDemandLead(title, description, url, publishedIso)) return false;
+
+  const combined = `${title} ${description}`;
+  const lower = combined.toLowerCase();
+
+  if (
+    /\b(we\s+are\s+hiring|our\s+agency|hiring\s+a\s+team|full[- ]?time\s+role|salary|job\s+board|apply\s+on\s+our\s+site)\b/i.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+
+  const hasEmail = Boolean(extractDirectEmail(combined));
+  const hasContactCue = /\b(dm|email|contact|reach\s+out|message\s+me|whatsapp|telegram|reply|comment)\b/i.test(
+    lower
+  );
+  const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
+  if (!hasEmail && !hasContactCue && !hasDirectLink) return false;
+
+  return /\b(\d+\s*(replies|reply|comments|comment|answers|answer|responses)|replied|commented|answered|thread|discussion)\b/i.test(
+    lower
+  );
+  }
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -213,7 +253,57 @@ export function inferCountryFromText(text: string, fallback = "Global / Remote")
   if (/\b(australia|sydney|melbourne|brisbane|perth|aud)\b/i.test(text)) return "Australia";
   if (/\b(pakistan|rawalpindi|islamabad|lahore|karachi|pkr)\b/i.test(text)) return "Pakistan";
   return fallback;
+}
+
+export function matchesTargetNiche(text: string, targetNiche?: string | null): boolean {
+  const filter = (targetNiche || "").trim().toLowerCase();
+  if (!filter || filter === "all") return true;
+  const skill = inferSkillDetails(text);
+  return (
+    skill.primarySkill.toLowerCase().includes(filter) ||
+    skill.tags.some((t) => t.toLowerCase().includes(filter)) ||
+    text.toLowerCase().includes(filter)
+  );
+}
+
+export function matchesTargetCountry(resolvedCountry: string, rawText: string, targetCountry?: string | null): boolean {
+  const filter = (targetCountry || "").trim().toLowerCase();
+  if (!filter || filter === "all") return true;
+  if (filter === "gulf" || filter === "gcc") {
+    return new Set(["Kuwait", "UAE", "Saudi Arabia", "Qatar", "Bahrain", "Oman"]).has(resolvedCountry);
   }
+  const cLower = resolvedCountry.toLowerCase();
+  const tLower = rawText.toLowerCase();
+  if (filter === "uk" || filter === "gb") return cLower === "uk" || /\b(uk|united kingdom|england|scotland|london)\b/i.test(tLower);
+  if (filter === "us" || filter === "usa") return cLower === "us" || /\b(us|usa|united states)\b/i.test(tLower);
+  if (filter === "uae") return cLower === "uae" || /\b(uae|dubai|abu dhabi|sharjah)\b/i.test(tLower);
+  if (filter === "saudi" || filter === "ksa") return cLower === "saudi arabia" || /\b(saudi|ksa|riyadh|jeddah)\b/i.test(tLower);
+  return cLower === filter || cLower.includes(filter) || tLower.includes(filter);
+}
+
+export function passesStrictLeadFilters(opts: {
+  leadType: LeadType;
+  title: string;
+  description: string;
+  url: string;
+  publishedIso?: string | null;
+  country: string;
+  targetCountry?: string | null;
+  targetNiche?: string | null;
+}): boolean {
+  const combined = `${opts.title} ${opts.description}`;
+  if (!matchesTargetNiche(combined, opts.targetNiche)) return false;
+  if (!matchesTargetCountry(opts.country, combined, opts.targetCountry)) return false;
+
+  if (opts.leadType === "Demand") {
+    return isGoldDemandLead(opts.title, opts.description, opts.url, opts.publishedIso);
+  }
+  if (opts.leadType === "SaaS") {
+    return isFreshGeneralLead(opts.publishedIso) && isValidSpecialistProfileLead(opts.title, opts.description, opts.url);
+  }
+  return isFreshGeneralLead(opts.publishedIso) && !isArticleOrMarketplaceNoise(opts.title, opts.description, opts.url);
+}
+
 export function resolvePaidDemandBudget(params: {
   includePaidSearch?: boolean;
   maxSearchQueries?: number;
@@ -222,7 +312,7 @@ export function resolvePaidDemandBudget(params: {
 }): { allowedQueries: number; remainingToday: number; reason: string } {
   const remainingToday = Math.max(0, DAILY_QUERY_CEILING - (params.todayQueriesUsed ?? 0));
   if (!params.includePaidSearch) return { allowedQueries: 0, remainingToday, reason: "Paid Demand search is off by default ($0 run)." };
-  if (!BRIGHTDATA_API_KEY) return { allowedQueries: 0, remainingToday, reason: "BRIGHTDATA_API_KEY not configured." };
+  if (!SEARLO_API_KEY) return { allowedQueries: 0, remainingToday, reason: "SEARLO_API_KEY not configured." };
   if (remainingToday <= 0) return { allowedQueries: 0, remainingToday: 0, reason: `Daily query budget reached (${DAILY_QUERY_CEILING}/day).` };
   if (params.lastPaidRunAt) {
     const elapsed = Date.now() - new Date(params.lastPaidRunAt).getTime();
@@ -231,7 +321,7 @@ export function resolvePaidDemandBudget(params: {
     }
   }
   const requested = typeof params.maxSearchQueries === "number" ? params.maxSearchQueries : MAX_QUERIES_PER_CLICK;
-  const clamped = Math.max(0, Math.min(Math.floor(requested), MAX_QUERIES_PER_CLICK, remainingToday));
+  const clamped = Math.max(0, Math.min(Math.floor(requested), MAX_QUERIES_PER_CLICK, SEARLO_DAILY_CAP, remainingToday));
   return { allowedQueries: clamped, remainingToday: remainingToday - clamped, reason: `Approved (${clamped} queries; ${remainingToday - clamped} left today).` };
 }
 
@@ -249,13 +339,13 @@ function parseEnvFeedUrls(envValue?: string): string[] {
 }
 
 function getRssFeedConfigs(): FeedConfig[] {
-  const demandEnv = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_DEMAND_FEEDS).map((url, i) => ({
+  const demandEnv = parseEnvFeedUrls(envCfg.GOOGLE_ALERTS_DEMAND_FEEDS || process.env.GOOGLE_ALERTS_DEMAND_FEEDS).map((url, i) => ({
     name: `Demand Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "Demand" as const, defaultCountry: "Global / Remote",
   }));
-  const supplyEnv = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SUPPLY_FEEDS).map((url, i) => ({
+  const supplyEnv = parseEnvFeedUrls(envCfg.GOOGLE_ALERTS_SUPPLY_FEEDS || process.env.GOOGLE_ALERTS_SUPPLY_FEEDS).map((url, i) => ({
     name: `Supply Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "Supply" as const, defaultCountry: "Global / Remote",
   }));
-  const saasEnv = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SAAS_FEEDS).map((url, i) => ({
+  const saasEnv = parseEnvFeedUrls(envCfg.GOOGLE_ALERTS_SAAS_FEEDS || process.env.GOOGLE_ALERTS_SAAS_FEEDS).map((url, i) => ({
     name: `SaaS Person Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "SaaS" as const, defaultCountry: "Global / Remote",
   }));
 
@@ -301,7 +391,7 @@ function formatIndividualSaasCard(opts: {
   return `${opts.personName} | ${opts.skill} | ${opts.country} | ${contactParts.join(" • ")}`;
 }
 
-async function fetchFreeSaasProfiles(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
+async function fetchFreeSaasProfiles(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
   const nowIso = new Date().toISOString();
@@ -321,7 +411,6 @@ async function fetchFreeSaasProfiles(): Promise<{ leads: NormalizedLead[]; error
     "wordpress designer",
   ];
 
-  // 1. Bluesky Public Actor Search (unauthenticated, $0)
   await Promise.all(
     nicheQueries.map(async (q) => {
       try {
@@ -343,24 +432,20 @@ async function fetchFreeSaasProfiles(): Promise<{ leads: NormalizedLead[]; error
           const profileUrl = `https://bsky.app/profile/${handle}`;
           const personName = cleanHtmlText(actor.displayName || handle);
           const bio = cleanHtmlText(actor.description || "");
-          if (!bio || !isValidSpecialistProfileLead(personName, bio, profileUrl)) continue;
+          if (!bio) continue;
 
           const combined = `${personName} ${bio}`;
           const country = inferCountryFromText(combined, "Global / Remote");
+          const pubIso = actor.indexedAt || nowIso;
+          if (!passesStrictLeadFilters({ leadType: "SaaS", title: personName, description: bio, url: profileUrl, publishedIso: pubIso, country, targetCountry, targetNiche })) continue;
+
           const skillInfo = inferSkillDetails(combined);
           const email = extractDirectEmail(bio);
           const websiteUrl = extractPortfolioUrl(bio, profileUrl);
 
           leads.push({
             title: `${personName} — ${skillInfo.primarySkill}`.slice(0, 240),
-            description: formatIndividualSaasCard({
-              personName,
-              skill: skillInfo.primarySkill,
-              country,
-              contactEmail: email,
-              websiteUrl,
-              profileUrl,
-            }),
+            description: formatIndividualSaasCard({ personName, skill: skillInfo.primarySkill, country, contactEmail: email, websiteUrl, profileUrl }),
             lead_type: "SaaS",
             country,
             location: country,
@@ -377,7 +462,7 @@ async function fetchFreeSaasProfiles(): Promise<{ leads: NormalizedLead[]; error
             niche: skillInfo.primarySkill,
             tags: skillInfo.tags,
             status: "active",
-            published_at: actor.indexedAt || nowIso,
+            published_at: pubIso,
             created_at: nowIso,
           });
         }
@@ -387,7 +472,6 @@ async function fetchFreeSaasProfiles(): Promise<{ leads: NormalizedLead[]; error
     })
   );
 
-  // 2. Mastodon Public Account Search (unauthenticated, $0)
   const mastodonQueries = ["tutor", "quran", "arabic", "coach", "writer", "translator", "virtual assistant", "wordpress"];
   await Promise.all(
     mastodonQueries.map(async (q) => {
@@ -418,24 +502,19 @@ async function fetchFreeSaasProfiles(): Promise<{ leads: NormalizedLead[]; error
           const personName = cleanHtmlText(acc.display_name || acc.username || "");
           const fieldsText = (acc.fields || []).map((f) => `${cleanHtmlText(f.name || "")}: ${cleanHtmlText(f.value || "")}`).join(" ");
           const bio = `${cleanHtmlText(acc.note || "")} ${fieldsText}`.trim();
-          if (!personName || !bio || !isValidSpecialistProfileLead(personName, bio, profileUrl)) continue;
+          if (!personName || !bio) continue;
 
           const combined = `${personName} ${bio}`;
           const country = inferCountryFromText(combined, "Global / Remote");
+          if (!passesStrictLeadFilters({ leadType: "SaaS", title: personName, description: bio, url: profileUrl, publishedIso: nowIso, country, targetCountry, targetNiche })) continue;
+
           const skillInfo = inferSkillDetails(combined);
           const email = extractDirectEmail(bio);
           const websiteUrl = extractPortfolioUrl(bio, profileUrl);
 
           leads.push({
             title: `${personName} — ${skillInfo.primarySkill}`.slice(0, 240),
-            description: formatIndividualSaasCard({
-              personName,
-              skill: skillInfo.primarySkill,
-              country,
-              contactEmail: email,
-              websiteUrl,
-              profileUrl,
-            }),
+            description: formatIndividualSaasCard({ personName, skill: skillInfo.primarySkill, country, contactEmail: email, websiteUrl, profileUrl }),
             lead_type: "SaaS",
             country,
             location: country,
@@ -463,13 +542,13 @@ async function fetchFreeSaasProfiles(): Promise<{ leads: NormalizedLead[]; error
   );
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-    }
-async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
+      }
+async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
 
   const [saasProfileResult] = await Promise.all([
-    fetchFreeSaasProfiles(),
+    fetchFreeSaasProfiles(targetCountry, targetNiche),
     Promise.all(
       getRssFeedConfigs().map(async (feed) => {
         try {
@@ -483,23 +562,25 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
           if (!res.ok) return void errors.push(`${feed.name}: HTTP ${res.status}`);
 
           for (const item of parseFeedEntries(await res.text())) {
-            if (feed.leadType === "Demand" && !isValidDemandLead(item.title, item.summary, item.link, item.published)) continue;
-            if (feed.leadType !== "Demand" && (!isFreshGeneralLead(item.published) || isArticleOrMarketplaceNoise(item.title, item.summary, item.link))) continue;
-            if (feed.leadType === "SaaS" && !isValidSpecialistProfileLead(item.title, item.summary, item.link)) continue;
             if (feed.requireTitleNicheMatch && !matchesTargetNicheTitle(item.title)) continue;
 
             const combined = `${item.title} ${item.summary}`;
             const country = inferCountryFromText(combined, feed.defaultCountry || "Global / Remote");
-            const skillInfo = inferSkillDetails(combined);
             const nowIso = new Date().toISOString();
+            const pubIso = item.published || nowIso;
 
+            if (!passesStrictLeadFilters({ leadType: feed.leadType, title: item.title, description: item.summary, url: item.link, publishedIso: pubIso, country, targetCountry, targetNiche })) {
+              continue;
+            }
+
+            const skillInfo = inferSkillDetails(combined);
             leads.push({
               title: item.title.slice(0, 240), description: item.summary || item.title, lead_type: feed.leadType,
               country, location: country, source: feed.name, platform: feed.platform, source_url: item.link,
               contact_url: feed.leadType === "SaaS" ? extractPortfolioUrl(combined, item.link) : item.link,
               contact_email: extractDirectEmail(combined), contact_name: item.author || "", name: item.author || "",
               skill: skillInfo.primarySkill, skill_needed: skillInfo.primarySkill, category: skillInfo.category,
-              niche: skillInfo.primarySkill, tags: skillInfo.tags, status: "active", published_at: item.published || nowIso, created_at: nowIso,
+              niche: skillInfo.primarySkill, tags: skillInfo.tags, status: "active", published_at: pubIso, created_at: nowIso,
             });
           }
         } catch (err) {
@@ -568,19 +649,33 @@ const DEMAND_SERP_POOL: DemandSerpSlot[] = [
   { nicheLabel: "IELTS & ESL Request", countryLabel: "Global / Remote", query: `("recommend a" OR "looking for an") ("ielts tutor" OR "esl teacher" OR "english tutor") ${MARKETPLACE_EXCLUSIONS}` },
 ];
 
-function selectDemandQueryBatch(allowedQueries: number, targetCountry: string, rotationIndex: number): DemandSerpSlot[] {
+function selectDemandQueryBatch(
+  allowedQueries: number,
+  targetCountry: string,
+  rotationIndex: number,
+  targetNiche = "ALL"
+): DemandSerpSlot[] {
   if (allowedQueries <= 0) return [];
-  const filter = (targetCountry || "").trim().toLowerCase();
+  const cFilter = (targetCountry || "").trim().toLowerCase();
+  const nFilter = (targetNiche || "").trim().toLowerCase();
   let pool = DEMAND_SERP_POOL;
 
-  if (filter && filter !== "all") {
-    if (filter === "gulf" || filter === "gcc") {
+  if (cFilter && cFilter !== "all") {
+    if (cFilter === "gulf" || cFilter === "gcc") {
       const gulf = new Set(["Kuwait", "UAE", "Saudi Arabia", "Qatar", "Bahrain", "Oman"]);
-      pool = DEMAND_SERP_POOL.filter((s) => gulf.has(s.countryLabel));
+      const matched = pool.filter((s) => gulf.has(s.countryLabel));
+      if (matched.length) pool = matched;
     } else {
-      const matched = DEMAND_SERP_POOL.filter((s) => s.countryLabel.toLowerCase() === filter || s.gl?.toLowerCase() === filter);
+      const matched = pool.filter((s) => s.countryLabel.toLowerCase() === cFilter || s.gl?.toLowerCase() === cFilter);
       if (matched.length) pool = matched;
     }
+  }
+
+  if (nFilter && nFilter !== "all") {
+    const matched = pool.filter(
+      (s) => s.nicheLabel.toLowerCase().includes(nFilter) || s.query.toLowerCase().includes(nFilter)
+    );
+    if (matched.length) pool = matched;
   }
 
   if (pool.length <= allowedQueries) return pool;
@@ -588,63 +683,149 @@ function selectDemandQueryBatch(allowedQueries: number, targetCountry: string, r
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-              }
-async function fetchPaidDemandSerpLeads(slots: DemandSerpSlot[]) {
+    }
+async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
   const yieldMap = new Map<string, YieldStat>();
   let queriesExecuted = 0;
 
-  for (let i = 0; i < slots.length; i += 5) {
+  if (!SEARLO_API_KEY) {
+    return { leads, queriesExecuted, yieldReport: [], errors: ["SEARLO_API_KEY not configured."] };
+  }
+
+  const boundedSlots = slots.slice(0, SEARLO_DAILY_CAP);
+
+  for (let i = 0; i < boundedSlots.length; i += 5) {
     await Promise.all(
-      slots.slice(i, i + 5).map(async (item) => {
+      boundedSlots.slice(i, i + 5).map(async (item) => {
         const key = `${item.countryLabel}::${item.nicheLabel}`;
-        const stat = yieldMap.get(key) || { country: item.countryLabel, niche: item.nicheLabel, queriesExecuted: 0, leadsFound: 0 };
+        const stat = yieldMap.get(key) || {
+          country: item.countryLabel,
+          niche: item.nicheLabel,
+          queriesExecuted: 0,
+          leadsFound: 0,
+        };
+
         try {
-          const glParam = item.gl ? `&gl=${item.gl}` : "";
-          const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(item.query)}${glParam}&hl=en&pws=0&tbs=qdr:d3`;
-          const res = await fetch("https://api.brightdata.com/request", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${BRIGHTDATA_API_KEY}` },
-            body: JSON.stringify({ zone: BRIGHTDATA_SERP_ZONE, url: searchUrl, format: "json" }),
+          const params = new URLSearchParams({
+            q: item.query,
+            dateRestrict: "d7",
           });
+          if (item.gl) params.set("gl", item.gl);
+
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 12000);
+          const res = await fetch(`https://api.searlo.tech/api/v1/search/web?${params.toString()}`, {
+            method: "GET",
+            headers: {
+              "x-api-key": SEARLO_API_KEY,
+              Accept: "application/json",
+            },
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+
           queriesExecuted += 1;
           stat.queriesExecuted += 1;
-          if (!res.ok) return void (errors.push(`BrightData (${key}): HTTP ${res.status}`), yieldMap.set(key, stat));
 
-          const raw = await res.json();
-          const bodyObj = typeof raw?.body === "string" ? JSON.parse(raw.body) : raw?.body || raw;
-          for (const hit of bodyObj?.organic || bodyObj?.results || []) {
+          if (!res.ok) {
+            errors.push(`Searlo (${key}): HTTP ${res.status}`);
+            yieldMap.set(key, stat);
+            return;
+          }
+
+          const data = await res.json();
+          const hits = Array.isArray(data?.organic)
+            ? data.organic
+            : Array.isArray(data?.results)
+              ? data.results
+              : Array.isArray(data?.data?.organic)
+                ? data.data.organic
+                : [];
+
+          const nowIso = new Date().toISOString();
+
+          for (const hit of hits) {
             const title = cleanHtmlText(hit.title || "");
-            const url = unwrapDestinationUrl(hit.link || "");
-            const desc = cleanHtmlText(hit.description || hit.snippet || title);
-            const nowIso = new Date().toISOString();
-            const pubIso = hit.date ? new Date(hit.date).toISOString() : nowIso;
-            if (!title || !url || !/^https?:\/\//i.test(url) || !isValidDemandLead(title, desc, url, pubIso)) continue;
+            const url = unwrapDestinationUrl(hit.link || hit.url || "");
+            const rawSnippet = [
+              hit.description || hit.snippet || "",
+              hit.comments ? `${hit.comments} comments` : "",
+              hit.replies ? `${hit.replies} replies` : "",
+              hit.answers ? `${hit.answers} answers` : "",
+            ]
+              .filter(Boolean)
+              .join(" • ");
+            const desc = cleanHtmlText(rawSnippet || title);
+
+            // Strict 72h check requires a valid parseable date within DEMAND_MAX_AGE_HOURS
+            const rawDate = hit.date || hit.published_at || hit.published || null;
+            if (!rawDate) continue;
+            const parsedMs = new Date(rawDate).getTime();
+            if (Number.isNaN(parsedMs)) continue;
+            const pubIso = new Date(parsedMs).toISOString();
+
+            if (!title || !url || !/^https?:\/\//i.test(url)) continue;
 
             const combined = `${title} ${desc}`;
             const country = inferCountryFromText(combined, item.countryLabel);
+
+            if (!passesStrictLeadFilters({
+              leadType: "Demand",
+              title,
+              description: desc,
+              url,
+              publishedIso: pubIso,
+              country,
+              targetCountry,
+              targetNiche,
+            })) {
+              continue;
+            }
+
             const skillInfo = inferSkillDetails(combined);
             stat.leadsFound += 1;
 
             leads.push({
-              title: title.slice(0, 240), description: desc.slice(0, 600), lead_type: "Demand",
-              country, location: country, source: `BrightData SERP (${item.countryLabel} 72h)`, platform: "Google Search",
-              source_url: url, contact_url: url, contact_email: extractDirectEmail(combined), contact_name: "", name: "",
-              skill: skillInfo.primarySkill, skill_needed: skillInfo.primarySkill, category: skillInfo.category,
-              niche: skillInfo.primarySkill, tags: skillInfo.tags, status: "active", published_at: pubIso, created_at: nowIso,
+              title: title.slice(0, 240),
+              description: desc.slice(0, 600),
+              lead_type: "Demand",
+              country,
+              location: country,
+              source: `Searlo Gold Demand (${country} 72h)`,
+              platform: "Searlo Web Search",
+              source_url: url,
+              contact_url: url,
+              contact_email: extractDirectEmail(combined),
+              contact_name: cleanHtmlText(hit.author || ""),
+              name: cleanHtmlText(hit.author || ""),
+              skill: skillInfo.primarySkill,
+              skill_needed: skillInfo.primarySkill,
+              category: skillInfo.category,
+              niche: skillInfo.primarySkill,
+              tags: skillInfo.tags,
+              status: "active",
+              published_at: pubIso,
+              created_at: nowIso,
             });
           }
+
           yieldMap.set(key, stat);
         } catch (err) {
-          errors.push(`BrightData (${key}): ${err instanceof Error ? err.message : "Unknown error"}`);
+          errors.push(`Searlo (${key}): ${err instanceof Error ? err.message : "Unknown error"}`);
           yieldMap.set(key, stat);
         }
       })
     );
   }
 
-  return { leads, queriesExecuted, yieldReport: Array.from(yieldMap.values()).sort((a, b) => b.leadsFound - a.leadsFound), errors };
+  return {
+    leads,
+    queriesExecuted,
+    yieldReport: Array.from(yieldMap.values()).sort((a, b) => b.leadsFound - a.leadsFound),
+    errors,
+  };
 }
 
 function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
@@ -654,7 +835,8 @@ function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
     const u = `${lead.lead_type}:${lead.source_url.toLowerCase().replace(/\/+$/, "")}`;
     const t = `${lead.lead_type}:${lead.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
     if (seenUrls.has(u) || seenTitles.has(t)) return false;
-    seenUrls.add(u); seenTitles.add(t);
+    seenUrls.add(u);
+    seenTitles.add(t);
     return true;
   });
 }
@@ -668,24 +850,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const includePaidSearch = Boolean(body.includePaidSearch);
     const maxSearchQueries = typeof body.maxSearchQueries === "number" ? body.maxSearchQueries : MAX_QUERIES_PER_CLICK;
     const targetCountry = typeof body.targetCountry === "string" ? body.targetCountry : "ALL";
+    const targetNiche = typeof body.targetNiche === "string" ? body.targetNiche : "ALL";
 
     let lastPaidRunAt: string | null = null;
     let todayQueriesUsed = 0;
     if (includePaidSearch) {
       const startOfDayIso = new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
       const [{ data: latestPaid }, { data: todayLogs }] = await Promise.all([
-        supabase.from("leads").select("created_at").like("source", "BrightData SERP%").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+        supabase.from("leads").select("created_at").like("source", "Searlo Gold Demand%").order("created_at", { ascending: false }).limit(1).maybeSingle(),
         supabase.from("fetch_yield_logs").select("queries_executed").gte("run_at", startOfDayIso),
       ]);
       lastPaidRunAt = latestPaid?.created_at || null;
       todayQueriesUsed = (todayLogs || []).reduce((sum, r) => sum + (Number(r.queries_executed) || 0), 0);
     }
 
-    const budget = resolvePaidDemandBudget({ includePaidSearch, maxSearchQueries, lastPaidRunAt, todayQueriesUsed });
+    const effectiveMaxQueries = Math.min(maxSearchQueries, SEARLO_DAILY_CAP);
+    const budget = resolvePaidDemandBudget({
+      includePaidSearch,
+      maxSearchQueries: effectiveMaxQueries,
+      lastPaidRunAt,
+      todayQueriesUsed,
+    });
     const rotationIndex = Math.floor(new Date().getUTCHours() / 8);
-    const slots = selectDemandQueryBatch(budget.allowedQueries, targetCountry, rotationIndex);
+    const slots = selectDemandQueryBatch(budget.allowedQueries, targetCountry, rotationIndex, targetNiche);
 
-    const [freeResult, paidResult] = await Promise.all([fetchFreeFeeds(), fetchPaidDemandSerpLeads(slots)]);
+    const [freeResult, paidResult] = await Promise.all([
+      fetchFreeFeeds(targetCountry, targetNiche),
+      budget.allowedQueries > 0
+        ? fetchSearloDemandLeads(slots, targetCountry, targetNiche)
+        : Promise.resolve({ leads: [] as NormalizedLead[], queriesExecuted: 0, yieldReport: [] as YieldStat[], errors: [] as string[] }),
+    ]);
+
     const combined = deduplicateLeads([...freeResult.leads, ...paidResult.leads]);
 
     let savedCount = 0;
@@ -706,6 +901,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       summary: {
         demandFreshnessWindow: `${DEMAND_MAX_AGE_HOURS}h`,
         targetCountry,
+        targetNiche,
         rotationBatch: (rotationIndex % 3) + 1,
         freeFetched: freeResult.leads.length,
         paidDemandFetched: paidResult.leads.length,
@@ -726,4 +922,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err) {
     return res.status(500).json({ error: "Unexpected fetch-leads failure", details: err instanceof Error ? err.message : "Unknown error" });
   }
-}
+            }
