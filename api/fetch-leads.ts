@@ -225,7 +225,7 @@ export function isGoldDemandLead(
   return /\b(\d+\s*(replies|reply|comments|comment|answers|answer|responses)|replied|commented|answered|thread|discussion)\b/i.test(
     lower
   );
-        }
+   }
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -543,7 +543,7 @@ async function fetchFreeSaasProfiles(targetCountry = "ALL", targetNiche = "ALL")
   );
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-}
+    }
 async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -684,7 +684,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-                   }
+   }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -836,10 +836,10 @@ function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
     const cleanUrl = (lead.source_url || "").trim();
     if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return false;
     lead.source_url = cleanUrl;
-    const u = `${lead.lead_type}:${cleanUrl.toLowerCase().replace(/\/+$/, "")}`;
+    const normalizedUrl = cleanUrl.toLowerCase().replace(/\/+$/, "");
     const t = `${lead.lead_type}:${lead.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
-    if (seenUrls.has(u) || seenTitles.has(t)) return false;
-    seenUrls.add(u);
+    if (seenUrls.has(normalizedUrl) || seenTitles.has(t)) return false;
+    seenUrls.add(normalizedUrl);
     seenTitles.add(t);
     return true;
   });
@@ -991,4 +991,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-              }
+}
