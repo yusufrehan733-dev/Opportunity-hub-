@@ -118,7 +118,14 @@ export function extractPortfolioUrl(text: string, fallback: string): string {
   const urls = text.match(/https?:\/\/[^\s<>"')]+/gi) || [];
   for (const raw of urls) {
     const cleaned = unwrapDestinationUrl(raw);
-    if (cleaned && !cleaned.includes("reddit.com") && !cleaned.includes("redd.it") && !isBlockedMarketplaceUrl(cleaned)) {
+    if (
+      cleaned &&
+      !cleaned.includes("reddit.com") &&
+      !cleaned.includes("redd.it") &&
+      !cleaned.includes("bsky.app") &&
+      !cleaned.includes("mastodon.social") &&
+      !isBlockedMarketplaceUrl(cleaned)
+    ) {
       return cleaned;
     }
   }
@@ -156,31 +163,26 @@ export function isValidSpecialistProfileLead(title: string, description: string,
   const combined = `${title} ${description}`;
   const lower = combined.toLowerCase();
 
+  // Block job vacancies and agencies/companies
   if (
-    /\[\s*hiring\s*\]|\bhiring\b|\bwe\s+are\s+hiring\b|\bfull[- ]?time\b|\bsalary\b|\bapply\s+now\b|\bjob\s+description\b|\blooking\s+to\s+hire\b|\bposition\b|\bvacanc/i.test(
+    /\[\s*hiring\s*\]|\bwe\s+are\s+hiring\b|\bfull[- ]?time\b|\bsalary\b|\bapply\s+now\b|\bjob\s+description\b|\blooking\s+to\s+hire\b|\bvacanc/i.test(
       lower
     )
   ) {
     return false;
   }
   if (
-    /\b(agency|agencies|studio|studios|collective|firm|group|company|enterprise|inc\.?|ltd\.?|llc|gmbh|team\s+of\s+\d+|our\s+team|we\s+offer\s+full[- ]service)\b/i.test(
+    /\b(agency|agencies|studio|studios|collective|firm|company|enterprise|inc\.?|ltd\.?|llc|gmbh|team\s+of\s+\d+|our\s+team|official\s+account|news|podcast|magazine)\b/i.test(
       lower
     )
   ) {
     return false;
   }
 
-  const hasRole =
-    /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|nazra|hifz|arabic|esl|ielts|writer|copywriter|ghostwriter|editor|proofreader|translator|interpreter|virtual\s+assistant|\bva\b|wordpress|shopify|webflow|web\s+designer|ui\/ux)\b/i.test(
-      lower
-    );
-  const hasIndividualSignal =
-    /\[\s*for\s*hire\s*\]|\bfor\s+hire\b|\bi\s+am\b|\bi'm\b|\bi\s+(teach|coach|tutor|write|edit|translate|design|build|help)\b|\bavailable\b|\bfreelance\b|\bindependent\b|\bportfolio\b|\bemail\b|\bdm\b/i.test(
-      lower
-    ) || Boolean(extractDirectEmail(combined));
-
-  return hasRole && hasIndividualSignal;
+  // Require one of your target specialist niches
+  return /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|nazra|hifz|arabic|esl|ielts|english\s+tutor|math\s+tutor|science\s+tutor|writer|copywriter|ghostwriter|editor|proofreader|translator|interpreter|virtual\s+assistant|\bva\b|wordpress|shopify|webflow|web\s+designer|ui\/ux)\b/i.test(
+    lower
+  );
 }
 
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
@@ -211,7 +213,7 @@ export function inferCountryFromText(text: string, fallback = "Global / Remote")
   if (/\b(australia|sydney|melbourne|brisbane|perth|aud)\b/i.test(text)) return "Australia";
   if (/\b(pakistan|rawalpindi|islamabad|lahore|karachi|pkr)\b/i.test(text)) return "Pakistan";
   return fallback;
-}
+  }
 export function resolvePaidDemandBudget(params: {
   includePaidSearch?: boolean;
   maxSearchQueries?: number;
@@ -253,10 +255,14 @@ function getRssFeedConfigs(): FeedConfig[] {
   const supplyEnv = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SUPPLY_FEEDS).map((url, i) => ({
     name: `Supply Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "Supply" as const, defaultCountry: "Global / Remote",
   }));
+  const saasEnv = parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SAAS_FEEDS).map((url, i) => ({
+    name: `SaaS Person Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "SaaS" as const, defaultCountry: "Global / Remote",
+  }));
 
   return [
     ...demandEnv,
     ...supplyEnv,
+    ...saasEnv,
     { name: "Remotive Supply", platform: "Remotive", url: "https://remotive.com/remote-jobs/feed", leadType: "Supply", requireTitleNicheMatch: true },
     { name: "WeWorkRemotely Supply", platform: "We Work Remotely", url: "https://weworkremotely.com/remote-jobs.rss", leadType: "Supply", requireTitleNicheMatch: true },
     { name: "Jobicy Supply", platform: "Jobicy", url: "https://jobicy.com/feed/newjobs", leadType: "Supply", requireTitleNicheMatch: true },
@@ -280,89 +286,178 @@ function parseFeedEntries(xml: string) {
 }
 
 function formatIndividualSaasCard(opts: {
-  personOrRole: string;
+  personName: string;
   skill: string;
   country: string;
   contactEmail?: string;
-  contactUrl: string;
+  websiteUrl?: string;
+  profileUrl: string;
 }): string {
-  const contact = opts.contactEmail ? `Email: ${opts.contactEmail}` : `Contact: ${opts.contactUrl}`;
-  return `${opts.personOrRole} | ${opts.skill} | ${opts.country} | ${contact}`;
+  const contactParts = [
+    opts.contactEmail ? `Email: ${opts.contactEmail}` : "",
+    opts.websiteUrl && opts.websiteUrl !== opts.profileUrl ? `Web: ${opts.websiteUrl}` : "",
+    `Profile: ${opts.profileUrl}`,
+  ].filter(Boolean);
+  return `${opts.personName} | ${opts.skill} | ${opts.country} | ${contactParts.join(" • ")}`;
 }
 
-async function fetchIndividualSaasLeads(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
+async function fetchFreeSaasProfiles(): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
-  const saasFeeds = [
-    ...parseEnvFeedUrls(process.env.GOOGLE_ALERTS_SAAS_FEEDS).map((url, i) => ({
-      name: `SaaS Person Alert #${i + 1}`,
-      platform: "Google Alerts RSS",
-      url,
-      defaultCountry: "Global / Remote",
-    })),
-    {
-      name: "HN Who Wants to Be Hired RSS",
-      platform: "Hacker News",
-      url: "https://hnrss.org/newest?q=%22for+hire%22+OR+%22freelance%22+(tutor+OR+teacher+OR+coach+OR+writer+OR+translator+OR+wordpress)",
-      defaultCountry: "Global / Remote",
-    },
+  const nowIso = new Date().toISOString();
+
+  const nicheQueries = [
+    "quran teacher",
+    "arabic tutor",
+    "online tutor",
+    "math tutor",
+    "ielts tutor",
+    "life coach",
+    "career coach",
+    "freelance writer",
+    "copywriter",
+    "translator",
+    "virtual assistant",
+    "wordpress designer",
   ];
 
+  // 1. Bluesky Public Actor Search (unauthenticated, $0)
   await Promise.all(
-    saasFeeds.map(async (feed) => {
+    nicheQueries.map(async (q) => {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 10000);
-        const res = await fetch(feed.url, {
-          signal: controller.signal,
-          headers: { "User-Agent": "OpportunityHub-IndividualSaas/1.0", Accept: "application/rss+xml, application/xml, text/xml, */*" },
-        });
+        const timer = setTimeout(() => controller.abort(), 9000);
+        const res = await fetch(
+          `https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${encodeURIComponent(q)}&limit=10`,
+          { signal: controller.signal, headers: { Accept: "application/json" } }
+        );
         clearTimeout(timer);
-        if (!res.ok) return void errors.push(`${feed.name}: HTTP ${res.status}`);
+        if (!res.ok) return void errors.push(`Bluesky (${q}): HTTP ${res.status}`);
 
-        for (const item of parseFeedEntries(await res.text())) {
-          if (!isFreshGeneralLead(item.published)) continue;
-          if (!isValidSpecialistProfileLead(item.title, item.summary, item.link)) continue;
+        const data = (await res.json()) as {
+          actors?: Array<{ handle?: string; displayName?: string; description?: string; indexedAt?: string }>;
+        };
+        for (const actor of data.actors || []) {
+          const handle = (actor.handle || "").trim();
+          if (!handle) continue;
+          const profileUrl = `https://bsky.app/profile/${handle}`;
+          const personName = cleanHtmlText(actor.displayName || handle);
+          const bio = cleanHtmlText(actor.description || "");
+          if (!bio || !isValidSpecialistProfileLead(personName, bio, profileUrl)) continue;
 
-          const combined = `${item.title} ${item.summary}`;
-          const country = inferCountryFromText(combined, feed.defaultCountry);
+          const combined = `${personName} ${bio}`;
+          const country = inferCountryFromText(combined, "Global / Remote");
           const skillInfo = inferSkillDetails(combined);
-          const email = extractDirectEmail(combined);
-          const contactUrl = extractPortfolioUrl(combined, item.link);
-          const personLabel = (item.author || item.title).slice(0, 120);
-          const nowIso = new Date().toISOString();
+          const email = extractDirectEmail(bio);
+          const websiteUrl = extractPortfolioUrl(bio, profileUrl);
 
           leads.push({
-            title: `${personLabel} — ${skillInfo.primarySkill}`.slice(0, 240),
+            title: `${personName} — ${skillInfo.primarySkill}`.slice(0, 240),
             description: formatIndividualSaasCard({
-              personOrRole: personLabel,
+              personName,
               skill: skillInfo.primarySkill,
               country,
               contactEmail: email,
-              contactUrl,
+              websiteUrl,
+              profileUrl,
             }),
             lead_type: "SaaS",
             country,
             location: country,
-            source: feed.name,
-            platform: feed.platform,
-            source_url: item.link,
-            contact_url: contactUrl,
+            source: "Bluesky Specialist Search",
+            platform: "Bluesky",
+            source_url: profileUrl,
+            contact_url: websiteUrl,
             contact_email: email,
-            contact_name: item.author || personLabel,
-            name: personLabel,
+            contact_name: personName,
+            name: personName,
             skill: skillInfo.primarySkill,
             skill_needed: skillInfo.primarySkill,
             category: skillInfo.category,
             niche: skillInfo.primarySkill,
             tags: skillInfo.tags,
             status: "active",
-            published_at: item.published || nowIso,
+            published_at: actor.indexedAt || nowIso,
             created_at: nowIso,
           });
         }
       } catch (err) {
-        errors.push(`${feed.name}: ${err instanceof Error ? err.message : "Unknown error"}`);
+        errors.push(`Bluesky (${q}): ${err instanceof Error ? err.message : "Unknown error"}`);
+      }
+    })
+  );
+
+  // 2. Mastodon Public Account Search (unauthenticated, $0)
+  const mastodonQueries = ["tutor", "quran", "arabic", "coach", "writer", "translator", "virtual assistant", "wordpress"];
+  await Promise.all(
+    mastodonQueries.map(async (q) => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 9000);
+        const res = await fetch(
+          `https://mastodon.social/api/v2/search?q=${encodeURIComponent(q)}&type=accounts&limit=10`,
+          { signal: controller.signal, headers: { Accept: "application/json" } }
+        );
+        clearTimeout(timer);
+        if (!res.ok) return void errors.push(`Mastodon (${q}): HTTP ${res.status}`);
+
+        const data = (await res.json()) as {
+          accounts?: Array<{
+            username?: string;
+            display_name?: string;
+            note?: string;
+            url?: string;
+            bot?: boolean;
+            fields?: Array<{ name?: string; value?: string }>;
+          }>;
+        };
+        for (const acc of data.accounts || []) {
+          if (acc.bot) continue;
+          const profileUrl = unwrapDestinationUrl(acc.url || "");
+          if (!profileUrl || !/^https?:\/\//i.test(profileUrl)) continue;
+          const personName = cleanHtmlText(acc.display_name || acc.username || "");
+          const fieldsText = (acc.fields || []).map((f) => `${cleanHtmlText(f.name || "")}: ${cleanHtmlText(f.value || "")}`).join(" ");
+          const bio = `${cleanHtmlText(acc.note || "")} ${fieldsText}`.trim();
+          if (!personName || !bio || !isValidSpecialistProfileLead(personName, bio, profileUrl)) continue;
+
+          const combined = `${personName} ${bio}`;
+          const country = inferCountryFromText(combined, "Global / Remote");
+          const skillInfo = inferSkillDetails(combined);
+          const email = extractDirectEmail(bio);
+          const websiteUrl = extractPortfolioUrl(bio, profileUrl);
+
+          leads.push({
+            title: `${personName} — ${skillInfo.primarySkill}`.slice(0, 240),
+            description: formatIndividualSaasCard({
+              personName,
+              skill: skillInfo.primarySkill,
+              country,
+              contactEmail: email,
+              websiteUrl,
+              profileUrl,
+            }),
+            lead_type: "SaaS",
+            country,
+            location: country,
+            source: "Mastodon Specialist Search",
+            platform: "Mastodon",
+            source_url: profileUrl,
+            contact_url: websiteUrl,
+            contact_email: email,
+            contact_name: personName,
+            name: personName,
+            skill: skillInfo.primarySkill,
+            skill_needed: skillInfo.primarySkill,
+            category: skillInfo.category,
+            niche: skillInfo.primarySkill,
+            tags: skillInfo.tags,
+            status: "active",
+            published_at: nowIso,
+            created_at: nowIso,
+          });
+        }
+      } catch (err) {
+        errors.push(`Mastodon (${q}): ${err instanceof Error ? err.message : "Unknown error"}`);
       }
     })
   );
@@ -373,8 +468,8 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
 
-  const [saasResult] = await Promise.all([
-    fetchIndividualSaasLeads(),
+  const [saasProfileResult] = await Promise.all([
+    fetchFreeSaasProfiles(),
     Promise.all(
       getRssFeedConfigs().map(async (feed) => {
         try {
@@ -414,7 +509,7 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
     ),
   ]);
 
-  const allSaas = [...saasResult.leads, ...leads.filter((l) => l.lead_type === "SaaS")].slice(0, MAX_FREE_LEADS_PER_BUCKET);
+  const allSaas = [...saasProfileResult.leads, ...leads.filter((l) => l.lead_type === "SaaS")].slice(0, MAX_FREE_LEADS_PER_BUCKET);
 
   return {
     leads: [
@@ -422,7 +517,7 @@ async function fetchFreeFeeds(): Promise<{ leads: NormalizedLead[]; errors: stri
       ...leads.filter((l) => l.lead_type === "Supply").slice(0, MAX_FREE_LEADS_PER_BUCKET),
       ...allSaas,
     ],
-    errors: [...errors, ...saasResult.errors],
+    errors: [...errors, ...saasProfileResult.errors],
   };
 }
 
@@ -493,7 +588,7 @@ function selectDemandQueryBatch(allowedQueries: number, targetCountry: string, r
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-          }
+              }
 async function fetchPaidDemandSerpLeads(slots: DemandSerpSlot[]) {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -631,4 +726,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err) {
     return res.status(500).json({ error: "Unexpected fetch-leads failure", details: err instanceof Error ? err.message : "Unknown error" });
   }
-            }
+}
