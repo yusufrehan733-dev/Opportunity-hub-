@@ -1,21 +1,14 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { createClient } from "@supabase/supabase-js";
-import * as envModule from "../env";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-const envCfg =
-  (envModule as { env?: Record<string, string | undefined>; default?: Record<string, string | undefined> }).env ||
-  (envModule as { default?: Record<string, string | undefined> }).default ||
-  (envModule as Record<string, string | undefined>);
+function readEnv(key: string): string {
+  const val = process.env[key];
+  return typeof val === "string" ? val.trim() : "";
+}
 
-const SUPABASE_URL =
-  envCfg.SUPABASE_URL ||
-  envCfg.NEXT_PUBLIC_SUPABASE_URL ||
-  process.env.SUPABASE_URL ||
-  process.env.NEXT_PUBLIC_SUPABASE_URL ||
-  "";
-const SUPABASE_SERVICE_ROLE_KEY =
-  envCfg.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-const SEARLO_API_KEY = envCfg.SEARLO_API_KEY || process.env.SEARLO_API_KEY || "";
+const SUPABASE_URL = readEnv("SUPABASE_URL") || readEnv("NEXT_PUBLIC_SUPABASE_URL");
+const SUPABASE_SERVICE_ROLE_KEY = readEnv("SUPABASE_SERVICE_ROLE_KEY");
+const SEARLO_API_KEY = readEnv("SEARLO_API_KEY");
 
 // Pace 1: 100 queries/day max (~30 days on 3,000 free Searlo credits at 1 credit /search/web call)
 const SEARLO_DAILY_CAP = 100;
@@ -26,9 +19,17 @@ const DEMAND_MAX_AGE_HOURS = 72;
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { persistSession: false },
-});
+let cachedSupabase: SupabaseClient | null = null;
+
+function getSupabaseClient(): SupabaseClient | null {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null;
+  if (!cachedSupabase) {
+    cachedSupabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false },
+    });
+  }
+  return cachedSupabase;
+}
 
 export type LeadType = "Demand" | "Supply" | "SaaS";
 
@@ -224,7 +225,7 @@ export function isGoldDemandLead(
   return /\b(\d+\s*(replies|reply|comments|comment|answers|answer|responses)|replied|commented|answered|thread|discussion)\b/i.test(
     lower
   );
-  }
+    }
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -339,13 +340,13 @@ function parseEnvFeedUrls(envValue?: string): string[] {
 }
 
 function getRssFeedConfigs(): FeedConfig[] {
-  const demandEnv = parseEnvFeedUrls(envCfg.GOOGLE_ALERTS_DEMAND_FEEDS || process.env.GOOGLE_ALERTS_DEMAND_FEEDS).map((url, i) => ({
+  const demandEnv = parseEnvFeedUrls(readEnv("GOOGLE_ALERTS_DEMAND_FEEDS")).map((url, i) => ({
     name: `Demand Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "Demand" as const, defaultCountry: "Global / Remote",
   }));
-  const supplyEnv = parseEnvFeedUrls(envCfg.GOOGLE_ALERTS_SUPPLY_FEEDS || process.env.GOOGLE_ALERTS_SUPPLY_FEEDS).map((url, i) => ({
+  const supplyEnv = parseEnvFeedUrls(readEnv("GOOGLE_ALERTS_SUPPLY_FEEDS")).map((url, i) => ({
     name: `Supply Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "Supply" as const, defaultCountry: "Global / Remote",
   }));
-  const saasEnv = parseEnvFeedUrls(envCfg.GOOGLE_ALERTS_SAAS_FEEDS || process.env.GOOGLE_ALERTS_SAAS_FEEDS).map((url, i) => ({
+  const saasEnv = parseEnvFeedUrls(readEnv("GOOGLE_ALERTS_SAAS_FEEDS")).map((url, i) => ({
     name: `SaaS Person Alert #${i + 1}`, platform: "Google Alerts RSS", url, leadType: "SaaS" as const, defaultCountry: "Global / Remote",
   }));
 
@@ -542,7 +543,7 @@ async function fetchFreeSaasProfiles(targetCountry = "ALL", targetNiche = "ALL")
   );
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-      }
+}
 async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -683,7 +684,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-    }
+   }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -842,26 +843,63 @@ function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== "POST" && req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return res.status(500).json({ error: "Missing Supabase server credentials" });
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+
+  if (req.method !== "POST" && req.method !== "GET") {
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+
+  const db = getSupabaseClient();
+  if (!db) {
+    return res.status(500).json({
+      ok: false,
+      error: "Missing Supabase server credentials",
+      details: "Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables and redeploy.",
+    });
+  }
 
   try {
-    const body = typeof req.body === "object" && req.body !== null ? req.body : {};
+    const rawBody =
+      typeof req.body === "string"
+        ? (() => {
+            try {
+              return JSON.parse(req.body);
+            } catch {
+              return {};
+            }
+          })()
+        : req.body;
+    const body = typeof rawBody === "object" && rawBody !== null ? rawBody : {};
+
     const includePaidSearch = Boolean(body.includePaidSearch);
-    const maxSearchQueries = typeof body.maxSearchQueries === "number" ? body.maxSearchQueries : MAX_QUERIES_PER_CLICK;
-    const targetCountry = typeof body.targetCountry === "string" ? body.targetCountry : "ALL";
-    const targetNiche = typeof body.targetNiche === "string" ? body.targetNiche : "ALL";
+    const maxSearchQueries =
+      typeof body.maxSearchQueries === "number" && Number.isFinite(body.maxSearchQueries)
+        ? body.maxSearchQueries
+        : MAX_QUERIES_PER_CLICK;
+    const targetCountry = typeof body.targetCountry === "string" && body.targetCountry.trim() ? body.targetCountry.trim() : "ALL";
+    const targetNiche = typeof body.targetNiche === "string" && body.targetNiche.trim() ? body.targetNiche.trim() : "ALL";
 
     let lastPaidRunAt: string | null = null;
     let todayQueriesUsed = 0;
+
     if (includePaidSearch) {
-      const startOfDayIso = new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
-      const [{ data: latestPaid }, { data: todayLogs }] = await Promise.all([
-        supabase.from("leads").select("created_at").like("source", "Searlo Gold Demand%").order("created_at", { ascending: false }).limit(1).maybeSingle(),
-        supabase.from("fetch_yield_logs").select("queries_executed").gte("run_at", startOfDayIso),
-      ]);
-      lastPaidRunAt = latestPaid?.created_at || null;
-      todayQueriesUsed = (todayLogs || []).reduce((sum, r) => sum + (Number(r.queries_executed) || 0), 0);
+      try {
+        const startOfDayIso = new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
+        const [{ data: latestPaid }, { data: todayLogs }] = await Promise.all([
+          db
+            .from("leads")
+            .select("created_at")
+            .like("source", "Searlo Gold Demand%")
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+          db.from("fetch_yield_logs").select("queries_executed").gte("run_at", startOfDayIso),
+        ]);
+        lastPaidRunAt = latestPaid?.created_at || null;
+        todayQueriesUsed = (todayLogs || []).reduce((sum, r) => sum + (Number(r.queries_executed) || 0), 0);
+      } catch {
+        // Non-fatal pacing lookup fallback; continue with default 0 used today
+      }
     }
 
     const effectiveMaxQueries = Math.min(maxSearchQueries, SEARLO_DAILY_CAP);
@@ -878,22 +916,46 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       fetchFreeFeeds(targetCountry, targetNiche),
       budget.allowedQueries > 0
         ? fetchSearloDemandLeads(slots, targetCountry, targetNiche)
-        : Promise.resolve({ leads: [] as NormalizedLead[], queriesExecuted: 0, yieldReport: [] as YieldStat[], errors: [] as string[] }),
+        : Promise.resolve({
+            leads: [] as NormalizedLead[],
+            queriesExecuted: 0,
+            yieldReport: [] as YieldStat[],
+            errors: [] as string[],
+          }),
     ]);
 
     const combined = deduplicateLeads([...freeResult.leads, ...paidResult.leads]);
 
     let savedCount = 0;
     if (combined.length > 0) {
-      const { error: upsertError, data: upserted } = await supabase.from("leads").upsert(combined, { onConflict: "source_url", ignoreDuplicates: true }).select("id");
-      if (upsertError) return res.status(500).json({ error: "Supabase upsert failed", message: upsertError.message, code: upsertError.code });
+      const { error: upsertError, data: upserted } = await db
+        .from("leads")
+        .upsert(combined, { onConflict: "source_url", ignoreDuplicates: true })
+        .select("id");
+      if (upsertError) {
+        return res.status(500).json({
+          ok: false,
+          error: "Supabase upsert failed",
+          details: upsertError.message,
+          code: upsertError.code,
+        });
+      }
       savedCount = upserted?.length ?? combined.length;
     }
 
     if (paidResult.yieldReport.length > 0) {
-      await supabase.from("fetch_yield_logs").insert(
-        paidResult.yieldReport.map((y) => ({ country: y.country, niche: y.niche, queries_executed: y.queriesExecuted, leads_found: y.leadsFound }))
-      );
+      try {
+        await db.from("fetch_yield_logs").insert(
+          paidResult.yieldReport.map((y) => ({
+            country: y.country,
+            niche: y.niche,
+            queries_executed: y.queriesExecuted,
+            leads_found: y.leadsFound,
+          }))
+        );
+      } catch {
+        // Ignore yield log write errors so main JSON response still succeeds
+      }
     }
 
     return res.status(200).json({
@@ -920,6 +982,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       warnings: [...freeResult.errors, ...paidResult.errors],
     });
   } catch (err) {
-    return res.status(500).json({ error: "Unexpected fetch-leads failure", details: err instanceof Error ? err.message : "Unknown error" });
+    return res.status(500).json({
+      ok: false,
+      error: "Unexpected fetch-leads failure",
+      details: err instanceof Error ? err.message : "Unknown error",
+    });
   }
-            }
+}
