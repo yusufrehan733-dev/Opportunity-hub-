@@ -233,7 +233,7 @@ export function isGoldDemandLead(
   );
   const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
   return hasEmail || hasContactCue || hasDirectLink;
-  }
+    }
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -553,7 +553,7 @@ async function fetchFreeSaasProfiles(targetCountry = "ALL", targetNiche = "ALL")
   );
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-}
+                                         }
 async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -1033,4 +1033,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-    }
+            }
