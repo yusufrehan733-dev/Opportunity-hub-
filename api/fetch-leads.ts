@@ -225,7 +225,7 @@ export function isGoldDemandLead(
   return /\b(\d+\s*(replies|reply|comments|comment|answers|answer|responses)|replied|commented|answered|thread|discussion)\b/i.test(
     lower
   );
-   }
+}
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -543,7 +543,7 @@ async function fetchFreeSaasProfiles(targetCountry = "ALL", targetNiche = "ALL")
   );
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-    }
+      }
 async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -684,7 +684,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-   }
+                                          }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -831,16 +831,34 @@ async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "
 
 function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
   const seenUrls = new Set<string>();
+  const seenContactUrls = new Set<string>();
+  const seenTitleSource = new Set<string>();
   const seenTitles = new Set<string>();
+
   return items.filter((lead) => {
     const cleanUrl = (lead.source_url || "").trim();
     if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return false;
     lead.source_url = cleanUrl;
+
     const normalizedUrl = cleanUrl.toLowerCase().replace(/\/+$/, "");
-    const t = `${lead.lead_type}:${lead.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
-    if (seenUrls.has(normalizedUrl) || seenTitles.has(t)) return false;
+    const titleKey = `${lead.lead_type}:${lead.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
+    const titleSourceKey = `${lead.title.toLowerCase().trim()}::${(lead.source || "").toLowerCase().trim()}`;
+
+    if (seenUrls.has(normalizedUrl) || seenTitles.has(titleKey) || seenTitleSource.has(titleSourceKey)) {
+      return false;
+    }
+
+    const rawContact = (lead.contact_url || "").trim();
+    const candidateContact = /^https?:\/\//i.test(rawContact) ? rawContact : cleanUrl;
+    const normalizedContact = candidateContact.toLowerCase().replace(/\/+$/, "");
+
+    // Ensure contact_url never violates leads_contact_url_unique
+    lead.contact_url = seenContactUrls.has(normalizedContact) ? cleanUrl : candidateContact;
+
     seenUrls.add(normalizedUrl);
-    seenTitles.add(t);
+    seenContactUrls.add(lead.contact_url.toLowerCase().replace(/\/+$/, ""));
+    seenTitleSource.add(titleSourceKey);
+    seenTitles.add(titleKey);
     return true;
   });
 }
@@ -940,6 +958,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           ok: false,
           error: "Supabase upsert failed",
           details: upsertError.message,
+          hint: upsertError.hint || "",
           code: upsertError.code,
         });
       }
@@ -991,4 +1010,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-}
+        }
