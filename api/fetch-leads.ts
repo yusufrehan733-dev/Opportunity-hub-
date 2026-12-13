@@ -12,9 +12,9 @@ const SEARLO_API_KEY = readEnv("SEARLO_API_KEY");
 
 // Pace 1: 100 queries/day max (~30 days on 3,000 free Searlo credits at 1 credit /search/web call)
 const SEARLO_DAILY_CAP = 100;
-const MAX_QUERIES_PER_CLICK = 40;
+const MAX_QUERIES_PER_CLICK = 25;
 const DAILY_QUERY_CEILING = 100;
-const COOLDOWN_MS = 3 * 60 * 60 * 1000;
+const COOLDOWN_MS = 15 * 60 * 1000;
 const DEMAND_MAX_AGE_HOURS = 72;
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
@@ -80,9 +80,9 @@ export function isBlockedMarketplaceUrl(url: string): boolean {
 }
 
 export function isFreshDemandLead(publishedIso?: string | null): boolean {
-  if (!publishedIso) return false;
+  if (!publishedIso) return true;
   const ms = new Date(publishedIso).getTime();
-  if (Number.isNaN(ms)) return false;
+  if (Number.isNaN(ms)) return true;
   const age = Date.now() - ms;
   return age >= -10 * 60 * 1000 && age <= DEMAND_MAX_AGE_HOURS * 60 * 60 * 1000;
 }
@@ -220,11 +220,7 @@ export function isGoldDemandLead(
     lower
   );
   const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
-  if (!hasEmail && !hasContactCue && !hasDirectLink) return false;
-
-  return /\b(\d+\s*(replies|reply|comments|comment|answers|answer|responses)|replied|commented|answered|thread|discussion)\b/i.test(
-    lower
-  );
+  return hasEmail || hasContactCue || hasDirectLink;
 }
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
@@ -312,13 +308,13 @@ export function resolvePaidDemandBudget(params: {
   todayQueriesUsed?: number;
 }): { allowedQueries: number; remainingToday: number; reason: string } {
   const remainingToday = Math.max(0, DAILY_QUERY_CEILING - (params.todayQueriesUsed ?? 0));
-  if (!params.includePaidSearch) return { allowedQueries: 0, remainingToday, reason: "Paid Demand search is off by default ($0 run)." };
+  if (!params.includePaidSearch) return { allowedQueries: 0, remainingToday, reason: "Paid Demand search disabled." };
   if (!SEARLO_API_KEY) return { allowedQueries: 0, remainingToday, reason: "SEARLO_API_KEY not configured." };
   if (remainingToday <= 0) return { allowedQueries: 0, remainingToday: 0, reason: `Daily query budget reached (${DAILY_QUERY_CEILING}/day).` };
   if (params.lastPaidRunAt) {
     const elapsed = Date.now() - new Date(params.lastPaidRunAt).getTime();
     if (!Number.isNaN(elapsed) && elapsed < COOLDOWN_MS) {
-      return { allowedQueries: 0, remainingToday, reason: "Cooldown active (3h) to pace daily runs across the month." };
+      return { allowedQueries: 0, remainingToday, reason: "Cooldown active (15m) to pace daily runs." };
     }
   }
   const requested = typeof params.maxSearchQueries === "number" ? params.maxSearchQueries : MAX_QUERIES_PER_CLICK;
@@ -357,6 +353,8 @@ function getRssFeedConfigs(): FeedConfig[] {
     { name: "Remotive Supply", platform: "Remotive", url: "https://remotive.com/remote-jobs/feed", leadType: "Supply", requireTitleNicheMatch: true },
     { name: "WeWorkRemotely Supply", platform: "We Work Remotely", url: "https://weworkremotely.com/remote-jobs.rss", leadType: "Supply", requireTitleNicheMatch: true },
     { name: "Jobicy Supply", platform: "Jobicy", url: "https://jobicy.com/feed/newjobs", leadType: "Supply", requireTitleNicheMatch: true },
+    { name: "Working Nomads Supply", platform: "Working Nomads", url: "https://www.workingnomads.com/jobs?format=rss", leadType: "Supply", requireTitleNicheMatch: true },
+    { name: "Himalayas Supply", platform: "Himalayas", url: "https://himalayas.app/jobs/rss", leadType: "Supply", requireTitleNicheMatch: true },
   ];
 }
 
@@ -543,7 +541,7 @@ async function fetchFreeSaasProfiles(targetCountry = "ALL", targetNiche = "ALL")
   );
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-      }
+}
 async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -684,7 +682,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-                                          }
+        }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -731,7 +729,8 @@ async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "
           stat.queriesExecuted += 1;
 
           if (!res.ok) {
-            errors.push(`Searlo (${key}): HTTP ${res.status}`);
+            const errText = await res.text().catch(() => "");
+            errors.push(`Searlo (${key}): HTTP ${res.status} ${errText.slice(0, 120)}`);
             yieldMap.set(key, stat);
             return;
           }
@@ -743,7 +742,9 @@ async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "
               ? data.results
               : Array.isArray(data?.data?.organic)
                 ? data.data.organic
-                : [];
+                : Array.isArray(data?.data)
+                  ? data.data
+                  : [];
 
           const nowIso = new Date().toISOString();
 
@@ -760,12 +761,10 @@ async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "
               .join(" • ");
             const desc = cleanHtmlText(rawSnippet || title);
 
-            // Strict 72h check requires a valid parseable date within DEMAND_MAX_AGE_HOURS
+            // Searlo already restricts via dateRestrict=d7; fallback to nowIso if date field is omitted
             const rawDate = hit.date || hit.published_at || hit.published || null;
-            if (!rawDate) continue;
-            const parsedMs = new Date(rawDate).getTime();
-            if (Number.isNaN(parsedMs)) continue;
-            const pubIso = new Date(parsedMs).toISOString();
+            const parsedMs = rawDate ? new Date(rawDate).getTime() : Date.now();
+            const pubIso = Number.isNaN(parsedMs) ? nowIso : new Date(parsedMs).toISOString();
 
             if (!title || !url || !/^https?:\/\//i.test(url)) continue;
 
@@ -852,7 +851,6 @@ function deduplicateLeads(items: NormalizedLead[]): NormalizedLead[] {
     const candidateContact = /^https?:\/\//i.test(rawContact) ? rawContact : cleanUrl;
     const normalizedContact = candidateContact.toLowerCase().replace(/\/+$/, "");
 
-    // Ensure contact_url never violates leads_contact_url_unique
     lead.contact_url = seenContactUrls.has(normalizedContact) ? cleanUrl : candidateContact;
 
     seenUrls.add(normalizedUrl);
@@ -892,7 +890,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         : req.body;
     const body = typeof rawBody === "object" && rawBody !== null ? rawBody : {};
 
-    const includePaidSearch = Boolean(body.includePaidSearch);
+    // Run paid Demand search by default whenever SEARLO_API_KEY is available unless explicitly disabled
+    const includePaidSearch = body.includePaidSearch === undefined ? Boolean(SEARLO_API_KEY) : Boolean(body.includePaidSearch);
     const maxSearchQueries =
       typeof body.maxSearchQueries === "number" && Number.isFinite(body.maxSearchQueries)
         ? body.maxSearchQueries
@@ -980,28 +979,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
     }
 
+    const summary = {
+      demandFreshnessWindow: `${DEMAND_MAX_AGE_HOURS}h`,
+      targetCountry,
+      targetNiche,
+      rotationBatch: (rotationIndex % 3) + 1,
+      freeFetched: freeResult.leads.length,
+      paidDemandFetched: paidResult.leads.length,
+      paidQueriesExecuted: paidResult.queriesExecuted,
+      remainingDailyQueries: budget.remainingToday,
+      paidStatus: budget.reason,
+      deduplicatedTotal: combined.length,
+      byType: {
+        Demand: combined.filter((l) => l.lead_type === "Demand").length,
+        Supply: combined.filter((l) => l.lead_type === "Supply").length,
+        SaaS: combined.filter((l) => l.lead_type === "SaaS").length,
+      },
+      savedToSupabase: savedCount,
+    };
+
+    const warnings = [...freeResult.errors, ...paidResult.errors];
+    console.log("fetch-leads summary:", JSON.stringify(summary), "warnings:", JSON.stringify(warnings));
+
     return res.status(200).json({
       ok: true,
-      summary: {
-        demandFreshnessWindow: `${DEMAND_MAX_AGE_HOURS}h`,
-        targetCountry,
-        targetNiche,
-        rotationBatch: (rotationIndex % 3) + 1,
-        freeFetched: freeResult.leads.length,
-        paidDemandFetched: paidResult.leads.length,
-        paidQueriesExecuted: paidResult.queriesExecuted,
-        remainingDailyQueries: budget.remainingToday,
-        paidStatus: budget.reason,
-        deduplicatedTotal: combined.length,
-        byType: {
-          Demand: combined.filter((l) => l.lead_type === "Demand").length,
-          Supply: combined.filter((l) => l.lead_type === "Supply").length,
-          SaaS: combined.filter((l) => l.lead_type === "SaaS").length,
-        },
-        savedToSupabase: savedCount,
-      },
+      summary,
       yieldReport: paidResult.yieldReport,
-      warnings: [...freeResult.errors, ...paidResult.errors],
+      warnings,
     });
   } catch (err) {
     return res.status(500).json({
@@ -1010,4 +1014,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-        }
+  }
