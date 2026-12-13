@@ -15,7 +15,7 @@ const SEARLO_DAILY_CAP = 100;
 const MAX_QUERIES_PER_CLICK = 8;
 const DAILY_QUERY_CEILING = 100;
 const COOLDOWN_MS = 15 * 60 * 1000;
-const DEMAND_MAX_AGE_HOURS = 72;
+const DEMAND_MAX_AGE_HOURS = 720;
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
 
@@ -164,7 +164,7 @@ export function matchesTargetNicheTitle(title: string): boolean {
 
 export function isSellerOrAgencyPitch(title: string, description: string): boolean {
   const combined = `${title} ${description}`.toLowerCase();
-  return /\b(for\s+hire|i\s+am\s+(a|an)|i'?m\s+(a|an)|my\s+name\s+is|with\s+over\s+\d+\s+years|years['’]?\s+experience|available\s+for\s+(hire|tutoring|teaching|coaching|work|projects)|offering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)|book\s+(a|your)\s+(free\s+)?(consultation|call|session|taster)|free\s+(consultation|discovery\s+call|taster\s+session)|schedule\s+a\s+(no[- ]cost|free)\s+consultation|my\s+(services|portfolio|approach|story|book|blog|rates|packages)|our\s+(services|team|agency|programmes|programs|clients)|join\s+my\s+mailing\s+list|sign\s+up\s+(to|for)\s+(our|my)\s+newsletter|testimonials|client\s+feedback|google\s+rating|based\s+on\s+\d+\s+reviews|trading\s+name\s+of|registered\s+in\s+england|company\s+no\.?|all\s+rights\s+reserved|privacy\s+policy|cookie\s+policy|register\s+as\s+a\s+tutor|are\s+you\s+looking\s+for\s+(a|an)|looking\s+for\s+a\s+\w+\s+who\s+doesn['’]?t|i\s+help\s+(people|brands|clients|professionals)|when\s+you\s+work\s+with\s+me|want\s+to\s+work\s+with\s+me|get\s+in\s+touch\s+for\s+your\s+free|become\s+a\s+full[- ]?time\s+freelance)\b/i.test(
+  return /\b(for\s+hire|i\s+am\s+(a|an)|i'?m\s+(a|an)|my\s+name\s+is|with\s+over\s+\d+\s+years|years['’]?\s+experience|available\s+for\s+(hire|tutoring|teaching|coaching|work|projects)|offering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)|book\s+(a|your)\s+(free\s+)?(consultation|call|session|taster)|free\s+(consultation|discovery\s+call|taster\s+session)|schedule\s+a\s+(no[- ]cost|free)\s+consultation|my\s+(services|portfolio|approach|story|book|blog|rates|packages)|our\s+(services|team|agency|programmes|programs|clients)|join\s+my\s+mailing\s+list|sign\s+up\s+(to|for)\s+(our|my)\s+newsletter|testimonials|client\s+feedback|google\s+rating|based\s+on\s+\d+\s+reviews|trading\s+name\s+of|registered\s+in\s+england|company\s+no\.?|all\s+rights\s+reserved|privacy\s+policy|cookie\s+policy|register\s+as\s+a\s+tutor|are\s+you\s+looking\s+for\s+(a|an)|looking\s+for\s+a\s+\w+\s+who\s+doesn['’]?t|i\s+help\s+(people|brands|clients|professionals)|when\s+you\s+work\s+with\s+me|want\s+to\s+work\s+with\s+me|get\s+in\s+touch\s+for\s+your\s+free|become\s+a\s+full[- ]?time\s+freelance|coaching\s+hours|platforms?\s+to\s+join)\b/i.test(
     combined
   );
 }
@@ -233,7 +233,7 @@ export function isGoldDemandLead(
   );
   const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
   return hasEmail || hasContactCue || hasDirectLink;
-}
+  }
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -697,7 +697,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-      }
+            }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -811,7 +811,7 @@ async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "
           lead_type: "Demand",
           country,
           location: country,
-          source: `Searlo Gold Demand (${country} 72h)`,
+          source: `Searlo Gold Demand (${country} 30d)`,
           platform: "Searlo Web Search",
           source_url: url,
           contact_url: url,
@@ -1033,4 +1033,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-  }
+    }
