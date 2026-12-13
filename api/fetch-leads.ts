@@ -12,7 +12,7 @@ const SEARLO_API_KEY = readEnv("SEARLO_API_KEY");
 
 // Pace 1: 100 queries/day max (~30 days on 3,000 free Searlo credits at 1 credit /search/web call)
 const SEARLO_DAILY_CAP = 100;
-const MAX_QUERIES_PER_CLICK = 25;
+const MAX_QUERIES_PER_CLICK = 8;
 const DAILY_QUERY_CEILING = 100;
 const COOLDOWN_MS = 15 * 60 * 1000;
 const DEMAND_MAX_AGE_HOURS = 72;
@@ -541,7 +541,7 @@ async function fetchFreeSaasProfiles(targetCountry = "ALL", targetNiche = "ALL")
   );
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-}
+  }
 async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -682,7 +682,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-        }
+                }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -693,131 +693,136 @@ async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "
     return { leads, queriesExecuted, yieldReport: [], errors: ["SEARLO_API_KEY not configured."] };
   }
 
-  const boundedSlots = slots.slice(0, SEARLO_DAILY_CAP);
+  // Cap per-click Searlo calls to 8 and run sequentially with a brief pause to avoid free-tier HTTP 429 limits
+  const boundedSlots = slots.slice(0, Math.min(8, SEARLO_DAILY_CAP));
 
-  for (let i = 0; i < boundedSlots.length; i += 5) {
-    await Promise.all(
-      boundedSlots.slice(i, i + 5).map(async (item) => {
-        const key = `${item.countryLabel}::${item.nicheLabel}`;
-        const stat = yieldMap.get(key) || {
-          country: item.countryLabel,
-          niche: item.nicheLabel,
-          queriesExecuted: 0,
-          leadsFound: 0,
-        };
+  for (let i = 0; i < boundedSlots.length; i += 1) {
+    const item = boundedSlots[i];
+    const key = `${item.countryLabel}::${item.nicheLabel}`;
+    const stat = yieldMap.get(key) || {
+      country: item.countryLabel,
+      niche: item.nicheLabel,
+      queriesExecuted: 0,
+      leadsFound: 0,
+    };
 
-        try {
-          const params = new URLSearchParams({
-            q: item.query,
-            dateRestrict: "d7",
-          });
-          if (item.gl) params.set("gl", item.gl);
+    try {
+      // Do NOT send dateRestrict: Searlo's free lane rejects it with HTTP 400 DATE_FILTER_UNAVAILABLE
+      const params = new URLSearchParams({
+        q: `${item.query} 2026`,
+      });
+      if (item.gl) params.set("gl", item.gl);
 
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 12000);
-          const res = await fetch(`https://api.searlo.tech/api/v1/search/web?${params.toString()}`, {
-            method: "GET",
-            headers: {
-              "x-api-key": SEARLO_API_KEY,
-              Accept: "application/json",
-            },
-            signal: controller.signal,
-          });
-          clearTimeout(timer);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      const res = await fetch(`https://api.searlo.tech/api/v1/search/web?${params.toString()}`, {
+        method: "GET",
+        headers: {
+          "x-api-key": SEARLO_API_KEY,
+          Accept: "application/json",
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
 
-          queriesExecuted += 1;
-          stat.queriesExecuted += 1;
+      queriesExecuted += 1;
+      stat.queriesExecuted += 1;
 
-          if (!res.ok) {
-            const errText = await res.text().catch(() => "");
-            errors.push(`Searlo (${key}): HTTP ${res.status} ${errText.slice(0, 120)}`);
-            yieldMap.set(key, stat);
-            return;
-          }
-
-          const data = await res.json();
-          const hits = Array.isArray(data?.organic)
-            ? data.organic
-            : Array.isArray(data?.results)
-              ? data.results
-              : Array.isArray(data?.data?.organic)
-                ? data.data.organic
-                : Array.isArray(data?.data)
-                  ? data.data
-                  : [];
-
-          const nowIso = new Date().toISOString();
-
-          for (const hit of hits) {
-            const title = cleanHtmlText(hit.title || "");
-            const url = unwrapDestinationUrl(hit.link || hit.url || "");
-            const rawSnippet = [
-              hit.description || hit.snippet || "",
-              hit.comments ? `${hit.comments} comments` : "",
-              hit.replies ? `${hit.replies} replies` : "",
-              hit.answers ? `${hit.answers} answers` : "",
-            ]
-              .filter(Boolean)
-              .join(" • ");
-            const desc = cleanHtmlText(rawSnippet || title);
-
-            // Searlo already restricts via dateRestrict=d7; fallback to nowIso if date field is omitted
-            const rawDate = hit.date || hit.published_at || hit.published || null;
-            const parsedMs = rawDate ? new Date(rawDate).getTime() : Date.now();
-            const pubIso = Number.isNaN(parsedMs) ? nowIso : new Date(parsedMs).toISOString();
-
-            if (!title || !url || !/^https?:\/\//i.test(url)) continue;
-
-            const combined = `${title} ${desc}`;
-            const country = inferCountryFromText(combined, item.countryLabel);
-
-            if (!passesStrictLeadFilters({
-              leadType: "Demand",
-              title,
-              description: desc,
-              url,
-              publishedIso: pubIso,
-              country,
-              targetCountry,
-              targetNiche,
-            })) {
-              continue;
-            }
-
-            const skillInfo = inferSkillDetails(combined);
-            stat.leadsFound += 1;
-
-            leads.push({
-              title: title.slice(0, 240),
-              description: desc.slice(0, 600),
-              lead_type: "Demand",
-              country,
-              location: country,
-              source: `Searlo Gold Demand (${country} 72h)`,
-              platform: "Searlo Web Search",
-              source_url: url,
-              contact_url: url,
-              contact_email: extractDirectEmail(combined),
-              contact_name: cleanHtmlText(hit.author || ""),
-              name: cleanHtmlText(hit.author || ""),
-              skill: skillInfo.primarySkill,
-              skill_needed: skillInfo.primarySkill,
-              category: skillInfo.category,
-              niche: skillInfo.primarySkill,
-              tags: skillInfo.tags,
-              status: "active",
-              published_at: pubIso,
-              created_at: nowIso,
-            });
-          }
-
-          yieldMap.set(key, stat);
-        } catch (err) {
-          errors.push(`Searlo (${key}): ${err instanceof Error ? err.message : "Unknown error"}`);
-          yieldMap.set(key, stat);
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        errors.push(`Searlo (${key}): HTTP ${res.status} ${errText.slice(0, 120)}`);
+        yieldMap.set(key, stat);
+        if (res.status === 429) {
+          // Stop further queries in this click if Searlo's shared free-tier rate pool is throttled
+          break;
         }
-      })
-    );
+        continue;
+      }
+
+      const data = await res.json();
+      const hits = Array.isArray(data?.organic)
+        ? data.organic
+        : Array.isArray(data?.results)
+          ? data.results
+          : Array.isArray(data?.data?.organic)
+            ? data.data.organic
+            : Array.isArray(data?.data)
+              ? data.data
+              : [];
+
+      const nowIso = new Date().toISOString();
+
+      for (const hit of hits) {
+        const title = cleanHtmlText(hit.title || "");
+        const url = unwrapDestinationUrl(hit.link || hit.url || "");
+        const rawSnippet = [
+          hit.description || hit.snippet || "",
+          hit.comments ? `${hit.comments} comments` : "",
+          hit.replies ? `${hit.replies} replies` : "",
+          hit.answers ? `${hit.answers} answers` : "",
+        ]
+          .filter(Boolean)
+          .join(" • ");
+        const desc = cleanHtmlText(rawSnippet || title);
+
+        const rawDate = hit.date || hit.published_at || hit.published || null;
+        const parsedMs = rawDate ? new Date(rawDate).getTime() : Date.now();
+        const pubIso = Number.isNaN(parsedMs) ? nowIso : new Date(parsedMs).toISOString();
+
+        if (!title || !url || !/^https?:\/\//i.test(url)) continue;
+
+        const combined = `${title} ${desc}`;
+        const country = inferCountryFromText(combined, item.countryLabel);
+
+        if (!passesStrictLeadFilters({
+          leadType: "Demand",
+          title,
+          description: desc,
+          url,
+          publishedIso: pubIso,
+          country,
+          targetCountry,
+          targetNiche,
+        })) {
+          continue;
+        }
+
+        const skillInfo = inferSkillDetails(combined);
+        stat.leadsFound += 1;
+
+        leads.push({
+          title: title.slice(0, 240),
+          description: desc.slice(0, 600),
+          lead_type: "Demand",
+          country,
+          location: country,
+          source: `Searlo Gold Demand (${country} 72h)`,
+          platform: "Searlo Web Search",
+          source_url: url,
+          contact_url: url,
+          contact_email: extractDirectEmail(combined),
+          contact_name: cleanHtmlText(hit.author || ""),
+          name: cleanHtmlText(hit.author || ""),
+          skill: skillInfo.primarySkill,
+          skill_needed: skillInfo.primarySkill,
+          category: skillInfo.category,
+          niche: skillInfo.primarySkill,
+          tags: skillInfo.tags,
+          status: "active",
+          published_at: pubIso,
+          created_at: nowIso,
+        });
+      }
+
+      yieldMap.set(key, stat);
+    } catch (err) {
+      errors.push(`Searlo (${key}): ${err instanceof Error ? err.message : "Unknown error"}`);
+      yieldMap.set(key, stat);
+    }
+
+    if (i < boundedSlots.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
   }
 
   return {
@@ -890,7 +895,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         : req.body;
     const body = typeof rawBody === "object" && rawBody !== null ? rawBody : {};
 
-    // Run paid Demand search by default whenever SEARLO_API_KEY is available unless explicitly disabled
     const includePaidSearch = body.includePaidSearch === undefined ? Boolean(SEARLO_API_KEY) : Boolean(body.includePaidSearch);
     const maxSearchQueries =
       typeof body.maxSearchQueries === "number" && Number.isFinite(body.maxSearchQueries)
@@ -922,7 +926,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
     }
 
-    const effectiveMaxQueries = Math.min(maxSearchQueries, SEARLO_DAILY_CAP);
+    const effectiveMaxQueries = Math.min(maxSearchQueries, MAX_QUERIES_PER_CLICK, SEARLO_DAILY_CAP);
     const budget = resolvePaidDemandBudget({
       includePaidSearch,
       maxSearchQueries: effectiveMaxQueries,
