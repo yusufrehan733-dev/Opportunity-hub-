@@ -162,13 +162,25 @@ export function matchesTargetNicheTitle(title: string): boolean {
   );
 }
 
+export function isSellerOrAgencyPitch(title: string, description: string): boolean {
+  const combined = `${title} ${description}`.toLowerCase();
+  return /\b(for\s+hire|i\s+am\s+(a|an)|i'?m\s+(a|an)|my\s+name\s+is|with\s+over\s+\d+\s+years|years['’]?\s+experience|available\s+for\s+(hire|tutoring|teaching|coaching|work|projects)|offering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)|book\s+(a|your)\s+(free\s+)?(consultation|call|session|taster)|free\s+(consultation|discovery\s+call|taster\s+session)|schedule\s+a\s+(no[- ]cost|free)\s+consultation|my\s+(services|portfolio|approach|story|book|blog|rates|packages)|our\s+(services|team|agency|programmes|programs|clients)|join\s+my\s+mailing\s+list|sign\s+up\s+(to|for)\s+(our|my)\s+newsletter|testimonials|client\s+feedback|google\s+rating|based\s+on\s+\d+\s+reviews|trading\s+name\s+of|registered\s+in\s+england|company\s+no\.?|all\s+rights\s+reserved|privacy\s+policy|cookie\s+policy|register\s+as\s+a\s+tutor|are\s+you\s+looking\s+for\s+(a|an)|looking\s+for\s+a\s+\w+\s+who\s+doesn['’]?t|i\s+help\s+(people|brands|clients|professionals)|when\s+you\s+work\s+with\s+me|want\s+to\s+work\s+with\s+me|get\s+in\s+touch\s+for\s+your\s+free|become\s+a\s+full[- ]?time\s+freelance)\b/i.test(
+    combined
+  );
+}
+
 export function isValidDemandLead(title: string, description: string, url: string, publishedIso?: string | null): boolean {
   if (!isFreshDemandLead(publishedIso) || isArticleOrMarketplaceNoise(title, description, url)) return false;
+  if (isSellerOrAgencyPitch(title, description)) return false;
+
   const combined = `${title} ${description}`.toLowerCase();
-  if (/\[\s*for\s*hire\s*\]|\bfor\s+hire\b|\bi\s+am\s+(a|an)\b|\bavailable\s+for\s+(hire|tutoring|teaching|coaching|work|projects)\b|\boffering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)\b|\bcommission\s+only\b|\bregister\s+as\s+a\s+tutor\b/i.test(combined)) {
+  if (/\[\s*for\s*hire\s*\]|\bcommission\s+only\b|\b(agency|agencies|studio|studios|recruiter|recruiting\s+firm|staffing\s+agency)\b/i.test(combined)) {
     return false;
   }
-  return /\b(looking\s+for|need\s+(a|an|help)|hiring|seeking|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an)|tutor|teacher|coach|mentor|writer|translator|virtual\s+assistant)\b/i.test(combined);
+
+  return /\b(looking\s+for\s+(a|an|my|someone)|need\s+(a|an|help|someone)|seeking\s+(a|an)|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an)|recommendations\s+for|anyone\s+know\s+(a|an|any)|can\s+anyone\s+recommend|tutor|teacher|coach|mentor|writer|copywriter|editor|translator|virtual\s+assistant|wordpress)\b/i.test(
+    combined
+  );
 }
 
 export function isValidSpecialistProfileLead(title: string, description: string, url: string): boolean {
@@ -541,7 +553,7 @@ async function fetchFreeSaasProfiles(targetCountry = "ALL", targetNiche = "ALL")
   );
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), errors };
-  }
+}
 async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promise<{ leads: NormalizedLead[]; errors: string[] }> {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -604,6 +616,9 @@ async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promi
 const MARKETPLACE_EXCLUSIONS =
   "-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com";
 
+const BUYER_COMMUNITY_SITES =
+  "(site:reddit.com OR site:quora.com OR site:facebook.com OR site:linkedin.com/posts OR site:x.com OR site:threads.net)";
+
 interface DemandSerpSlot {
   nicheLabel: string;
   countryLabel: string;
@@ -612,40 +627,40 @@ interface DemandSerpSlot {
 }
 
 const DEMAND_SERP_POOL: DemandSerpSlot[] = [
-  { nicheLabel: "Quran & Tajweed", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Arabic & Translation", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "School & IGCSE Tutoring", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("math tutor" OR "english tutor" OR "science tutor" OR "igcse tutor") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Coaching & VA", countryLabel: "Kuwait", gl: "kw", query: `"looking for" ("life coach" OR "career coach" OR "content writer" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Tajweed", countryLabel: "Qatar", gl: "qa", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Arabic & Translation", countryLabel: "Qatar", gl: "qa", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "arabic translator" OR "translator") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Tutoring & Coaching", countryLabel: "Qatar", gl: "qa", query: `"looking for" ("math tutor" OR "english tutor" OR "life coach" OR "business coach") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Tajweed", countryLabel: "UAE", gl: "ae", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed" OR "hifz teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Arabic & Translation", countryLabel: "UAE", gl: "ae", query: `"looking for" ("arabic tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Tutoring, Coaching & VA", countryLabel: "UAE", gl: "ae", query: `"looking for" ("online tutor" OR "math tutor" OR "life coach" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Arabic", countryLabel: "Saudi Arabia", gl: "sa", query: `"looking for" ("quran tutor" OR "hifz teacher" OR "arabic tutor" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Tutoring, Writing & VA", countryLabel: "Saudi Arabia", gl: "sa", query: `"looking for" ("english tutor" OR "math tutor" OR "content writer" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Arabic", countryLabel: "Bahrain", gl: "bh", query: `"looking for" ("quran tutor" OR "arabic tutor" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Arabic", countryLabel: "Oman", gl: "om", query: `"looking for" ("quran tutor" OR "arabic tutor" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Tajweed", countryLabel: "US", gl: "us", query: `"looking for" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Academic & Homeschool Tutoring", countryLabel: "US", gl: "us", query: `"looking for" ("math tutor" OR "science tutor" OR "homeschool teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Life & Career Coaching", countryLabel: "US", gl: "us", query: `"looking for" ("life coach" OR "career coach" OR "adhd coach") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Arabic", countryLabel: "UK", gl: "gb", query: `"looking for" ("quran tutor" OR "arabic teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "GCSE & School Tutoring", countryLabel: "UK", gl: "gb", query: `"looking for" ("maths tutor" OR "english tutor" OR "gcse tutor") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Tutoring", countryLabel: "Canada", gl: "ca", query: `"looking for" ("quran tutor" OR "arabic tutor" OR "math tutor") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Translation & Legal Writing", countryLabel: "Global / Remote", query: `"looking for" ("arabic translator" OR "translator" OR "legal writer" OR "contract writer") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Content, Copy & VA", countryLabel: "Global / Remote", query: `"looking for" ("freelance writer" OR "copywriter" OR "virtual assistant" OR "wordpress developer") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Tajweed", countryLabel: "UK", gl: "gb", query: `"need a" ("quran tutor" OR "quran teacher" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Coaching & Writing", countryLabel: "UK", gl: "gb", query: `"looking for" ("life coach" OR "career coach" OR "freelance writer" OR "copywriter") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Tutoring & Coaching", countryLabel: "Canada", gl: "ca", query: `"looking for" ("english tutor" OR "french tutor" OR "life coach" OR "career coach") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Arabic", countryLabel: "US", gl: "us", query: `"need a" ("quran tutor" OR "arabic tutor" OR "tajweed teacher") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Writing, Legal & VA", countryLabel: "US", gl: "us", query: `"looking for" ("freelance writer" OR "copywriter" OR "legal writer" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "WordPress & Web", countryLabel: "US", gl: "us", query: `"looking for" ("wordpress developer" OR "wordpress designer" OR "webflow designer") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Arabic & Translation", countryLabel: "Global / Remote", query: `"need a" ("arabic translator" OR "arabic tutor" OR "urdu translator" OR "translator") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Parent Quran & Kids Request", countryLabel: "Global / Remote", query: `("my son" OR "my daughter" OR "for my kids") ("quran tutor" OR "quran teacher" OR "arabic tutor") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Coaching & Study Request", countryLabel: "Global / Remote", query: `("recommend a" OR "looking for a") ("life coach" OR "career coach" OR "business coach" OR "study coach") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Copywriter & Editor Request", countryLabel: "Global / Remote", query: `("recommend a" OR "looking for a") ("copywriter" OR "content writer" OR "editor" OR "proofreader") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "VA & WordPress Request", countryLabel: "Global / Remote", query: `("recommend a" OR "looking for a") ("virtual assistant" OR "wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "IELTS & ESL Request", countryLabel: "Global / Remote", query: `("recommend a" OR "looking for an") ("ielts tutor" OR "esl teacher" OR "english tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Tajweed", countryLabel: "Kuwait", gl: "kw", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "quran teacher" OR "tajweed") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "Kuwait", gl: "kw", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("arabic tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "School & IGCSE Tutoring", countryLabel: "Kuwait", gl: "kw", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("math tutor" OR "english tutor" OR "science tutor" OR "igcse tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & VA", countryLabel: "Kuwait", gl: "kw", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("life coach" OR "career coach" OR "content writer" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Tajweed", countryLabel: "Qatar", gl: "qa", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "quran teacher" OR "tajweed") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "Qatar", gl: "qa", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("arabic tutor" OR "arabic teacher" OR "translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring & Coaching", countryLabel: "Qatar", gl: "qa", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("math tutor" OR "english tutor" OR "life coach" OR "career coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Tajweed", countryLabel: "UAE", gl: "ae", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "quran teacher" OR "tajweed" OR "hifz") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "UAE", gl: "ae", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("arabic tutor" OR "arabic teacher" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring, Coaching & VA", countryLabel: "UAE", gl: "ae", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("online tutor" OR "math tutor" OR "life coach" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "Saudi Arabia", gl: "sa", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "hifz" OR "arabic tutor" OR "arabic translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring, Writing & VA", countryLabel: "Saudi Arabia", gl: "sa", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("english tutor" OR "math tutor" OR "content writer" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "Bahrain", gl: "bh", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "arabic tutor" OR "tajweed") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "Oman", gl: "om", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "arabic tutor" OR "tajweed") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Tajweed", countryLabel: "US", gl: "us", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "quran teacher" OR "tajweed") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Academic & Homeschool Tutoring", countryLabel: "US", gl: "us", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("math tutor" OR "science tutor" OR "homeschool teacher") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Life & Career Coaching", countryLabel: "US", gl: "us", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("life coach" OR "career coach" OR "adhd coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "UK", gl: "gb", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "arabic teacher" OR "tajweed") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "GCSE & School Tutoring", countryLabel: "UK", gl: "gb", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("maths tutor" OR "english tutor" OR "gcse tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Tutoring", countryLabel: "Canada", gl: "ca", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("quran tutor" OR "arabic tutor" OR "math tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Translation & Legal Writing", countryLabel: "Global / Remote", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("arabic translator" OR "translator" OR "legal writer" OR "contract writer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Content, Copy & VA", countryLabel: "Global / Remote", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("freelance writer" OR "copywriter" OR "virtual assistant" OR "wordpress developer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Tajweed", countryLabel: "UK", gl: "gb", query: `${BUYER_COMMUNITY_SITES} ("anyone know a" OR "recommendations for") ("quran tutor" OR "quran teacher" OR "tajweed") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & Writing", countryLabel: "UK", gl: "gb", query: `${BUYER_COMMUNITY_SITES} ("anyone know a" OR "recommendations for") ("life coach" OR "career coach" OR "freelance writer" OR "copywriter") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Tutoring & Coaching", countryLabel: "Canada", gl: "ca", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("english tutor" OR "french tutor" OR "life coach" OR "career coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Arabic", countryLabel: "US", gl: "us", query: `${BUYER_COMMUNITY_SITES} ("anyone know a" OR "recommendations for") ("quran tutor" OR "arabic tutor" OR "tajweed") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Writing, Legal & VA", countryLabel: "US", gl: "us", query: `${BUYER_COMMUNITY_SITES} ("anyone know a" OR "recommendations for") ("freelance writer" OR "copywriter" OR "legal writer" OR "virtual assistant") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "WordPress & Web", countryLabel: "US", gl: "us", query: `${BUYER_COMMUNITY_SITES} ("looking for a" OR "need a" OR "recommend a") ("wordpress developer" OR "wordpress designer" OR "webflow designer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Arabic & Translation", countryLabel: "Global / Remote", query: `${BUYER_COMMUNITY_SITES} ("anyone know a" OR "recommendations for") ("arabic translator" OR "arabic tutor" OR "urdu translator" OR "translator") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Parent Quran & Kids Request", countryLabel: "Global / Remote", query: `${BUYER_COMMUNITY_SITES} ("my son" OR "my daughter" OR "for my kids") ("quran tutor" OR "quran teacher" OR "arabic tutor") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Coaching & Study Request", countryLabel: "Global / Remote", query: `${BUYER_COMMUNITY_SITES} ("anyone know a" OR "recommendations for") ("life coach" OR "career coach" OR "business coach" OR "study coach") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Copywriter & Editor Request", countryLabel: "Global / Remote", query: `${BUYER_COMMUNITY_SITES} ("anyone know a" OR "recommendations for") ("copywriter" OR "content writer" OR "editor" OR "proofreader") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "VA & WordPress Request", countryLabel: "Global / Remote", query: `${BUYER_COMMUNITY_SITES} ("anyone know a" OR "recommendations for") ("virtual assistant" OR "wordpress developer" OR "wordpress designer") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "IELTS & ESL Request", countryLabel: "Global / Remote", query: `${BUYER_COMMUNITY_SITES} ("looking for an" OR "need an" OR "recommend an") ("ielts tutor" OR "esl teacher" OR "english tutor") ${MARKETPLACE_EXCLUSIONS}` },
 ];
 
 function selectDemandQueryBatch(
@@ -682,7 +697,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-                }
+      }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
