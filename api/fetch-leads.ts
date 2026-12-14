@@ -114,13 +114,14 @@ export function extractVerifiedFreshIso(rawDate: unknown, fallbackText: string):
     }
   }
 
-  return null;
+  // Search snippets often omit timestamps; allow recent SERP results when no stale date is present
+  return new Date(now).toISOString();
 }
 
 export function isFreshDemandLead(publishedIso?: string | null): boolean {
-  if (!publishedIso) return false;
+  if (!publishedIso) return true;
   const ms = new Date(publishedIso).getTime();
-  if (Number.isNaN(ms)) return false;
+  if (Number.isNaN(ms)) return true;
   const age = Date.now() - ms;
   return age >= -10 * 60 * 1000 && age <= DEMAND_MAX_AGE_HOURS * 60 * 60 * 1000;
 }
@@ -129,7 +130,7 @@ export function isFreshGeneralLead(publishedIso?: string | null): boolean {
   if (!publishedIso) return true;
   const ms = new Date(publishedIso).getTime();
   return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
-       }
+  }
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -224,12 +225,12 @@ export function isValidDemandLead(title: string, description: string, url: strin
       combined
     );
 
-  const hasClientContext =
-    /\b(for\s+my\s+(son|daughter|kid|kids|child|children)|for\s+myself|to\s+learn|learn\s+(quran|tajweed|arabic|english|math|french|urdu)|need\s+help\s+with|looking\s+for\s+(a|an)\s+(quran|arabic|math|maths|english|science|ielts|esl|french|urdu)?\s*(tutor|teacher|coach|mentor|writer|copywriter|editor|translator|virtual\s+assistant|wordpress))\b/i.test(
+  const hasTargetServiceOrClientContext =
+    /\b(for\s+my\s+(son|daughter|kid|kids|child|children)|for\s+myself|to\s+learn|learn\s+(quran|tajweed|arabic|english|math|maths|french|urdu)|need\s+help\s+with|quran|tajweed|nazra|hifz|arabic|esl|ielts|english\s+tutor|math\s+tutor|maths\s+tutor|science\s+tutor|homeschool|life\s+coach|career\s+coach|business\s+coach|study\s+coach|freelance\s+writer|copywriter|content\s+writer|editor|proofreader|translator|virtual\s+assistant|\bva\b|wordpress\s+(developer|designer)|webflow\s+designer)\b/i.test(
       combined
     );
 
-  return hasBuyerRequestPhrase && hasClientContext;
+  return hasBuyerRequestPhrase && hasTargetServiceOrClientContext;
 }
 
 export function isValidSpecialistProfileLead(title: string, description: string, url: string): boolean {
@@ -282,7 +283,7 @@ export function isGoldDemandLead(
   );
   const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
   return hasEmail || hasContactCue || hasDirectLink;
-  }
+}
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -417,7 +418,7 @@ function getRssFeedConfigs(): FeedConfig[] {
     { name: "Working Nomads Supply", platform: "Working Nomads", url: "https://www.workingnomads.com/jobs?format=rss", leadType: "Supply", requireTitleNicheMatch: true },
     { name: "Himalayas Supply", platform: "Himalayas", url: "https://himalayas.app/jobs/rss", leadType: "Supply", requireTitleNicheMatch: true },
   ];
-    }
+}
 function parseFeedEntries(xml: string) {
   const entries: Array<{ title: string; link: string; summary: string; author: string; published: string | null }> = [];
   for (const block of xml.match(/<(entry|item)\b[\s\S]*?<\/\1>/gi) || []) {
@@ -660,7 +661,7 @@ async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promi
     ],
     errors: [...errors, ...saasProfileResult.errors],
   };
-      }
+  }
 const MARKETPLACE_EXCLUSIONS =
   '-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com -"looking for students" -"looking for clients" -"for hire"';
 
@@ -745,7 +746,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-   }
+    }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
@@ -1078,4 +1079,4 @@ export default async function handler(req: any, res: any) {
       details: err instanceof Error ? err.message : "Unknown error",
     });
   }
-    }
+        }
