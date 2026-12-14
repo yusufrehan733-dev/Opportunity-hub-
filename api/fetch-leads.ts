@@ -129,7 +129,7 @@ export function isFreshGeneralLead(publishedIso?: string | null): boolean {
   if (!publishedIso) return true;
   const ms = new Date(publishedIso).getTime();
   return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
-  }
+       }
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -201,7 +201,7 @@ export function matchesTargetNicheTitle(title: string): boolean {
 
 export function isSellerOrAgencyPitch(title: string, description: string): boolean {
   const combined = `${title} ${description}`.toLowerCase();
-  return /\b(for\s+hire|i\s+am\s+(a|an)|i'?m\s+(a|an)|my\s+name\s+is|with\s+over\s+\d+\s+years|years['’]?\s+experience|available\s+for\s+(hire|tutoring|teaching|coaching|work|projects)|offering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)|looking\s+for\s+(new\s+)?(students|clients|learners|kids\s+to\s+teach)|taking\s+(on\s+)?new\s+(students|clients)|accepting\s+new\s+(students|clients)|enroll\s+now|admission(s)?\s+open|free\s+(trial|demo)\s+(class|lesson|session)|book\s+(a|your)\s+(free\s+)?(consultation|call|session|taster|trial|demo)|free\s+(consultation|discovery\s+call|taster\s+session)|schedule\s+a\s+(no[- ]cost|free)\s+consultation|my\s+(services|portfolio|approach|story|book|blog|rates|packages|students|clients)|our\s+(services|team|agency|academy|institute|center|centre|programmes|programs|clients|tutors|teachers)|we\s+(offer|provide|specialize|teach|help)|join\s+my\s+mailing\s+list|sign\s+up\s+(to|for)\s+(our|my)\s+newsletter|testimonials|client\s+feedback|google\s+rating|based\s+on\s+\d+\s+reviews|trading\s+name\s+of|registered\s+in\s+england|company\s+no\.?|all\s+rights\s+reserved|privacy\s+policy|cookie\s+policy|register\s+as\s+a\s+tutor|are\s+you\s+looking\s+for\s+(a|an)|looking\s+for\s+a\s+\w+\s+who\s+doesn['’]?t|i\s+help\s+(people|brands|clients|professionals)|when\s+you\s+work\s+with\s+me|want\s+to\s+work\s+with\s+me|get\s+in\s+touch\s+for\s+your\s+free|become\s+a\s+full[- ]?time\s+freelance|coaching\s+hours|platforms?\s+to\s+join)\b/i.test(
+  return /\b(for\s+hire|i\s+am\s+(a|an)|i'?m\s+(a|an)|my\s+name\s+is|with\s+over\s+\d+\s+years|years['’]?\s+experience|available\s+for\s+(hire|tutoring|teaching|coaching|work|projects)|offering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)|looking\s+for\s+(new\s+)?(students|clients|learners|kids\s+to\s+teach)|taking\s+(on\s+)?new\s+(students|clients)|accepting\s+new\s+(students|clients)|enroll\s+now|admission(s)?\s+open|free\s+(trial|demo)\s+(class|lesson|session)|book\s+(a|your)\s+(free\s+)?(consultation|call|session|taster|trial|demo)|free\s+(consultation|discovery\s+call|taster\s+session)|schedule\s+a\s+(no[- ]cost|free)\s+consultation|my\s+(services|portfolio|approach|story|book|blog|rates|packages|students|clients|classes|lessons|sessions)|our\s+(services|team|agency|academy|institute|center|centre|programmes|programs|clients|tutors|teachers)|we\s+(offer|provide|specialize|teach|help)|join\s+my\s+mailing\s+list|sign\s+up\s+(to|for)\s+(our|my)\s+newsletter|testimonials|client\s+feedback|google\s+rating|based\s+on\s+\d+\s+reviews|trading\s+name\s+of|registered\s+in\s+england|company\s+no\.?|all\s+rights\s+reserved|privacy\s+policy|cookie\s+policy|register\s+as\s+a\s+tutor|are\s+you\s+looking\s+for\s+(a|an)|looking\s+for\s+a\s+\w+\s+who\s+doesn['’]?t|i\s+help\s+(people|brands|clients|professionals)|when\s+you\s+work\s+with\s+me|want\s+to\s+work\s+with\s+me|get\s+in\s+touch\s+for\s+your\s+free|become\s+a\s+full[- ]?time\s+freelance|coaching\s+hours|platforms?\s+to\s+join|how\s+to\s+(get|find)\s+(students|clients)|teaching\s+tips|tutoring\s+tips|certif(ied|icate)\s+(quran\s+)?(teacher|tutor)|ijazah|qari|qaria|ustadh|ustadha)\b/i.test(
     combined
   );
 }
@@ -219,14 +219,17 @@ export function isValidDemandLead(title: string, description: string, url: strin
     return false;
   }
 
-  return (
-    /\b(looking\s+for\s+(a|an|my|someone)|need\s+(a|an|help|someone)|seeking\s+(a|an)|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an)|recommendations\s+for|anyone\s+know\s+(a|an|any)|can\s+anyone\s+recommend)\b/i.test(
+  const hasBuyerRequestPhrase =
+    /\b(looking\s+for\s+(a|an|my|someone)|need\s+(a|an|help|someone)|seeking\s+(a|an)|in\s+search\s+of|want\s+(a|an)|recommend\s+(a|an)|recommendations\s+for|anyone\s+know\s+(a|an|any)|can\s+anyone\s+recommend|hiring\s+(a|an)|need\s+someone\s+to)\b/i.test(
       combined
-    ) &&
-    /\b(tutor|teacher|coach|mentor|writer|copywriter|editor|translator|virtual\s+assistant|wordpress)\b/i.test(
+    );
+
+  const hasClientContext =
+    /\b(for\s+my\s+(son|daughter|kid|kids|child|children)|for\s+myself|to\s+learn|learn\s+(quran|tajweed|arabic|english|math|french|urdu)|need\s+help\s+with|looking\s+for\s+(a|an)\s+(quran|arabic|math|maths|english|science|ielts|esl|french|urdu)?\s*(tutor|teacher|coach|mentor|writer|copywriter|editor|translator|virtual\s+assistant|wordpress))\b/i.test(
       combined
-    )
-  );
+    );
+
+  return hasBuyerRequestPhrase && hasClientContext;
 }
 
 export function isValidSpecialistProfileLead(title: string, description: string, url: string): boolean {
@@ -279,7 +282,7 @@ export function isGoldDemandLead(
   );
   const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
   return hasEmail || hasContactCue || hasDirectLink;
-}
+  }
 export function inferSkillDetails(text: string): { primarySkill: string; category: string; tags: string[] } {
   const skillMap: Array<{ label: string; pattern: RegExp }> = [
     { label: "Quran & Islamic Studies", pattern: /\b(quran|tajweed|nazra|hifz|qari|qaria|islamic|ustadha)\b/i },
@@ -414,7 +417,7 @@ function getRssFeedConfigs(): FeedConfig[] {
     { name: "Working Nomads Supply", platform: "Working Nomads", url: "https://www.workingnomads.com/jobs?format=rss", leadType: "Supply", requireTitleNicheMatch: true },
     { name: "Himalayas Supply", platform: "Himalayas", url: "https://himalayas.app/jobs/rss", leadType: "Supply", requireTitleNicheMatch: true },
   ];
-  }
+    }
 function parseFeedEntries(xml: string) {
   const entries: Array<{ title: string; link: string; summary: string; author: string; published: string | null }> = [];
   for (const block of xml.match(/<(entry|item)\b[\s\S]*?<\/\1>/gi) || []) {
@@ -657,7 +660,7 @@ async function fetchFreeFeeds(targetCountry = "ALL", targetNiche = "ALL"): Promi
     ],
     errors: [...errors, ...saasProfileResult.errors],
   };
-     }
+      }
 const MARKETPLACE_EXCLUSIONS =
   '-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com -"looking for students" -"looking for clients" -"for hire"';
 
@@ -742,7 +745,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-}
+   }
 async function fetchSearloDemandLeads(slots: DemandSerpSlot[], targetCountry = "ALL", targetNiche = "ALL") {
   const leads: NormalizedLead[] = [];
   const errors: string[] = [];
