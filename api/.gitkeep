@@ -202,6 +202,7 @@ export function isValidDemandClientLead(title: string, description: string, url:
 
   const combined = `${title} ${description}`.toLowerCase();
 
+  // Filter out tutor/service-provider self-promotion, group spam & job board hiring posts
   if (
     /\b(tutors?\s+group|facebook\s+group|group\s+rules|join\s+(this\s+)?group|group\s+admin|i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant|artist|painter|lawyer)|i\s+teach\b|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services|classes)|my\s+services|book\s+a\s+session|free\s+consultation|hourly\s+rate|dm\s+me\s+for|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|marketing\s+agency|web\s+design\s+agency|hiring\s+a\s+full-?time)\b/i.test(
       combined
@@ -237,7 +238,7 @@ export function isValidSupplyJobLead(title: string, description: string, url: st
   );
 }
 
-// SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial (untouched)
+// SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial (broadened so up to 35 prospects can fill)
 export function isValidSaasTrialProspect(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -252,7 +253,7 @@ export function isValidSaasTrialProspect(title: string, description: string, url
     return false;
   }
 
-  return /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|freelancer|freelance|writer|copywriter|translator|virtual\s+assistant|\bva\b|tutoring|coaching)\b/i.test(
+  return /\b(teacher|teaching|tutor|tutoring|educator|instructor|coach|coaching|mentor|freelance|freelancer|writer|copywriter|editor|translator|translation|virtual\s+assistant|\bva\b|artist|painter|designer|developer|consultant|quran|tajweed|arabic)\b/i.test(
     combined
   );
 }
@@ -479,7 +480,7 @@ function extractSearloOrganicItems(payload: unknown): Array<Record<string, any>>
   return collected;
 }
 
-function parseRecentPublishedIso(item: Record<string, any>, fallbackIso: string): string | null {
+function parseRecentPublishedIso(item: Record<string, any>, nowIso: string): string | null {
   const rawDate =
     item?.date ||
     item?.published_at ||
@@ -506,7 +507,7 @@ function parseRecentPublishedIso(item: Record<string, any>, fallbackIso: string)
     }
 
     if (trimmed.includes("just now") || trimmed.includes("today")) {
-      return fallbackIso;
+      return nowIso;
     }
     if (trimmed.includes("yesterday")) {
       return new Date(Date.now() - 86_400_000).toISOString();
@@ -519,19 +520,21 @@ function parseRecentPublishedIso(item: Record<string, any>, fallbackIso: string)
   }
 
   const combinedText = `${item?.title || ""} ${item?.snippet || item?.description || ""}`.toLowerCase();
-  const inlineRel = combinedText.match(/\b(\d+)\s*(days?|weeks?|months?)\s*ago\b/);
+  const inlineRel = combinedText.match(/\b(\d+)\s*(minutes?|hours?|days?|weeks?|months?)\s*ago\b/);
   if (inlineRel) {
     const value = Number(inlineRel[1]);
     const unit = inlineRel[2];
     const now = Date.now();
+    if (unit.startsWith("min")) return new Date(now - value * 60_000).toISOString();
+    if (unit.startsWith("h")) return new Date(now - value * 3_600_000).toISOString();
     if (unit.startsWith("d")) return new Date(now - value * 86_400_000).toISOString();
     if (unit.startsWith("w")) return new Date(now - value * 7 * 86_400_000).toISOString();
     if (unit.startsWith("m")) return new Date(now - value * 30 * 86_400_000).toISOString();
   }
 
-  return fallbackIso;
+  return null;
 }
-// DEMAND: Searlo multi-source search for fresh non-PK/IN/BD buyer requests across subjects, languages, painting/art, law/Arabic writing & translation, and freelancers
+// DEMAND: Searlo multi-source search for non-PK/IN/BD buyer requests across subjects, languages, painting/art, law/Arabic writing & translation, and freelancers
 export async function fetchSearloDemandLeads(
   targetCountry: string,
   targetNiche: string,
@@ -554,7 +557,7 @@ export async function fetchSearloDemandLeads(
       : "";
 
   const excludeNoise =
-    '-Pakistan -India -Bangladesh -"tutor group" -"tutors group" -"dm me"';
+    '-Pakistan -India -Bangladesh -"tutor group" -"tutors group" -"dm me" -"i am a tutor" -"i teach"';
 
   const nicheTerm =
     targetNiche && targetNiche.trim().toLowerCase() !== "all"
@@ -575,7 +578,7 @@ export async function fetchSearloDemandLeads(
         `site:quora.com "looking for" OR "recommend" "${nicheTerm}" ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
-        `site:facebook.com "looking for" "${nicheTerm}" ${regionTerm} ${excludeNoise}`
+        `site:facebook.com "looking for" ("${nicheTerm}") -"tutor" -"teacher" ${regionTerm} ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
       ]
@@ -592,7 +595,7 @@ export async function fetchSearloDemandLeads(
         `site:reddit.com "looking for" OR "need a" (tutor OR arabic OR translation OR freelancer OR art) ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
-        `site:facebook.com "looking for" ("arabic teacher" OR "painting class" OR "freelancer" OR "tutor") ${regionTerm} ${excludeNoise}`
+        `site:facebook.com ("looking for" OR "need a") ("freelancer" OR "painting class" OR "translation" OR "legal") ${regionTerm} ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
       ];
@@ -659,7 +662,8 @@ export async function fetchSearloDemandLeads(
         if (seenUrls.has(link.toLowerCase())) continue;
         if (isExcludedSouthAsiaLead(`${title} ${snippet}`, link)) continue;
 
-        const publishedIso = parseRecentPublishedIso(item, nowIso) || nowIso;
+        const parsedDate = parseRecentPublishedIso(item, nowIso);
+        const publishedIso = parsedDate || nowIso;
         if (!isFreshDemandLead(publishedIso)) continue;
 
         const country = inferCountryFromText(`${title} ${snippet} ${link}`, "Global / Remote");
@@ -947,17 +951,21 @@ export async function fetchHimalayasAndJobicySupply(
   return results.slice(0, MAX_FREE_LEADS_PER_BUCKET);
 }
 
-// SAAS: Bluesky actor profiles for teachers, coaches & freelancers with contact info (untouched)
+// SAAS: Bluesky actor profiles for teachers, coaches & freelancers (expanded queries & limit=100 to reach up to 35 leads)
 export async function fetchBlueskySaasProspects(
   targetCountry: string,
   targetNiche: string,
   warnings: string[]
 ): Promise<NormalizedLead[]> {
   const actorQueries = [
-    "tutor teacher",
-    "freelance writer copywriter",
+    "tutor",
+    "teacher",
+    "freelance writer",
+    "copywriter",
     "coach mentor",
-    "freelancer virtual assistant",
+    "freelancer",
+    "translator editor",
+    "artist designer",
   ];
 
   const collected: NormalizedLead[] = [];
@@ -969,7 +977,7 @@ export async function fetchBlueskySaasProspects(
     try {
       const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
       url.searchParams.set("q", q);
-      url.searchParams.set("limit", "25");
+      url.searchParams.set("limit", "100");
 
       const res = await fetch(url.toString(), {
         headers: {
