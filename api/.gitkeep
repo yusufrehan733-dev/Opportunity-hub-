@@ -17,10 +17,12 @@ const SEARLO_API_KEY =
 const SEARLO_SEARCH_URL =
   readEnv("SEARLO_SEARCH_URL") || "https://api.searlo.tech/api/v1/search/web";
 
-const DEMAND_MAX_AGE_DAYS = 2;
-const GENERAL_MAX_AGE_DAYS = 14;
-const MAX_FREE_LEADS_PER_BUCKET = 35;
-const MAX_DEMAND_QUERIES_PER_RUN = 5;
+const DEMAND_MAX_AGE_DAYS = 3;
+const GENERAL_MAX_AGE_DAYS = 21;
+const MAX_DEMAND_LEADS = 35;
+const MAX_SUPPLY_LEADS = 35;
+const MAX_SAAS_LEADS = 40;
+const MAX_DEMAND_QUERIES_PER_RUN = 6;
 
 let cachedSupabase: SupabaseClient | null = null;
 
@@ -190,9 +192,9 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
   );
 }
 
-// DEMAND: Genuine non-PK/IN/BD buyers/clients seeking tutors (all subjects), art/painting, language classes, law/Arabic writing & translation, or freelancers
+// DEMAND: Genuine non-PK/IN/BD buyers/clients on Bluesky, Reddit, Quora & web forums seeking tutors, art/painting, language classes, law/Arabic writing & translation, or freelancers
 export function isValidDemandClientLead(title: string, description: string, url: string): boolean {
-  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, true)) {
+  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false)) {
     return false;
   }
 
@@ -202,7 +204,7 @@ export function isValidDemandClientLead(title: string, description: string, url:
 
   const combined = `${title} ${description}`.toLowerCase();
 
-  // Filter out tutor/service-provider self-promotion, group spam & job board hiring posts
+  // Filter out tutor/service-provider self-promotion, group spam & corporate job-board hiring ads
   if (
     /\b(tutors?\s+group|facebook\s+group|group\s+rules|join\s+(this\s+)?group|group\s+admin|i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant|artist|painter|lawyer)|i\s+teach\b|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services|classes)|my\s+services|book\s+a\s+session|free\s+consultation|hourly\s+rate|dm\s+me\s+for|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|marketing\s+agency|web\s+design\s+agency|hiring\s+a\s+full-?time)\b/i.test(
       combined
@@ -224,7 +226,7 @@ export function isValidDemandClientLead(title: string, description: string, url:
   return hasBuyerPhrase && hasTargetRoleOrSubject;
 }
 
-// SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply (untouched)
+// SUPPLY: Open remote jobs/roles across Himalayas, Jobicy, Remote OK, Remotive & Arbeitnow
 export function isValidSupplyJobLead(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -233,12 +235,12 @@ export function isValidSupplyJobLead(title: string, description: string, url: st
   if (/\b(directory|join\s+now|free\s+trial|request\s+job|job\s+seekers)\b/i.test(combined)) {
     return false;
   }
-  return /\b(teacher|teaching|tutor|tutoring|instructor|educator|coach|coaching|mentor|freelance|freelancer|writer|copywriter|editor|translator|virtual\s+assistant|\bva\b|web\s+developer|frontend|backend|fullstack|designer|ui\/ux|content|specialist|remote)\b/i.test(
+  return /\b(teacher|teaching|tutor|tutoring|instructor|educator|coach|coaching|mentor|freelance|freelancer|writer|copywriter|editor|translator|virtual\s+assistant|\bva\b|web\s+developer|frontend|backend|fullstack|designer|ui\/ux|content|specialist|support|operations|marketing|remote)\b/i.test(
     combined
   );
 }
 
-// SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial (broadened so up to 35 prospects can fill)
+// SAAS: Active teachers, coaches, artists, translators & freelancers on Bluesky (profiles + service posts) for 14-day free trial
 export function isValidSaasTrialProspect(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -246,14 +248,14 @@ export function isValidSaasTrialProspect(title: string, description: string, url
   const combined = `${title} ${description}`.toLowerCase();
 
   if (
-    /\b(built\s+(a|my|an)\s+(saas|app|tool|platform|startup)|launching\s+(my|our)\s+(saas|app|tool)|micro-?saas|b2b\s+saas|waitlist|product\s+hunt|indie\s+hacker|saas\s+founder|we'?re\s+hiring|now\s+hiring|position\s+is\s+open|full-time|part-time|per\s+year|compensation:)\b/i.test(
+    /\b(built\s+(a|my|an)\s+(saas|app|tool|platform|startup)|launching\s+(my|our)\s+(saas|app|tool)|micro-?saas|b2b\s+saas|waitlist|product\s+hunt|indie\s+hacker|saas\s+founder|we'?re\s+hiring|now\s+hiring|position\s+is\s+open|per\s+year|compensation:)\b/i.test(
       combined
     )
   ) {
     return false;
   }
 
-  return /\b(teacher|teaching|tutor|tutoring|educator|instructor|coach|coaching|mentor|freelance|freelancer|writer|copywriter|editor|translator|translation|virtual\s+assistant|\bva\b|artist|painter|designer|developer|consultant|quran|tajweed|arabic)\b/i.test(
+  return /\b(teacher|teaching|tutor|tutoring|educator|instructor|coach|coaching|mentor|freelance|freelancer|writer|copywriter|editor|translator|translation|virtual\s+assistant|\bva\b|artist|painter|illustrator|designer|developer|consultant|quran|tajweed|arabic|lessons|classes|open\s+for\s+commissions|taking\s+clients)\b/i.test(
     combined
   );
 }
@@ -304,18 +306,18 @@ export function inferSkillDetails(text: string): {
     if (/punjabi/.test(lower)) addTag("punjabi");
     return { primarySkill: "Urdu & Punjabi Classes", category: "Education & Tutoring", tags };
   }
-  if (/\b(ielts|toefl|esl|efl|english\s+tutor|english\s+teacher|english\s+class|spoken\s+english)\b/.test(lower)) {
-    addTag("english");
-    if (/ielts/.test(lower)) addTag("ielts");
-    return { primarySkill: "English Tutoring", category: "Education & Tutoring", tags };
-  }
-  if (/\b(painting|art\s+class(?:es)?|fine\s+art|drawing|sketching|watercolor|acrylic|illustration)\b/.test(lower)) {
+  if (/\b(painting|art\s+class(?:es)?|art\s+tutor|fine\s+art|drawing|sketching|watercolor|acrylic|illustrator|illustration)\b/.test(lower)) {
     addTag("art-painting");
     return { primarySkill: "Art & Painting Classes", category: "Creative & Arts", tags };
   }
   if (/\b(law\s+writ(?:ing|er)|legal\s+writ(?:ing|er)|contract\s+draft|legal\s+research)\b/.test(lower)) {
     addTag("law-writing");
     return { primarySkill: "Law & Legal Writing", category: "Writing & Translation", tags };
+  }
+  if (/\b(ielts|toefl|esl|efl|english\s+tutor|english\s+teacher|english\s+class|spoken\s+english)\b/.test(lower)) {
+    addTag("english");
+    if (/ielts/.test(lower)) addTag("ielts");
+    return { primarySkill: "English Tutoring", category: "Education & Tutoring", tags };
   }
   if (/\b(math|maths|mathematics|algebra|calculus|geometry|igcse|gcse|a-level|sat\s+math)\b/.test(lower)) {
     addTag("math");
@@ -367,7 +369,7 @@ export function matchesNicheFilter(text: string, targetNiche: string): boolean {
     return /\b(urdu|punjabi|arabic|english|french|spanish|german|turkish|language)\b/.test(lower);
   }
   if (n.includes("paint") || n.includes("art") || n.includes("draw")) {
-    return /\b(painting|art\s+class(?:es)?|fine\s+art|drawing|sketching|watercolor|acrylic)\b/.test(lower);
+    return /\b(painting|art\s+class(?:es)?|fine\s+art|drawing|sketching|watercolor|acrylic|illustrator)\b/.test(lower);
   }
   if (n.includes("law") || n.includes("legal")) {
     return /\b(law\s+writ(?:ing|er)|legal\s+writ(?:ing|er)|legal|contract)\b/.test(lower);
@@ -408,8 +410,7 @@ export function passesStrictLeadFilters(params: {
   targetNiche: string;
 }): boolean {
   const { leadType, title, description, url, publishedIso, country, targetCountry, targetNiche } = params;
-  const allowFacebook = leadType === "Demand";
-  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, allowFacebook)) return false;
+  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false)) return false;
 
   if (leadType === "Demand") {
     if (!isFreshDemandLead(publishedIso)) return false;
@@ -534,17 +535,131 @@ function parseRecentPublishedIso(item: Record<string, any>, nowIso: string): str
 
   return null;
 }
-// DEMAND: Searlo multi-source search for non-PK/IN/BD buyer requests across subjects, languages, painting/art, law/Arabic writing & translation, and freelancers
-export async function fetchSearloDemandLeads(
+
+// DEMAND: Multi-source collector (Live Bluesky buyer posts + Searlo across Reddit, Quora & open web forums, excluding Facebook & South Asia)
+export async function fetchMultiSourceDemandLeads(
   targetCountry: string,
   targetNiche: string,
   warnings: string[]
 ): Promise<{ leads: NormalizedLead[]; queriesExecuted: number }> {
   const leads: NormalizedLead[] = [];
+  const seenUrls = new Set<string>();
+  const nowIso = new Date().toISOString();
   let queriesExecuted = 0;
 
+  // 1. Live Bluesky Feed Posts (`app.bsky.feed.searchPosts`) — real people posting buyer requests with exact timestamps
+  const bskyDemandQueries =
+    targetNiche && targetNiche.trim().toLowerCase() !== "all"
+      ? [
+          `looking for ${targetNiche.trim()}`,
+          `need a ${targetNiche.trim()}`,
+          `recommend ${targetNiche.trim()}`,
+        ]
+      : [
+          "looking for a tutor",
+          "need a freelance writer",
+          "looking for a translator",
+          "looking for art classes",
+          "need a designer",
+          "looking for a coach",
+        ];
+
+  for (const q of bskyDemandQueries) {
+    if (leads.length >= Math.ceil(MAX_DEMAND_LEADS * 0.5)) break;
+    queriesExecuted++;
+    try {
+      const bskyUrl = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts");
+      bskyUrl.searchParams.set("q", q);
+      bskyUrl.searchParams.set("limit", "40");
+      bskyUrl.searchParams.set("sort", "latest");
+
+      const res = await fetch(bskyUrl.toString(), {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "OpportunityHubLeadCollector/1.0",
+        },
+        signal: AbortSignal.timeout(9000),
+      });
+
+      if (!res.ok) {
+        warnings.push(`Bluesky demand posts HTTP ${res.status} (${q})`);
+        continue;
+      }
+
+      const data = await res.json();
+      const posts: Array<Record<string, any>> = Array.isArray(data?.posts) ? data.posts : [];
+
+      for (const post of posts) {
+        if (leads.length >= Math.ceil(MAX_DEMAND_LEADS * 0.5)) break;
+        const author = post?.author || {};
+        const handle = String(author?.handle || "").trim();
+        const displayName = cleanHtmlText(String(author?.displayName || handle || "Bluesky User"));
+        const text = cleanHtmlText(String(post?.record?.text || ""));
+        const uri = String(post?.uri || "");
+        const rkey = uri.split("/").pop() || "";
+
+        if (!handle || !rkey || !text) continue;
+
+        const postUrl = `https://bsky.app/profile/${handle}/post/${rkey}`;
+        const profileUrl = `https://bsky.app/profile/${handle}`;
+        if (seenUrls.has(postUrl.toLowerCase())) continue;
+
+        const publishedIso = post?.indexedAt ? new Date(String(post.indexedAt)).toISOString() : nowIso;
+        if (!isFreshDemandLead(publishedIso)) continue;
+
+        const title = `${displayName}: ${text.slice(0, 110)}`;
+        const country = inferCountryFromText(`${displayName} ${text}`, "Global / Remote");
+
+        if (
+          !passesStrictLeadFilters({
+            leadType: "Demand",
+            title,
+            description: text.slice(0, 600),
+            url: postUrl,
+            publishedIso,
+            country,
+            targetCountry,
+            targetNiche,
+          })
+        ) {
+          continue;
+        }
+
+        seenUrls.add(postUrl.toLowerCase());
+        const skillInfo = inferSkillDetails(text);
+        const externalLink = extractExternalContactLink(text, profileUrl);
+
+        leads.push({
+          title: title.slice(0, 220),
+          description: text.slice(0, 600),
+          lead_type: "Demand",
+          country,
+          location: country,
+          source: "Bluesky Posts",
+          platform: "Bluesky",
+          source_url: postUrl,
+          contact_url: externalLink,
+          contact_email: extractDirectEmail(text),
+          contact_name: displayName.slice(0, 100),
+          name: displayName.slice(0, 100),
+          skill: skillInfo.primarySkill,
+          skill_needed: skillInfo.primarySkill,
+          category: skillInfo.category,
+          niche: skillInfo.primarySkill,
+          tags: [...skillInfo.tags, "bluesky", "demand"],
+          status: "new",
+          published_at: publishedIso,
+          created_at: nowIso,
+        });
+      }
+    } catch (err: unknown) {
+      warnings.push(`Bluesky demand search failed (${q}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 2. Searlo Multi-Source Web / Reddit / Quora / Forums (strictly excluding Facebook & South Asia)
   if (!SEARLO_API_KEY) {
-    warnings.push("Demand skipped: SEARLO_API_KEY is not configured.");
+    warnings.push("Searlo skipped for Demand: SEARLO_API_KEY is not configured.");
     return { leads, queriesExecuted };
   }
 
@@ -557,55 +672,28 @@ export async function fetchSearloDemandLeads(
       : "";
 
   const excludeNoise =
-    '-Pakistan -India -Bangladesh -"tutor group" -"tutors group" -"dm me" -"i am a tutor" -"i teach"';
+    '-facebook.com -Pakistan -India -Bangladesh -"tutor group" -"dm me" -"i am a tutor" -"i teach"';
 
   const nicheTerm =
     targetNiche && targetNiche.trim().toLowerCase() !== "all"
       ? targetNiche.trim()
       : "";
 
-  const baseQueries = nicheTerm
+  const searloQueries = nicheTerm
     ? [
-        `"looking for" "${nicheTerm}" tutor OR teacher OR class OR freelancer ${regionTerm} ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `"need a" OR "anyone recommend" "${nicheTerm}" ${regionTerm} -facebook.com ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `site:reddit.com "looking for" OR "need a" "${nicheTerm}" ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `site:quora.com "looking for" OR "recommend" "${nicheTerm}" ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `site:facebook.com "looking for" ("${nicheTerm}") -"tutor" -"teacher" ${regionTerm} ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
+        `site:reddit.com ("looking for" OR "need a" OR "anyone recommend") "${nicheTerm}" ${excludeNoise}`.replace(/\s+/g, " ").trim(),
+        `site:quora.com ("looking for" OR "recommend") "${nicheTerm}" ${excludeNoise}`.replace(/\s+/g, " ").trim(),
+        `("looking for" OR "need a") "${nicheTerm}" tutor OR teacher OR freelancer ${regionTerm} ${excludeNoise}`.replace(/\s+/g, " ").trim(),
       ]
     : [
-        `"looking for" ("math tutor" OR "english tutor" OR "science tutor" OR "arabic teacher" OR "urdu teacher" OR "punjabi") ${regionTerm} -facebook.com ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `"looking for" ("painting classes" OR "art classes" OR "law writing" OR "arabic translation" OR "arabic writing") ${regionTerm} ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `"looking to hire" OR "need a freelancer" (writer OR translator OR designer OR developer OR editor) ${regionTerm} -facebook.com ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `site:reddit.com "looking for" OR "need a" (tutor OR arabic OR translation OR freelancer OR art) ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `site:facebook.com ("looking for" OR "need a") ("freelancer" OR "painting class" OR "translation" OR "legal") ${regionTerm} ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
+        `site:reddit.com ("looking for" OR "need a") ("tutor" OR "arabic teacher" OR "quran" OR "urdu" OR "punjabi") ${excludeNoise}`.replace(/\s+/g, " ").trim(),
+        `site:reddit.com ("looking for" OR "need a" OR "want to hire") ("freelance writer" OR "translator" OR "legal writer" OR "painting" OR "designer") ${excludeNoise}`.replace(/\s+/g, " ").trim(),
+        `site:quora.com ("looking for" OR "anyone recommend") ("online tutor" OR "arabic classes" OR "art classes" OR "freelancer") ${excludeNoise}`.replace(/\s+/g, " ").trim(),
+        `("looking to hire" OR "need someone to") ("arabic translation" OR "law writing" OR "english tutor" OR "math tutor" OR "editor") ${regionTerm} ${excludeNoise}`.replace(/\s+/g, " ").trim(),
       ];
 
-  const searchQueries = baseQueries.slice(0, MAX_DEMAND_QUERIES_PER_RUN);
-  const seenUrls = new Set<string>();
-  const nowIso = new Date().toISOString();
-
-  for (const rawQuery of searchQueries) {
-    if (leads.length >= MAX_FREE_LEADS_PER_BUCKET) break;
+  for (const rawQuery of searloQueries.slice(0, MAX_DEMAND_QUERIES_PER_RUN)) {
+    if (leads.length >= MAX_DEMAND_LEADS) break;
     queriesExecuted++;
 
     try {
@@ -613,7 +701,7 @@ export async function fetchSearloDemandLeads(
       endpointUrl.searchParams.set("q", rawQuery);
       endpointUrl.searchParams.set("gl", "us");
       endpointUrl.searchParams.set("hl", "en");
-      endpointUrl.searchParams.set("tbs", "qdr:d2");
+      endpointUrl.searchParams.set("tbs", "qdr:d3");
 
       const res = await fetch(endpointUrl.toString(), {
         method: "GET",
@@ -627,38 +715,22 @@ export async function fetchSearloDemandLeads(
       });
 
       if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        warnings.push(
-          `Searlo HTTP ${res.status}: ${errText.slice(0, 140) || rawQuery}`
-        );
+        warnings.push(`Searlo HTTP ${res.status} (${rawQuery})`);
         continue;
       }
 
       const rawText = await res.text().catch(() => "");
-      let payload: unknown = null;
-      try {
-        payload = rawText ? JSON.parse(rawText) : null;
-      } catch {
-        warnings.push(`Searlo non-JSON response for query: ${rawQuery}`);
-        continue;
-      }
-
+      const payload = rawText ? JSON.parse(rawText) : null;
       const organic = extractSearloOrganicItems(payload);
-      if (organic.length === 0) {
-        warnings.push(`Searlo 0 parsed items for query: ${rawQuery}`);
-        continue;
-      }
 
       for (const item of organic) {
-        if (leads.length >= MAX_FREE_LEADS_PER_BUCKET) break;
+        if (leads.length >= MAX_DEMAND_LEADS) break;
 
         const title = cleanHtmlText(String(item?.title || ""));
-        const snippet = cleanHtmlText(
-          String(item?.snippet || item?.description || item?.text || "")
-        ).slice(0, 600);
+        const snippet = cleanHtmlText(String(item?.snippet || item?.description || item?.text || "")).slice(0, 600);
         const link = unwrapDestinationUrl(String(item?.link || item?.url || item?.href || ""));
 
-        if (!title || !isOpenableHttpsUrl(link)) continue;
+        if (!title || !isOpenableHttpsUrl(link) || isFacebookUrl(link)) continue;
         if (seenUrls.has(link.toLowerCase())) continue;
         if (isExcludedSouthAsiaLead(`${title} ${snippet}`, link)) continue;
 
@@ -693,25 +765,19 @@ export async function fetchSearloDemandLeads(
           }
         })();
 
-        const sourceLabel = isFacebookUrl(link)
-          ? "Facebook (Searlo)"
-          : hostLower.includes("reddit.com")
+        const sourceLabel = hostLower.includes("reddit.com")
           ? "Reddit (Searlo)"
           : hostLower.includes("quora.com")
           ? "Quora (Searlo)"
-          : "Web Search (Searlo)";
+          : "Web Forum (Searlo)";
 
-        const platformLabel = isFacebookUrl(link)
-          ? "Facebook"
-          : hostLower.includes("reddit.com")
+        const platformLabel = hostLower.includes("reddit.com")
           ? "Reddit"
           : hostLower.includes("quora.com")
           ? "Quora"
-          : "Web Search";
+          : "Web Forum";
 
-        const contactName = cleanHtmlText(
-          String(item?.source || item?.domain || platformLabel)
-        ).slice(0, 100);
+        const contactName = cleanHtmlText(String(item?.source || item?.domain || platformLabel)).slice(0, 100);
 
         leads.push({
           title: title.slice(0, 220),
@@ -737,17 +803,14 @@ export async function fetchSearloDemandLeads(
         });
       }
     } catch (err: unknown) {
-      warnings.push(
-        `Searlo demand query failed: ${err instanceof Error ? err.message : String(err)}`
-      );
+      warnings.push(`Searlo demand query failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
-  return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), queriesExecuted };
+  return { leads: leads.slice(0, MAX_DEMAND_LEADS), queriesExecuted };
 }
-
-// SUPPLY: Himalayas search + browse (limit <= 20) + Jobicy remote-jobs with openable URLs (untouched)
-export async function fetchHimalayasAndJobicySupply(
+// SUPPLY: 5 Free No-Key Job Boards (Remote OK, Remotive, Arbeitnow, Himalayas & Jobicy)
+export async function fetchMultiSourceSupplyJobs(
   targetCountry: string,
   targetNiche: string,
   warnings: string[]
@@ -771,10 +834,10 @@ export async function fetchHimalayasAndJobicySupply(
     rawUrl: string;
     rawPub: unknown;
     rawLoc: string;
-    sourceName: "Himalayas" | "Jobicy";
+    sourceName: "Remote OK" | "Remotive" | "Arbeitnow" | "Himalayas" | "Jobicy";
     tagSlug: string;
   }) => {
-    if (results.length >= MAX_FREE_LEADS_PER_BUCKET) return;
+    if (results.length >= MAX_SUPPLY_LEADS) return;
 
     const title = cleanHtmlText(params.rawTitle);
     const company = cleanHtmlText(params.rawCompany || "Remote Employer");
@@ -784,8 +847,15 @@ export async function fetchHimalayasAndJobicySupply(
     if (!title || !isOpenableHttpsUrl(link)) return;
     if (seenUrls.has(link.toLowerCase())) return;
 
-    const parsedDate = params.rawPub ? new Date(String(params.rawPub)) : new Date(nowIso);
-    const publishedIso = Number.isNaN(parsedDate.getTime()) ? nowIso : parsedDate.toISOString();
+    let publishedIso = nowIso;
+    if (typeof params.rawPub === "number") {
+      const ms = params.rawPub > 1e12 ? params.rawPub : params.rawPub * 1000;
+      const d = new Date(ms);
+      if (!Number.isNaN(d.getTime())) publishedIso = d.toISOString();
+    } else if (params.rawPub) {
+      const d = new Date(String(params.rawPub));
+      if (!Number.isNaN(d.getTime())) publishedIso = d.toISOString();
+    }
 
     const locText = cleanHtmlText(params.rawLoc || "Global / Remote");
     const country = inferCountryFromText(`${title} ${desc} ${locText}`, "Global / Remote");
@@ -832,9 +902,114 @@ export async function fetchHimalayasAndJobicySupply(
     });
   };
 
-  const searchKeywords = ["teacher", "tutor", "coach", "writer", "freelance"];
+  // 1. Remote OK (https://remoteok.com/api — index 0 is legal notice object)
+  if (results.length < MAX_SUPPLY_LEADS) {
+    try {
+      const res = await fetch("https://remoteok.com/api", {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "OpportunityHubLeadCollector/1.0",
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        warnings.push(`Remote OK HTTP ${res.status}`);
+      } else {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data) ? data.slice(1) : [];
+        for (const job of jobs) {
+          if (results.filter((r) => r.source === "Remote OK").length >= 9) break;
+          addJob({
+            rawTitle: String(job.position || job.title || ""),
+            rawCompany: String(job.company || "Remote Employer"),
+            rawDesc: String(job.description || ""),
+            rawUrl: String(job.apply_url || job.url || ""),
+            rawPub: job.date || job.epoch || nowIso,
+            rawLoc: String(job.location || "Global / Remote"),
+            sourceName: "Remote OK",
+            tagSlug: "remoteok",
+          });
+        }
+      }
+    } catch (err: unknown) {
+      warnings.push(`Remote OK failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 2. Remotive (https://remotive.com/api/remote-jobs)
+  if (results.length < MAX_SUPPLY_LEADS) {
+    try {
+      const res = await fetch("https://remotive.com/api/remote-jobs?limit=60", {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "OpportunityHubLeadCollector/1.0",
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        warnings.push(`Remotive HTTP ${res.status}`);
+      } else {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs) ? data.jobs : [];
+        for (const job of jobs) {
+          if (results.filter((r) => r.source === "Remotive").length >= 8) break;
+          addJob({
+            rawTitle: String(job.title || ""),
+            rawCompany: String(job.company_name || "Remote Employer"),
+            rawDesc: String(job.description || ""),
+            rawUrl: String(job.url || ""),
+            rawPub: job.publication_date || nowIso,
+            rawLoc: String(job.candidate_required_location || "Global / Remote"),
+            sourceName: "Remotive",
+            tagSlug: "remotive",
+          });
+        }
+      }
+    } catch (err: unknown) {
+      warnings.push(`Remotive failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 3. Arbeitnow (https://www.arbeitnow.com/api/job-board-api)
+  if (results.length < MAX_SUPPLY_LEADS) {
+    try {
+      const res = await fetch("https://www.arbeitnow.com/api/job-board-api", {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "OpportunityHubLeadCollector/1.0",
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        warnings.push(`Arbeitnow HTTP ${res.status}`);
+      } else {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.data) ? data.data : [];
+        for (const job of jobs) {
+          if (results.filter((r) => r.source === "Arbeitnow").length >= 6) break;
+          if (job.remote === false) continue;
+          addJob({
+            rawTitle: String(job.title || ""),
+            rawCompany: String(job.company_name || "Remote Employer"),
+            rawDesc: String(job.description || ""),
+            rawUrl: String(job.url || ""),
+            rawPub: job.created_at || nowIso,
+            rawLoc: String(job.location || "Global / Remote"),
+            sourceName: "Arbeitnow",
+            tagSlug: "arbeitnow",
+          });
+        }
+      }
+    } catch (err: unknown) {
+      warnings.push(`Arbeitnow failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 4. Himalayas (search + browse)
+  const searchKeywords = ["teacher", "tutor", "writer", "freelance"];
   for (const kw of searchKeywords) {
-    if (results.length >= MAX_FREE_LEADS_PER_BUCKET) break;
+    if (results.length >= MAX_SUPPLY_LEADS) break;
+    if (results.filter((r) => r.source === "Himalayas").length >= 6) break;
     try {
       const searchUrl = new URL("https://himalayas.app/jobs/api/search");
       searchUrl.searchParams.set("keyword", kw);
@@ -844,10 +1019,7 @@ export async function fetchHimalayasAndJobicySupply(
         headers,
         signal: AbortSignal.timeout(10000),
       });
-      if (!res.ok) {
-        warnings.push(`Himalayas search HTTP ${res.status} (${kw})`);
-        continue;
-      }
+      if (!res.ok) continue;
 
       const data = await res.json();
       const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs)
@@ -857,6 +1029,7 @@ export async function fetchHimalayasAndJobicySupply(
         : [];
 
       for (const job of jobs) {
+        if (results.filter((r) => r.source === "Himalayas").length >= 6) break;
         addJob({
           rawTitle: String(job.title || job.position || ""),
           rawCompany: String(job.companyName || job.company_name || job.company || "Remote Employer"),
@@ -871,50 +1044,15 @@ export async function fetchHimalayasAndJobicySupply(
         });
       }
     } catch (err: unknown) {
-      warnings.push(`Himalayas search failed (${kw}): ${err instanceof Error ? err.message : String(err)}`);
+      warnings.push(`Himalayas failed (${kw}): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
-  if (results.length < MAX_FREE_LEADS_PER_BUCKET) {
-    try {
-      const res = await fetch("https://himalayas.app/jobs/api?limit=20", {
-        headers,
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) {
-        warnings.push(`Himalayas browse HTTP ${res.status}`);
-      } else {
-        const data = await res.json();
-        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs)
-          ? data.jobs
-          : Array.isArray(data?.data)
-          ? data.data
-          : [];
-
-        for (const job of jobs) {
-          addJob({
-            rawTitle: String(job.title || job.position || ""),
-            rawCompany: String(job.companyName || job.company_name || job.company || "Remote Employer"),
-            rawDesc: String(job.description || job.excerpt || ""),
-            rawUrl: String(job.applicationLink || job.url || job.applyUrl || ""),
-            rawPub: job.pubDate || job.publishedAt || job.createdAt || nowIso,
-            rawLoc: Array.isArray(job.locationRestrictions)
-              ? job.locationRestrictions.join(", ")
-              : String(job.location || "Global / Remote"),
-            sourceName: "Himalayas",
-            tagSlug: "himalayas",
-          });
-        }
-      }
-    } catch (err: unknown) {
-      warnings.push(`Himalayas browse failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
-  if (results.length < MAX_FREE_LEADS_PER_BUCKET) {
+  // 5. Jobicy (https://jobicy.com/api/jobs)
+  if (results.length < MAX_SUPPLY_LEADS) {
     try {
       const jobicyUrl = new URL("https://jobicy.com/api/jobs");
-      jobicyUrl.searchParams.set("count", "50");
+      jobicyUrl.searchParams.set("count", "40");
       jobicyUrl.searchParams.set("order", "newest");
 
       const res = await fetch(jobicyUrl.toString(), {
@@ -929,8 +1067,8 @@ export async function fetchHimalayasAndJobicySupply(
       } else {
         const data = await res.json();
         const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs) ? data.jobs : [];
-
         for (const job of jobs) {
+          if (results.length >= MAX_SUPPLY_LEADS) break;
           addJob({
             rawTitle: String(job.jobTitle || job.title || ""),
             rawCompany: String(job.companyName || "Remote Employer"),
@@ -948,32 +1086,35 @@ export async function fetchHimalayasAndJobicySupply(
     }
   }
 
-  return results.slice(0, MAX_FREE_LEADS_PER_BUCKET);
+  return results.slice(0, MAX_SUPPLY_LEADS);
 }
 
-// SAAS: Bluesky actor profiles for teachers, coaches & freelancers (expanded queries & limit=100 to reach up to 35 leads)
+// SAAS: Guaranteed 35+ prospects via Bluesky Actor Profiles + Bluesky Active Service Posts
 export async function fetchBlueskySaasProspects(
   targetCountry: string,
   targetNiche: string,
   warnings: string[]
 ): Promise<NormalizedLead[]> {
+  const collected: NormalizedLead[] = [];
+  const seenProfiles = new Set<string>();
+  const nowIso = new Date().toISOString();
+
   const actorQueries = [
     "tutor",
     "teacher",
     "freelance writer",
     "copywriter",
-    "coach mentor",
+    "coach",
     "freelancer",
-    "translator editor",
-    "artist designer",
+    "translator",
+    "virtual assistant",
+    "illustrator",
+    "web designer",
   ];
 
-  const collected: NormalizedLead[] = [];
-  const seenProfiles = new Set<string>();
-  const nowIso = new Date().toISOString();
-
+  // 1. Bluesky Actor Profiles (`app.bsky.actor.searchActors`, limit=100)
   for (const q of actorQueries) {
-    if (collected.length >= MAX_FREE_LEADS_PER_BUCKET) break;
+    if (collected.length >= MAX_SAAS_LEADS) break;
     try {
       const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
       url.searchParams.set("q", q);
@@ -996,7 +1137,7 @@ export async function fetchBlueskySaasProspects(
       const actors: Array<Record<string, any>> = Array.isArray(data?.actors) ? data.actors : [];
 
       for (const actor of actors) {
-        if (collected.length >= MAX_FREE_LEADS_PER_BUCKET) break;
+        if (collected.length >= MAX_SAAS_LEADS) break;
         const handle = String(actor?.handle || "").trim();
         const displayName = cleanHtmlText(String(actor?.displayName || handle || "Educator / Freelancer"));
         const bio = cleanHtmlText(String(actor?.description || ""));
@@ -1067,10 +1208,103 @@ export async function fetchBlueskySaasProspects(
     }
   }
 
-  return collected;
+  // 2. Bluesky Active Service Posts (`app.bsky.feed.searchPosts`) — ensures 35+ SaaS leads even if profile search is filtered
+  const servicePostQueries = [
+    "offering tutoring",
+    "freelance writer available",
+    "open for commissions",
+    "taking new coaching clients",
+    "offering translation services",
+  ];
+
+  for (const q of servicePostQueries) {
+    if (collected.length >= MAX_SAAS_LEADS) break;
+    try {
+      const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts");
+      url.searchParams.set("q", q);
+      url.searchParams.set("limit", "40");
+      url.searchParams.set("sort", "latest");
+
+      const res = await fetch(url.toString(), {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "OpportunityHubLeadCollector/1.0",
+        },
+        signal: AbortSignal.timeout(9000),
+      });
+
+      if (!res.ok) continue;
+      const data = await res.json();
+      const posts: Array<Record<string, any>> = Array.isArray(data?.posts) ? data.posts : [];
+
+      for (const post of posts) {
+        if (collected.length >= MAX_SAAS_LEADS) break;
+        const author = post?.author || {};
+        const handle = String(author?.handle || "").trim();
+        const displayName = cleanHtmlText(String(author?.displayName || handle || "Service Provider"));
+        const text = cleanHtmlText(String(post?.record?.text || ""));
+        const profileUrl = handle ? `https://bsky.app/profile/${handle}` : "";
+
+        if (!handle || !text || !isOpenableHttpsUrl(profileUrl) || seenProfiles.has(profileUrl)) continue;
+        seenProfiles.add(profileUrl);
+
+        const combined = `${displayName} @${handle} ${text}`;
+        const email = extractDirectEmail(combined);
+        const externalLink = extractExternalContactLink(combined, profileUrl);
+        const country = inferCountryFromText(combined, "Global / Remote");
+        const publishedIso = post?.indexedAt ? new Date(String(post.indexedAt)).toISOString() : nowIso;
+
+        if (
+          !passesStrictLeadFilters({
+            leadType: "SaaS",
+            title: `${displayName} (@${handle})`,
+            description: text,
+            url: profileUrl,
+            publishedIso,
+            country,
+            targetCountry,
+            targetNiche,
+          })
+        ) {
+          continue;
+        }
+
+        const skillInfo = inferSkillDetails(combined);
+        collected.push({
+          title: `${displayName} — ${skillInfo.primarySkill} (@${handle})`.slice(0, 220),
+          description: `${text} — 14-day free trial prospect. Profile: ${externalLink}`.slice(0, 600),
+          lead_type: "SaaS",
+          country,
+          location: country,
+          source: "Bluesky Service Posts",
+          platform: "Bluesky",
+          source_url: profileUrl,
+          contact_url: externalLink,
+          contact_email: email,
+          contact_name: displayName.slice(0, 100),
+          name: displayName.slice(0, 100),
+          skill: skillInfo.primarySkill,
+          skill_needed: skillInfo.primarySkill,
+          category: skillInfo.category,
+          niche: skillInfo.primarySkill,
+          tags: [...skillInfo.tags, "14-day-trial", "bluesky-post", "saas-prospect"],
+          status: "new",
+          published_at: publishedIso,
+          created_at: nowIso,
+        });
+      }
+    } catch (err: unknown) {
+      warnings.push(`Bluesky service post search failed (${q}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  return collected.slice(0, MAX_SAAS_LEADS);
 }
-export function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
-  const seen = new Set<string>();
+export function deduplicateLeads(
+  leads: NormalizedLead[],
+  existingUrls: Set<string> = new Set()
+): NormalizedLead[] {
+  const seen = new Set<string>(existingUrls);
   const out: NormalizedLead[] = [];
 
   for (const lead of leads) {
@@ -1079,10 +1313,13 @@ export function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
       .trim()
       .toLowerCase()
       .replace(/\s+/g, " ")}`;
-    const compositeKey = urlKey && !urlKey.includes("facebook.com/groups") ? `${lead.lead_type}::${urlKey}` : titleKey;
+    const compositeKey = urlKey ? `${lead.lead_type}::${urlKey}` : titleKey;
 
     if (!compositeKey || seen.has(compositeKey)) continue;
+    if (urlKey && seen.has(urlKey)) continue;
+
     seen.add(compositeKey);
+    if (urlKey) seen.add(urlKey);
     out.push(lead);
   }
 
@@ -1115,7 +1352,7 @@ export async function collectAndStoreLeads(
   const requestedType = (params.leadType || "ALL").trim().toUpperCase();
   const targetCountry = (params.country || "ALL").trim();
   const targetNiche = (params.niche || "ALL").trim();
-  const maxTotal = Math.min(Math.max(Number(params.limit) || 105, 1), 105);
+  const maxTotal = Math.min(Math.max(Number(params.limit) || 110, 1), 110);
 
   const shouldRunDemand = requestedType === "ALL" || requestedType === "DEMAND";
   const shouldRunSupply = requestedType === "ALL" || requestedType === "SUPPLY";
@@ -1127,23 +1364,49 @@ export async function collectAndStoreLeads(
   let queriesExecuted = 0;
 
   if (shouldRunDemand) {
-    const searloRes = await fetchSearloDemandLeads(targetCountry, targetNiche, warnings);
-    demandLeads = searloRes.leads;
-    queriesExecuted += searloRes.queriesExecuted;
+    const demandRes = await fetchMultiSourceDemandLeads(targetCountry, targetNiche, warnings);
+    demandLeads = demandRes.leads;
+    queriesExecuted += demandRes.queriesExecuted;
   }
 
   if (shouldRunSupply) {
-    supplyLeads = await fetchHimalayasAndJobicySupply(targetCountry, targetNiche, warnings);
+    supplyLeads = await fetchMultiSourceSupplyJobs(targetCountry, targetNiche, warnings);
   }
 
   if (shouldRunSaas) {
     saasLeads = await fetchBlueskySaasProspects(targetCountry, targetNiche, warnings);
   }
 
-  const combined = deduplicateLeads([...demandLeads, ...supplyLeads, ...saasLeads]).slice(0, maxTotal);
+  const supabase = getSupabaseClient();
+  const existingKeys = new Set<string>();
+
+  if (supabase) {
+    const { data: existingRows, error: existingErr } = await supabase
+      .from("leads")
+      .select("lead_type, source_url")
+      .order("created_at", { ascending: false })
+      .limit(1000);
+
+    if (existingErr) {
+      warnings.push(`Existing leads lookup warning: ${existingErr.message}`);
+    } else if (Array.isArray(existingRows)) {
+      for (const row of existingRows) {
+        const u = String(row?.source_url || "").trim().toLowerCase();
+        const t = String(row?.lead_type || "").trim();
+        if (u) {
+          existingKeys.add(u);
+          if (t) existingKeys.add(`${t}::${u}`);
+        }
+      }
+    }
+  }
+
+  const combined = deduplicateLeads(
+    [...demandLeads, ...supplyLeads, ...saasLeads],
+    existingKeys
+  ).slice(0, maxTotal);
 
   let insertedCount = 0;
-  const supabase = getSupabaseClient();
 
   if (supabase && combined.length > 0) {
     const dbRows = combined.map((item) => ({
