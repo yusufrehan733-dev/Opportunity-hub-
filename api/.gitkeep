@@ -20,8 +20,8 @@ const SEARLO_SEARCH_URL =
 const DEMAND_MAX_AGE_DAYS = 7;
 const GENERAL_MAX_AGE_DAYS = 21;
 const MAX_DEMAND_LEADS = 35;
-const MAX_SUPPLY_LEADS = 35;
-const MAX_SAAS_LEADS = 40;
+const MAX_SUPPLY_LEADS = 500;
+const MAX_SAAS_LEADS = 120;
 const MAX_DEMAND_SEARLO_QUERIES = 6;
 
 let cachedSupabase: SupabaseClient | null = null;
@@ -69,21 +69,98 @@ export interface NormalizedLead {
   published_at: string;
   created_at: string;
 }
-const BLOCKED_DOMAINS = [
-  "freelancer.com", "freelancer.in", "upwork.com", "fiverr.com", "peopleperhour.com",
-  "guru.com", "truelancer.com", "workana.com", "99designs.com", "bark.com",
-  "thumbtack.com", "teacheron.com", "superprof.com", "preply.com", "wyzant.com",
-  "urbanpro.com", "care.com", "mytutor.co.uk", "firsttutors.com", "italki.com",
-  "indeed.com", "glassdoor.com", "linkedin.com/jobs",
-  "pinterest.com", "tiktok.com", "instagram.com", "mzadqatar.com",
-];
-
-const FACEBOOK_HOSTS = ["facebook.com", "fb.com", "m.facebook.com", "web.facebook.com"];
-
-export function isFacebookUrl(url: string): boolean {
+export function isOpenableHttpsUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  if (
+    /^(javascript|data|vbscript|mailto|tel|blob|about|chrome|file|intent):/i.test(trimmed) ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("/")
+  ) {
+    return false;
+  }
   try {
-    const host = new URL(url).hostname.toLowerCase();
-    return FACEBOOK_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === "localhost" || host === "127.0.0.1" || host.endsWith(".local")) {
+      return false;
+    }
+    if (!host.includes(".") && host !== "localhost") return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isBlockedMarketplaceUrl(rawUrl: string, allowSocialForumPosts = false): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    const marketplaceDomains = [
+      "upwork.com",
+      "fiverr.com",
+      "freelancer.com",
+      "peopleperhour.com",
+      "guru.com",
+      "toptal.com",
+      "teacheron.com",
+      "superprof.com",
+      "preply.com",
+      "wyzant.com",
+      "bark.com",
+      "thumbtack.com",
+      "italki.com",
+      "linkedin.com",
+      "indeed.com",
+      "glassdoor.com",
+      "monster.com",
+      "ziprecruiter.com",
+      "bayt.com",
+      "gulftalent.com",
+      "naukrigulf.com",
+      "rozee.pk",
+      "mustakbil.com",
+      "olx.com.pk",
+      "daraz.pk",
+      "amazon.com",
+    ];
+    if (marketplaceDomains.some((d) => host === d || host.endsWith(`.${d}`))) {
+      return true;
+    }
+    if (!allowSocialForumPosts) {
+      const blockedSocialHosts = [
+        "facebook.com",
+        "fb.com",
+        "instagram.com",
+        "tiktok.com",
+        "youtube.com",
+        "youtu.be",
+        "x.com",
+        "twitter.com",
+        "pinterest.com",
+      ];
+      if (blockedSocialHosts.some((d) => host === d || host.endsWith(`.${d}`))) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function isFacebookUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      host === "facebook.com" ||
+      host.endsWith(".facebook.com") ||
+      host === "fb.com" ||
+      host.endsWith(".fb.com") ||
+      host === "m.facebook.com" ||
+      host === "mbasic.facebook.com"
+    );
   } catch {
     return false;
   }
@@ -91,56 +168,35 @@ export function isFacebookUrl(url: string): boolean {
 
 export function isExcludedSouthAsiaLead(text: string, url = ""): boolean {
   const combined = `${text} ${url}`.toLowerCase();
-  return (
-    /\b(pakistan|pakistani|karachi|lahore|islamabad|rawalpindi|faisalabad|multan|peshawar|quetta|sialkot|gujranwala|bahawalpur|sargodha|abbottabad|mardan|hyderabad\s+sindh|punjab\s+pakistan|sindh|kpk|balochistan)\b/.test(
+  if (
+    /\b(pakistan|pakistani|karachi|lahore|islamabad|rawalpindi|faisalabad|multan|peshawar|quetta|sialkot|gujranwala|india|indian|delhi|new delhi|mumbai|bengaluru|bangalore|chennai|hyderabad|kolkata|pune|ahmedabad|jaipur|bangladesh|bangladeshi|dhaka|chittagong|sylhet|nepal|nepali|kathmandu|sri lanka|colombo|afghanistan|kabul)\b/.test(
       combined
-    ) ||
-    /\b(india|indian|new\s+delhi|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|kolkata|pune|ahmedabad|jaipur|lucknow|kanpur|nagpur|indore|bhopal|patna|surat|kochi|noida|gurgaon|gurugram|chandigarh|kerala|tamil\s+nadu|maharashtra|uttar\s+pradesh|west\s+bengal)\b/.test(
-      combined
-    ) ||
-    /\b(bangladesh|bangladeshi|dhaka|chittagong|chattogram|sylhet|khulna|rajshahi|barisal|rangpur|gazipur|narayanganj|comilla)\b/.test(
-      combined
-    ) ||
-    /(?:\+92|\+91|\+880)\b/.test(combined) ||
-    /\b(pkr|inr|bdt|rs\.?\s*\d|taka)\b/.test(combined) ||
-    /\/(pk|in|bd)\b/i.test(url)
-  );
-}
-
-export function isOpenableHttpsUrl(rawUrl: string): boolean {
-  if (!rawUrl) return false;
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-    if (!parsed.hostname || !parsed.hostname.includes(".")) return false;
+    )
+  ) {
     return true;
-  } catch {
-    return false;
   }
-}
-
-export function isBlockedMarketplaceUrl(url: string, allowFacebook = false): boolean {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.toLowerCase();
-    const full = `${host}${parsed.pathname.toLowerCase()}`;
-    if (!allowFacebook && isFacebookUrl(url)) return true;
-    return BLOCKED_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`) || full.startsWith(d));
-  } catch {
-    return false;
+  if (/\.(pk|in|bd|np|lk)\b/.test(combined)) {
+    return true;
   }
+  return false;
 }
 
 export function isFreshDemandLead(publishedIso?: string | null): boolean {
-  if (!publishedIso) return false;
-  const ms = new Date(publishedIso).getTime();
-  return !Number.isNaN(ms) && Date.now() - ms <= DEMAND_MAX_AGE_DAYS * 86400000;
+  if (!publishedIso) return true;
+  const ms = Date.parse(publishedIso);
+  if (Number.isNaN(ms)) return true;
+  const ageDays = (Date.now() - ms) / (1000 * 60 * 60 * 24);
+  if (ageDays < -1) return false;
+  return ageDays <= DEMAND_MAX_AGE_DAYS;
 }
 
 export function isFreshGeneralLead(publishedIso?: string | null): boolean {
   if (!publishedIso) return true;
-  const ms = new Date(publishedIso).getTime();
-  return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
+  const ms = Date.parse(publishedIso);
+  if (Number.isNaN(ms)) return true;
+  const ageDays = (Date.now() - ms) / (1000 * 60 * 60 * 24);
+  if (ageDays < -1) return false;
+  return ageDays <= GENERAL_MAX_AGE_DAYS;
 }
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
@@ -451,8 +507,8 @@ export async function fetchMultiSourceDemandLeads(
   _targetNiche: string,
   warnings: string[]
 ): Promise<{ leads: NormalizedLead[]; queriesExecuted: number }> {
-  // Temporarily held while SaaS leads are fixed first and Supply stays untouched.
-  warnings.push("Demand collector paused while SaaS leads are being verified.");
+  // Temporarily held while SaaS and Supply leads are verified first.
+  warnings.push("Demand collector paused while SaaS and Supply leads are being verified.");
   return { leads: [], queriesExecuted: 0 };
 }
 export async function fetchMultiSourceSupplyJobs(
@@ -460,13 +516,9 @@ export async function fetchMultiSourceSupplyJobs(
   targetNiche: string,
   warnings: string[]
 ): Promise<NormalizedLead[]> {
-  const buckets: Record<string, NormalizedLead[]> = {
-    "Remote OK": [],
-    Remotive: [],
-    Arbeitnow: [],
-    Himalayas: [],
-    Jobicy: [],
-  };
+  const MAX_SUPPLY_RUNTIME_MS = 18_000;
+  const startedAt = Date.now();
+  const collected: NormalizedLead[] = [];
   const seenUrls = new Set<string>();
   const nowIso = new Date().toISOString();
 
@@ -478,7 +530,7 @@ export async function fetchMultiSourceSupplyJobs(
     headers.Authorization = `Bearer ${HIMALAYAS_API_KEY}`;
   }
 
-  const addToBucket = (params: {
+  const addSupplyLead = (params: {
     rawTitle: string;
     rawCompany: string;
     rawDesc: string;
@@ -487,10 +539,8 @@ export async function fetchMultiSourceSupplyJobs(
     rawLoc: string;
     sourceName: "Remote OK" | "Remotive" | "Arbeitnow" | "Himalayas" | "Jobicy";
     tagSlug: string;
-    quota: number;
   }) => {
-    const bucket = buckets[params.sourceName];
-    if (!bucket || bucket.length >= params.quota) return;
+    if (collected.length >= MAX_SUPPLY_LEADS) return;
 
     const title = cleanHtmlText(params.rawTitle);
     const company = cleanHtmlText(params.rawCompany || "Remote Employer");
@@ -531,7 +581,7 @@ export async function fetchMultiSourceSupplyJobs(
     seenUrls.add(link.toLowerCase());
     const skillInfo = inferSkillDetails(`${title} ${desc}`);
 
-    bucket.push({
+    collected.push({
       title: `${title} — ${company}`.slice(0, 220),
       description: desc || title,
       lead_type: "Supply",
@@ -555,174 +605,161 @@ export async function fetchMultiSourceSupplyJobs(
     });
   };
 
-  try {
-    const res = await fetch("https://remoteok.com/api", { headers, signal: AbortSignal.timeout(10000) });
-    if (res.ok) {
-      const data = await res.json();
-      const jobs: Array<Record<string, unknown>> = Array.isArray(data) ? shuffleArray(data.slice(1)) : [];
-      for (const job of jobs) {
-        if (buckets["Remote OK"].length >= 8) break;
-        addToBucket({
-          rawTitle: String(job.position || job.title || ""),
-          rawCompany: String(job.company || "Remote Employer"),
-          rawDesc: String(job.description || ""),
-          rawUrl: String(job.apply_url || job.url || ""),
-          rawPub: job.date || job.epoch || nowIso,
-          rawLoc: String(job.location || "Global / Remote"),
-          sourceName: "Remote OK",
-          tagSlug: "remoteok",
-          quota: 8,
-        });
-      }
-    } else {
-      warnings.push(`Remote OK HTTP ${res.status}`);
-    }
-  } catch (err: unknown) {
-    warnings.push(`Remote OK failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  try {
-    const res = await fetch("https://remotive.com/api/remote-jobs?limit=60", { headers, signal: AbortSignal.timeout(10000) });
-    if (res.ok) {
-      const data = await res.json();
-      const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs) ? shuffleArray(data.jobs) : [];
-      for (const job of jobs) {
-        if (buckets.Remotive.length >= 8) break;
-        addToBucket({
-          rawTitle: String(job.title || ""),
-          rawCompany: String(job.company_name || "Remote Employer"),
-          rawDesc: String(job.description || ""),
-          rawUrl: String(job.url || ""),
-          rawPub: job.publication_date || nowIso,
-          rawLoc: String(job.candidate_required_location || "Global / Remote"),
-          sourceName: "Remotive",
-          tagSlug: "remotive",
-          quota: 8,
-        });
-      }
-    } else {
-      warnings.push(`Remotive HTTP ${res.status}`);
-    }
-  } catch (err: unknown) {
-    warnings.push(`Remotive failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  try {
-    const res = await fetch("https://www.arbeitnow.com/api/job-board-api", { headers, signal: AbortSignal.timeout(10000) });
-    if (res.ok) {
-      const data = await res.json();
-      const jobs: Array<Record<string, unknown>> = Array.isArray(data?.data) ? shuffleArray(data.data) : [];
-      for (const job of jobs) {
-        if (buckets.Arbeitnow.length >= 7) break;
-        if (job.remote === false) continue;
-        addToBucket({
-          rawTitle: String(job.title || ""),
-          rawCompany: String(job.company_name || "Remote Employer"),
-          rawDesc: String(job.description || ""),
-          rawUrl: String(job.url || ""),
-          rawPub: job.created_at || nowIso,
-          rawLoc: String(job.location || "Global / Remote"),
-          sourceName: "Arbeitnow",
-          tagSlug: "arbeitnow",
-          quota: 7,
-        });
-      }
-    } else {
-      warnings.push(`Arbeitnow HTTP ${res.status}`);
-    }
-  } catch (err: unknown) {
-    warnings.push(`Arbeitnow failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  for (const kw of shuffleArray(["teacher", "tutor", "writer", "freelance", "coach", "designer"])) {
-    if (buckets.Himalayas.length >= 6) break;
+  if (Date.now() - startedAt < MAX_SUPPLY_RUNTIME_MS) {
     try {
-      const searchUrl = new URL("https://himalayas.app/jobs/api/search");
-      searchUrl.searchParams.set("keyword", kw);
-      searchUrl.searchParams.set("limit", "20");
-
-      const res = await fetch(searchUrl.toString(), { headers, signal: AbortSignal.timeout(10000) });
-      if (!res.ok) continue;
-
-      const data = await res.json();
-      const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs)
-        ? shuffleArray(data.jobs)
-        : Array.isArray(data?.data)
-        ? shuffleArray(data.data)
-        : [];
-
-      for (const job of jobs) {
-        if (buckets.Himalayas.length >= 6) break;
-        addToBucket({
-          rawTitle: String(job.title || job.position || ""),
-          rawCompany: String(job.companyName || job.company_name || job.company || "Remote Employer"),
-          rawDesc: String(job.description || job.excerpt || ""),
-          rawUrl: String(job.applicationLink || job.url || job.applyUrl || ""),
-          rawPub: job.pubDate || job.publishedAt || job.createdAt || nowIso,
-          rawLoc: Array.isArray(job.locationRestrictions)
-            ? job.locationRestrictions.join(", ")
-            : String(job.location || "Global / Remote"),
-          sourceName: "Himalayas",
-          tagSlug: "himalayas",
-          quota: 6,
-        });
+      const res = await fetch("https://remoteok.com/api", { headers, signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data) ? shuffleArray(data.slice(1)) : [];
+        for (const job of jobs) {
+          if (collected.length >= MAX_SUPPLY_LEADS || Date.now() - startedAt > MAX_SUPPLY_RUNTIME_MS) break;
+          addSupplyLead({
+            rawTitle: String(job.position || job.title || ""),
+            rawCompany: String(job.company || "Remote Employer"),
+            rawDesc: String(job.description || ""),
+            rawUrl: String(job.apply_url || job.url || ""),
+            rawPub: job.date || job.epoch || nowIso,
+            rawLoc: String(job.location || "Global / Remote"),
+            sourceName: "Remote OK",
+            tagSlug: "remoteok",
+          });
+        }
+      } else {
+        warnings.push(`Remote OK HTTP ${res.status}`);
       }
     } catch (err: unknown) {
-      warnings.push(`Himalayas failed (${kw}): ${err instanceof Error ? err.message : String(err)}`);
+      warnings.push(`Remote OK failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
-  try {
-    const jobicyUrl = new URL("https://jobicy.com/api/jobs");
-    jobicyUrl.searchParams.set("count", "50");
-    jobicyUrl.searchParams.set("order", "newest");
-
-    const res = await fetch(jobicyUrl.toString(), { headers, signal: AbortSignal.timeout(10000) });
-    if (res.ok) {
-      const data = await res.json();
-      const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs) ? shuffleArray(data.jobs) : [];
-      for (const job of jobs) {
-        if (buckets.Jobicy.length >= 6) break;
-        addToBucket({
-          rawTitle: String(job.jobTitle || job.title || ""),
-          rawCompany: String(job.companyName || "Remote Employer"),
-          rawDesc: String(job.jobExcerpt || job.jobDescription || ""),
-          rawUrl: String(job.url || job.applicationLink || ""),
-          rawPub: job.pubDate || nowIso,
-          rawLoc: String(job.jobGeo || "Global / Remote"),
-          sourceName: "Jobicy",
-          tagSlug: "jobicy",
-          quota: 6,
-        });
+  if (Date.now() - startedAt < MAX_SUPPLY_RUNTIME_MS) {
+    try {
+      const res = await fetch("https://remotive.com/api/remote-jobs?limit=120", { headers, signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs) ? shuffleArray(data.jobs) : [];
+        for (const job of jobs) {
+          if (collected.length >= MAX_SUPPLY_LEADS || Date.now() - startedAt > MAX_SUPPLY_RUNTIME_MS) break;
+          addSupplyLead({
+            rawTitle: String(job.title || ""),
+            rawCompany: String(job.company_name || "Remote Employer"),
+            rawDesc: String(job.description || ""),
+            rawUrl: String(job.url || ""),
+            rawPub: job.publication_date || nowIso,
+            rawLoc: String(job.candidate_required_location || "Global / Remote"),
+            sourceName: "Remotive",
+            tagSlug: "remotive",
+          });
+        }
+      } else {
+        warnings.push(`Remotive HTTP ${res.status}`);
       }
-    } else {
-      warnings.push(`Jobicy HTTP ${res.status}`);
+    } catch (err: unknown) {
+      warnings.push(`Remotive failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-  } catch (err: unknown) {
-    warnings.push(`Jobicy failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const combined = [
-    ...buckets["Remote OK"],
-    ...buckets.Remotive,
-    ...buckets.Arbeitnow,
-    ...buckets.Himalayas,
-    ...buckets.Jobicy,
-  ];
+  if (Date.now() - startedAt < MAX_SUPPLY_RUNTIME_MS) {
+    try {
+      const res = await fetch("https://www.arbeitnow.com/api/job-board-api", { headers, signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.data) ? shuffleArray(data.data) : [];
+        for (const job of jobs) {
+          if (collected.length >= MAX_SUPPLY_LEADS || Date.now() - startedAt > MAX_SUPPLY_RUNTIME_MS) break;
+          if (job.remote === false) continue;
+          addSupplyLead({
+            rawTitle: String(job.title || ""),
+            rawCompany: String(job.company_name || "Remote Employer"),
+            rawDesc: String(job.description || ""),
+            rawUrl: String(job.url || ""),
+            rawPub: job.created_at || nowIso,
+            rawLoc: String(job.location || "Global / Remote"),
+            sourceName: "Arbeitnow",
+            tagSlug: "arbeitnow",
+          });
+        }
+      } else {
+        warnings.push(`Arbeitnow HTTP ${res.status}`);
+      }
+    } catch (err: unknown) {
+      warnings.push(`Arbeitnow failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
-  if (combined.length < MAX_SUPPLY_LEADS) {
-    const extraPool = shuffleArray(Object.values(buckets).flat());
-    const existingInCombined = new Set(combined.map((l) => l.source_url.toLowerCase()));
-    for (const item of extraPool) {
-      if (combined.length >= MAX_SUPPLY_LEADS) break;
-      if (!existingInCombined.has(item.source_url.toLowerCase())) {
-        existingInCombined.add(item.source_url.toLowerCase());
-        combined.push(item);
+  for (const kw of shuffleArray(["teacher", "tutor", "writer", "freelance", "coach", "designer", "developer", "assistant"])) {
+    if (collected.length >= MAX_SUPPLY_LEADS || Date.now() - startedAt > MAX_SUPPLY_RUNTIME_MS) break;
+    for (let page = 1; page <= 2; page++) {
+      if (collected.length >= MAX_SUPPLY_LEADS || Date.now() - startedAt > MAX_SUPPLY_RUNTIME_MS) break;
+      try {
+        const searchUrl = new URL("https://himalayas.app/jobs/api/search");
+        searchUrl.searchParams.set("q", kw);
+        searchUrl.searchParams.set("page", String(page));
+
+        const res = await fetch(searchUrl.toString(), { headers, signal: AbortSignal.timeout(7000) });
+        if (!res.ok) break;
+
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs)
+          ? data.jobs
+          : Array.isArray(data?.data)
+          ? data.data
+          : [];
+        if (jobs.length === 0) break;
+
+        for (const job of jobs) {
+          if (collected.length >= MAX_SUPPLY_LEADS || Date.now() - startedAt > MAX_SUPPLY_RUNTIME_MS) break;
+          addSupplyLead({
+            rawTitle: String(job.title || job.position || ""),
+            rawCompany: String(job.companyName || job.company_name || job.company || "Remote Employer"),
+            rawDesc: String(job.description || job.excerpt || ""),
+            rawUrl: String(job.applicationLink || job.url || job.applyUrl || ""),
+            rawPub: job.pubDate || job.publishedAt || job.createdAt || nowIso,
+            rawLoc: Array.isArray(job.locationRestrictions)
+              ? job.locationRestrictions.join(", ")
+              : String(job.location || "Global / Remote"),
+            sourceName: "Himalayas",
+            tagSlug: "himalayas",
+          });
+        }
+      } catch (err: unknown) {
+        warnings.push(`Himalayas failed (${kw}, page ${page}): ${err instanceof Error ? err.message : String(err)}`);
+        break;
       }
     }
   }
 
-  return shuffleArray(combined).slice(0, MAX_SUPPLY_LEADS);
+  if (Date.now() - startedAt < MAX_SUPPLY_RUNTIME_MS) {
+    try {
+      const jobicyUrl = new URL("https://jobicy.com/api/jobs");
+      jobicyUrl.searchParams.set("count", "100");
+
+      const res = await fetch(jobicyUrl.toString(), { headers, signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs) ? shuffleArray(data.jobs) : [];
+        for (const job of jobs) {
+          if (collected.length >= MAX_SUPPLY_LEADS || Date.now() - startedAt > MAX_SUPPLY_RUNTIME_MS) break;
+          addSupplyLead({
+            rawTitle: String(job.jobTitle || job.title || ""),
+            rawCompany: String(job.companyName || "Remote Employer"),
+            rawDesc: String(job.jobExcerpt || job.jobDescription || ""),
+            rawUrl: String(job.url || job.applicationLink || ""),
+            rawPub: job.pubDate || nowIso,
+            rawLoc: String(job.jobGeo || "Global / Remote"),
+            sourceName: "Jobicy",
+            tagSlug: "jobicy",
+          });
+        }
+      } else {
+        warnings.push(`Jobicy HTTP ${res.status}`);
+      }
+    } catch (err: unknown) {
+      warnings.push(`Jobicy failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  return shuffleArray(collected).slice(0, MAX_SUPPLY_LEADS);
 }
 
 export async function fetchBlueskySaasProspects(
@@ -730,6 +767,8 @@ export async function fetchBlueskySaasProspects(
   targetNiche: string,
   warnings: string[]
 ): Promise<NormalizedLead[]> {
+  const MAX_SAAS_RUNTIME_MS = 18_000;
+  const startedAt = Date.now();
   const pool: NormalizedLead[] = [];
   const seenProfiles = new Set<string>();
   const nowIso = new Date().toISOString();
@@ -753,14 +792,29 @@ export async function fetchBlueskySaasProspects(
     "author",
     "therapist",
     "trainer",
+    "ghostwriter",
+    "proofreader",
   ]);
 
+  const saasRoleRegex =
+    /\b(teacher|teaching|tutor|tutoring|educator|instructor|coach|coaching|mentor|mentorship|freelance|freelancer|writer|writing|copywriter|copywriting|ghostwriter|proofread\w*|editor|editing|translator|translation|virtual\s+assistant|\bva\b|artist|painter|illustrator|designer|design|developer|dev|consultant|consulting|quran|tajweed|arabic|lessons|classes|open\s+for\s+commissions|taking\s+clients|author|poet|journalist|podcaster|therapist|counselor|trainer|photographer|animator|musician|voice\s+actor)\b/i;
+
+  const saasExclusionRegex =
+    /\b(built\s+(a|my|an)\s+(saas|app|tool|platform|startup)|launching\s+(my|our)\s+(saas|app|tool)|micro-?saas|b2b\s+saas|waitlist|product\s+hunt|indie\s+hacker|saas\s+founder|we'?re\s+hiring|now\s+hiring|position\s+is\s+open|per\s+year|compensation:)\b/i;
+
   for (const q of actorQueries) {
-    if (pool.length >= MAX_SAAS_LEADS * 2) break;
+    if (pool.length >= MAX_SAAS_LEADS) break;
+    if (Date.now() - startedAt > MAX_SAAS_RUNTIME_MS) {
+      warnings.push(`Bluesky SaaS collector stopped at ${pool.length} leads due to runtime budget.`);
+      break;
+    }
+
     let cursor: string | undefined = undefined;
 
     for (let page = 0; page < 3; page++) {
-      if (pool.length >= MAX_SAAS_LEADS * 2) break;
+      if (pool.length >= MAX_SAAS_LEADS) break;
+      if (Date.now() - startedAt > MAX_SAAS_RUNTIME_MS) break;
+
       try {
         const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
         url.searchParams.set("q", q);
@@ -769,7 +823,7 @@ export async function fetchBlueskySaasProspects(
 
         const res = await fetch(url.toString(), {
           headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
-          signal: AbortSignal.timeout(9000),
+          signal: AbortSignal.timeout(5000),
         });
 
         if (!res.ok) {
@@ -783,40 +837,44 @@ export async function fetchBlueskySaasProspects(
         if (actors.length === 0) break;
 
         for (const actor of actors) {
+          if (pool.length >= MAX_SAAS_LEADS) break;
+
           const handle = String(actor?.handle || "").trim();
           const displayName = cleanHtmlText(String(actor?.displayName || handle || "Educator / Freelancer"));
           const bio = cleanHtmlText(String(actor?.description || ""));
           const profileUrl = handle ? `https://bsky.app/profile/${handle}` : "";
 
-          if (!handle || !isOpenableHttpsUrl(profileUrl) || seenProfiles.has(profileUrl.toLowerCase())) continue;
-          seenProfiles.add(profileUrl.toLowerCase());
+          if (!handle || !isOpenableHttpsUrl(profileUrl) || isBlockedMarketplaceUrl(profileUrl, false)) continue;
+          if (seenProfiles.has(profileUrl.toLowerCase())) continue;
 
           const combinedProfile = `${displayName} @${handle} ${bio}`;
-          const email = extractDirectEmail(combinedProfile);
-          const handleOrPhone = extractContactPhoneOrHandle(combinedProfile);
-          const externalLink = extractExternalContactLink(combinedProfile, "");
+          if (saasExclusionRegex.test(combinedProfile)) continue;
+          if (!saasRoleRegex.test(`${combinedProfile} ${q}`)) continue;
 
           const country = inferCountryFromText(combinedProfile, "Global / Remote");
-          const pubRaw = actor?.indexedAt || nowIso;
-          const publishedIso = new Date(String(pubRaw)).toISOString();
+          const cFilter = (targetCountry || "").trim().toLowerCase();
+          if (cFilter && cFilter !== "all") {
+            const leadCountryLower = country.toLowerCase();
+            if (cFilter === "gulf" || cFilter === "gcc") {
+              const gulfLower = new Set(["kuwait", "uae", "saudi arabia", "qatar", "bahrain", "oman"]);
+              if (!gulfLower.has(leadCountryLower) && leadCountryLower !== "global / remote") continue;
+            } else if (leadCountryLower !== cFilter && leadCountryLower !== "global / remote") {
+              continue;
+            }
+          }
 
-          if (
-            !passesStrictLeadFilters({
-              leadType: "SaaS",
-              title: `${displayName} (@${handle})`,
-              description: bio || combinedProfile,
-              url: profileUrl,
-              publishedIso,
-              country,
-              targetCountry,
-              targetNiche,
-            })
-          ) {
+          if (!matchesNicheFilter(`${combinedProfile} ${q}`, targetNiche)) {
             continue;
           }
 
-          const skillInfo = inferSkillDetails(combinedProfile);
+          seenProfiles.add(profileUrl.toLowerCase());
+
+          const email = extractDirectEmail(combinedProfile);
+          const handleOrPhone = extractContactPhoneOrHandle(combinedProfile);
+          const externalLink = extractExternalContactLink(combinedProfile, "");
+          const skillInfo = inferSkillDetails(`${combinedProfile} ${q}`);
           const bestContactUrl = externalLink || profileUrl;
+
           const contactSummary = [
             email ? `Email: ${email}` : "",
             handleOrPhone ? `Handle/Phone: ${handleOrPhone}` : "",
@@ -824,6 +882,10 @@ export async function fetchBlueskySaasProspects(
           ]
             .filter(Boolean)
             .join(" | ");
+
+          const pubRaw = actor?.indexedAt || nowIso;
+          const parsedPub = new Date(String(pubRaw));
+          const publishedIso = Number.isNaN(parsedPub.getTime()) ? nowIso : parsedPub.toISOString();
 
           pool.push({
             title: `${displayName} — ${skillInfo.primarySkill} (@${handle})`.slice(0, 220),
@@ -913,7 +975,11 @@ export async function collectAndStoreLeads(
   const requestedType = (params.leadType || "ALL").trim().toUpperCase();
   const targetCountry = (params.country || "ALL").trim();
   const targetNiche = (params.niche || "ALL").trim();
-  const maxTotal = Math.min(Math.max(Number(params.limit) || 110, 1), 110);
+  const maxCombinedCeiling = MAX_SUPPLY_LEADS + MAX_SAAS_LEADS;
+  const maxTotal = Math.min(
+    Math.max(Number(params.limit) || maxCombinedCeiling, 1),
+    maxCombinedCeiling
+  );
 
   const shouldRunDemand = requestedType === "ALL" || requestedType === "DEMAND";
   const shouldRunSupply = requestedType === "ALL" || requestedType === "SUPPLY";
