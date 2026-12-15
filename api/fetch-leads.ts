@@ -10,7 +10,6 @@ const SUPABASE_URL = readEnv("SUPABASE_URL") || readEnv("NEXT_PUBLIC_SUPABASE_UR
 const SUPABASE_SERVICE_ROLE_KEY = readEnv("SUPABASE_SERVICE_ROLE_KEY");
 const HIMALAYAS_API_KEY = readEnv("HIMALAYAS_API_KEY");
 
-const DEMAND_MAX_AGE_HOURS = 72;
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
 
@@ -61,6 +60,18 @@ const BLOCKED_DOMAINS = [
   "mzadqatar.com",
 ];
 
+export function isOpenableHttpsUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (!parsed.hostname || !parsed.hostname.includes(".")) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isBlockedMarketplaceUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -78,13 +89,6 @@ export function isFreshGeneralLead(publishedIso?: string | null): boolean {
   return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
 }
 
-export function isFreshDemandLead(publishedIso?: string | null): boolean {
-  if (!publishedIso) return false;
-  const ms = new Date(publishedIso).getTime();
-  if (Number.isNaN(ms)) return false;
-  const age = Date.now() - ms;
-  return age >= -15 * 60 * 1000 && age <= DEMAND_MAX_AGE_HOURS * 60 * 60 * 1000;
-}
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -126,33 +130,29 @@ export function extractContactPhoneOrHandle(text: string): string {
   return handleMatch ? handleMatch[0].trim() : "";
 }
 
-export function extractPortfolioUrl(text: string, fallback: string): string {
+export function extractExternalContactLink(text: string, fallback: string): string {
   const urls = text.match(/https?:\/\/[^\s<>"')]+/gi) || [];
   for (const raw of urls) {
     const cleaned = unwrapDestinationUrl(raw);
-    if (
-      cleaned &&
-      !cleaned.includes("reddit.com") &&
-      !cleaned.includes("redd.it") &&
-      !isBlockedMarketplaceUrl(cleaned)
-    ) {
+    if (isOpenableHttpsUrl(cleaned) && !isBlockedMarketplaceUrl(cleaned)) {
       return cleaned;
     }
   }
   return fallback;
 }
-
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
-  if (!url || isBlockedMarketplaceUrl(url)) return true;
+  if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return true;
   const combined = `${title} ${description}`.toLowerCase();
   return /\b(how\s+to|step-by-step|ultimate\s+guide|beginner'?s\s+guide|top\s+\d+|best\s+\d+|\d+\s+ways\s+to|new\s+york\s+times|forbes|medium\.com|dev\.to|substack|wikipedia|youtube\.com|youtu\.be|place\s+a\s+bid|submit\s+a\s+proposal|upwork|fiverr|freelancer\.com|teacheron|superprof|preply|wyzant|bark\.com|thumbtack|italki|request\s+job|job\s+seekers|driver\s+available)\b/i.test(
     combined
   );
 }
 
-// SUPPLY: Open jobs/opportunities where teachers, freelancers, and coaches can apply
+// SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply (must have an openable URL)
 export function isValidSupplyJobLead(title: string, description: string, url: string): boolean {
-  if (!title || !url || isArticleOrMarketplaceNoise(title, description, url)) return false;
+  if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
+    return false;
+  }
   const combined = `${title} ${description}`.toLowerCase();
   if (/\b(directory|join\s+now|free\s+trial|request\s+job|job\s+seekers)\b/i.test(combined)) {
     return false;
@@ -162,9 +162,12 @@ export function isValidSupplyJobLead(title: string, description: string, url: st
   );
 }
 
-// SAAS: Teachers, coaches & freelancers worldwide who can take the 14-day free trial (NOT SaaS builders or job posts)
+// SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial
+// Excludes SaaS software builders/founders and formal company hiring posts
 export function isValidSaasTrialProspect(title: string, description: string, url: string): boolean {
-  if (!title || !url || isArticleOrMarketplaceNoise(title, description, url)) return false;
+  if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
+    return false;
+  }
   const combined = `${title} ${description}`.toLowerCase();
 
   if (
@@ -178,7 +181,8 @@ export function isValidSaasTrialProspect(title: string, description: string, url
   return /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|freelancer|freelance|writer|copywriter|translator|virtual\s+assistant|\bva\b|tutoring|coaching)\b/i.test(
     combined
   );
-    }
+}
+
 export function inferCountryFromText(text: string, fallback = "Global / Remote"): string {
   const lower = text.toLowerCase();
   if (/\b(kuwait|kuwaiti|salmiya|hawally|jahra|farwaniya|mangaf|fahaheel)\b|\+965\b/.test(lower)) return "Kuwait";
@@ -265,9 +269,9 @@ export function passesStrictLeadFilters(params: {
   targetNiche: string;
 }): boolean {
   const { leadType, title, description, url, publishedIso, country, targetCountry, targetNiche } = params;
-  if (!title || !url || isBlockedMarketplaceUrl(url)) return false;
+  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return false;
 
-  // Demand is paused in Phase 1
+  // Demand stays paused until Supply and SaaS are verified
   if (leadType === "Demand") {
     return false;
   } else if (leadType === "Supply") {
@@ -297,7 +301,6 @@ export function passesStrictLeadFilters(params: {
 
   return true;
 }
-
 export async function fetchHimalayasAndJobicySupply(
   targetCountry: string,
   targetNiche: string,
@@ -333,7 +336,10 @@ export async function fetchHimalayasAndJobicySupply(
         const title = cleanHtmlText(String(job.title || job.position || ""));
         const company = cleanHtmlText(String(job.companyName || job.company_name || job.company || "Remote Employer"));
         const desc = cleanHtmlText(String(job.description || job.excerpt || title)).slice(0, 600);
-        const link = unwrapDestinationUrl(String(job.applicationLink || job.url || job.applyUrl || ""));
+        const rawUrl = String(job.applicationLink || job.url || job.applyUrl || "");
+        const link = unwrapDestinationUrl(rawUrl);
+        if (!isOpenableHttpsUrl(link)) continue;
+
         const pubRaw = job.pubDate || job.publishedAt || job.createdAt || nowIso;
         const publishedIso = new Date(String(pubRaw)).toISOString();
         const locText = Array.isArray(job.locationRestrictions)
@@ -404,7 +410,10 @@ export async function fetchHimalayasAndJobicySupply(
         const title = cleanHtmlText(String(job.jobTitle || job.title || ""));
         const company = cleanHtmlText(String(job.companyName || "Remote Employer"));
         const desc = cleanHtmlText(String(job.jobExcerpt || job.jobDescription || title)).slice(0, 600);
-        const link = unwrapDestinationUrl(String(job.url || ""));
+        const rawUrl = String(job.url || "");
+        const link = unwrapDestinationUrl(rawUrl);
+        if (!isOpenableHttpsUrl(link)) continue;
+
         const pubRaw = job.pubDate || nowIso;
         const publishedIso = new Date(String(pubRaw)).toISOString();
         const geo = String(job.jobGeo || "Global / Remote");
@@ -456,26 +465,28 @@ export async function fetchHimalayasAndJobicySupply(
 
   return results.slice(0, MAX_FREE_LEADS_PER_BUCKET);
 }
+
+// SAAS: Searches Bluesky PROFILES (app.bsky.actor.searchActors) for teachers, coaches & freelancers with contact info
 export async function fetchBlueskySaasProspects(
   targetCountry: string,
   targetNiche: string,
   warnings: string[]
 ): Promise<NormalizedLead[]> {
-  const queries = [
-    "tutor OR teacher teaching students",
-    "freelance writer OR copywriter OR translator",
-    "life coach OR career coach OR mentor",
-    "virtual assistant OR web developer freelance",
+  const actorQueries = [
+    "tutor teacher",
+    "freelance writer copywriter",
+    "coach mentor",
+    "freelancer virtual assistant",
   ];
 
   const collected: NormalizedLead[] = [];
-  const seenUrls = new Set<string>();
+  const seenProfiles = new Set<string>();
   const nowIso = new Date().toISOString();
 
-  for (const q of queries) {
+  for (const q of actorQueries) {
     if (collected.length >= MAX_FREE_LEADS_PER_BUCKET) break;
     try {
-      const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts");
+      const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
       url.searchParams.set("q", q);
       url.searchParams.set("limit", "25");
 
@@ -488,37 +499,42 @@ export async function fetchBlueskySaasProspects(
       });
 
       if (!res.ok) {
-        warnings.push(`Bluesky HTTP ${res.status} (${q.slice(0, 32)})`);
+        warnings.push(`Bluesky profile search HTTP ${res.status} (${q})`);
         continue;
       }
 
       const data = await res.json();
-      const posts: Array<Record<string, any>> = Array.isArray(data?.posts) ? data.posts : [];
+      const actors: Array<Record<string, any>> = Array.isArray(data?.actors) ? data.actors : [];
 
-      for (const post of posts) {
+      for (const actor of actors) {
         if (collected.length >= MAX_FREE_LEADS_PER_BUCKET) break;
-        const authorObj = post?.author || {};
-        const handle = String(authorObj?.handle || "");
-        const displayName = cleanHtmlText(String(authorObj?.displayName || handle || "Educator / Freelancer"));
-        const text = cleanHtmlText(String(post?.record?.text || ""));
-        const uri = String(post?.uri || "");
-        const rkey = uri.split("/").pop() || "";
-        const postUrl = handle && rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
-        const pubRaw = post?.record?.createdAt || post?.indexedAt || nowIso;
+        const handle = String(actor?.handle || "").trim();
+        const displayName = cleanHtmlText(String(actor?.displayName || handle || "Educator / Freelancer"));
+        const bio = cleanHtmlText(String(actor?.description || ""));
+        const profileUrl = handle ? `https://bsky.app/profile/${handle}` : "";
+
+        if (!handle || !isOpenableHttpsUrl(profileUrl) || seenProfiles.has(profileUrl)) continue;
+        seenProfiles.add(profileUrl);
+
+        const combinedProfile = `${displayName} @${handle} ${bio}`;
+        const email = extractDirectEmail(combinedProfile);
+        const handleOrPhone = extractContactPhoneOrHandle(combinedProfile);
+        const externalLink = extractExternalContactLink(combinedProfile, "");
+
+        // Require at least one contact method (email, phone/handle/WhatsApp/Telegram, or external profile/booking link)
+        const hasContactInfo = Boolean(email || handleOrPhone || externalLink);
+        if (!hasContactInfo) continue;
+
+        const country = inferCountryFromText(combinedProfile, "Global / Remote");
+        const pubRaw = actor?.indexedAt || nowIso;
         const publishedIso = new Date(String(pubRaw)).toISOString();
-
-        if (!postUrl || !text || seenUrls.has(postUrl)) continue;
-        seenUrls.add(postUrl);
-
-        const profileInfo = `${displayName} @${handle} ${text}`;
-        const country = inferCountryFromText(profileInfo, "Global / Remote");
 
         if (
           !passesStrictLeadFilters({
             leadType: "SaaS",
             title: `${displayName} (@${handle})`,
-            description: text,
-            url: postUrl,
+            description: bio || combinedProfile,
+            url: profileUrl,
             publishedIso,
             country,
             targetCountry,
@@ -528,20 +544,26 @@ export async function fetchBlueskySaasProspects(
           continue;
         }
 
-        const skillInfo = inferSkillDetails(profileInfo);
-        const email = extractDirectEmail(profileInfo);
-        const socialHandle = extractContactPhoneOrHandle(profileInfo) || (handle ? `@${handle}` : "");
+        const skillInfo = inferSkillDetails(combinedProfile);
+        const bestContactUrl = externalLink || profileUrl;
+        const contactSummary = [
+          email ? `Email: ${email}` : "",
+          handleOrPhone ? `Handle/Phone: ${handleOrPhone}` : "",
+          externalLink ? `Link: ${externalLink}` : `Bluesky: ${profileUrl}`,
+        ]
+          .filter(Boolean)
+          .join(" | ");
 
         collected.push({
-          title: `${displayName} — ${skillInfo.primarySkill} (${handle || "Bluesky"})`.slice(0, 220),
-          description: `${text} | Trial Pitch: 14-day free trial for direct client/student leads | Contact: ${email || socialHandle || postUrl}`.slice(0, 600),
+          title: `${displayName} — ${skillInfo.primarySkill} (@${handle})`.slice(0, 220),
+          description: `${bio || displayName} — 14-day free trial prospect. Contact: ${contactSummary}`.slice(0, 600),
           lead_type: "SaaS",
           country,
           location: country,
-          source: "Bluesky",
+          source: "Bluesky Profiles",
           platform: "Bluesky",
-          source_url: postUrl,
-          contact_url: postUrl,
+          source_url: profileUrl,
+          contact_url: bestContactUrl,
           contact_email: email,
           contact_name: displayName.slice(0, 100),
           name: displayName.slice(0, 100),
@@ -549,20 +571,19 @@ export async function fetchBlueskySaasProspects(
           skill_needed: skillInfo.primarySkill,
           category: skillInfo.category,
           niche: skillInfo.primarySkill,
-          tags: [...skillInfo.tags, "14-day-trial", "bluesky", "saas-prospect"],
+          tags: [...skillInfo.tags, "14-day-trial", "bluesky-profile", "saas-prospect"],
           status: "new",
           published_at: publishedIso,
           created_at: nowIso,
         });
       }
     } catch (err: unknown) {
-      warnings.push(`Bluesky request failed: ${err instanceof Error ? err.message : String(err)}`);
+      warnings.push(`Bluesky profile search failed (${q}): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
   return collected;
-}
-
+    }
 function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   const seen = new Set<string>();
   const unique: NormalizedLead[] = [];
@@ -612,7 +633,8 @@ function toDbLeadRow(lead: NormalizedLead): Record<string, unknown> {
       tags: lead.tags,
     },
   };
-            }
+}
+
 async function saveLeadsSafely(
   supabase: SupabaseClient,
   leads: NormalizedLead[],
@@ -710,8 +732,8 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    // Phase 1: Demand is intentionally paused while verifying Supply & SaaS
-    warnings.push("Demand collection is paused in Phase 1 while Supply and SaaS are verified.");
+    // Demand is paused until Supply and SaaS are verified
+    warnings.push("Demand collection is paused while Supply and SaaS are verified.");
 
     const [supplyLeads, saasLeads] = await Promise.all([
       fetchHimalayasAndJobicySupply(targetCountry, targetNiche, warnings),
@@ -761,4 +783,4 @@ export default async function handler(req: any, res: any) {
       warnings,
     });
   }
-}
+    }
