@@ -10,16 +10,14 @@ const SUPABASE_URL = readEnv("SUPABASE_URL") || readEnv("NEXT_PUBLIC_SUPABASE_UR
 const SUPABASE_SERVICE_ROLE_KEY = readEnv("SUPABASE_SERVICE_ROLE_KEY");
 const HIMALAYAS_API_KEY = readEnv("HIMALAYAS_API_KEY");
 
-const BRIGHT_DATA_API_KEY =
-  readEnv("BRIGHT_DATA_API_KEY") ||
-  readEnv("BRIGHTDATA_API_KEY") ||
-  readEnv("BRIGHT_DATA_TOKEN");
-const BRIGHT_DATA_SERP_ZONE =
-  readEnv("BRIGHT_DATA_SERP_ZONE") ||
-  readEnv("BRIGHTDATA_SERP_ZONE") ||
-  readEnv("BRIGHT_DATA_ZONE") ||
-  "serp_api1";
+const SEARLO_API_KEY =
+  readEnv("SEARLO_API_KEY") ||
+  readEnv("SEARLO_SEARCH_API_KEY") ||
+  readEnv("SEARLO_TOKEN");
+const SEARLO_SEARCH_URL =
+  readEnv("SEARLO_SEARCH_URL") || "https://api.searlo.tech/api/v1/search/web";
 
+const DEMAND_MAX_AGE_DAYS = 2;
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
 const MAX_DEMAND_QUERIES_PER_RUN = 5;
@@ -98,7 +96,6 @@ export function isExcludedSouthAsiaLead(text: string, url = ""): boolean {
     /\/(pk|in|bd)\b/i.test(url)
   );
 }
-
 export function isOpenableHttpsUrl(rawUrl: string): boolean {
   if (!rawUrl) return false;
   try {
@@ -121,6 +118,12 @@ export function isBlockedMarketplaceUrl(url: string, allowFacebook = false): boo
   } catch {
     return false;
   }
+}
+
+export function isFreshDemandLead(publishedIso?: string | null): boolean {
+  if (!publishedIso) return true;
+  const ms = new Date(publishedIso).getTime();
+  return Number.isNaN(ms) ? true : Date.now() - ms <= DEMAND_MAX_AGE_DAYS * 86400000;
 }
 
 export function isFreshGeneralLead(publishedIso?: string | null): boolean {
@@ -188,7 +191,7 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
   );
 }
 
-// DEMAND: Genuine non-PK/IN/BD buyers/clients on Facebook & web looking for a tutor, teacher, coach, writer, VA, or freelancer
+// DEMAND: Genuine non-PK/IN/BD buyers/clients seeking tutors (all subjects), Arabic teachers, coaches, or freelancers
 export function isValidDemandClientLead(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, true)) {
     return false;
@@ -200,9 +203,8 @@ export function isValidDemandClientLead(title: string, description: string, url:
 
   const combined = `${title} ${description}`.toLowerCase();
 
-  // Reject service providers pitching themselves, hiring posts, SaaS pitches, or agencies
   if (
-    /\b(i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant)|i\s+teach\b|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services)|my\s+services|book\s+a\s+session|free\s+consultation|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|marketing\s+agency|web\s+design\s+agency|hiring\s+a\s+full-?time)\b/i.test(
+    /\b(tutors?\s+group|facebook\s+group|group\s+rules|join\s+(this\s+)?group|group\s+admin|i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant)|i\s+teach\b|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services)|my\s+services|book\s+a\s+session|free\s+consultation|hourly\s+rate|dm\s+me\s+for|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|marketing\s+agency|web\s+design\s+agency|hiring\s+a\s+full-?time)\b/i.test(
       combined
     )
   ) {
@@ -210,12 +212,12 @@ export function isValidDemandClientLead(title: string, description: string, url:
   }
 
   const hasBuyerPhrase =
-    /\b(looking\s+for|need\s+(a|an|some|help\s+with)|searching\s+for|seeking|anyone\s+recommend|recommend\s+(a|an)|need\s+someone\s+to|looking\s+for\s+someone\s+to|hire\s+(a|an)|want\s+to\s+hire|in\s+search\s+of|looking\s+to\s+hire|need\s+help|iso\b)\b/i.test(
+    /\b(looking\s+for|need\s+(a|an|some|help\s+with)|searching\s+for|seeking|anyone\s+recommend|recommend\s+(a|an)|anyone\s+have\s+a\s+good|need\s+someone\s+to|looking\s+for\s+someone\s+to|hire\s+(a|an)|want\s+to\s+hire|in\s+search\s+of|looking\s+to\s+hire|need\s+help|iso\b)\b/i.test(
       combined
     );
 
   const hasTargetRoleOrSubject =
-    /\b(quran|tajweed|hifz|arabic|english|ielts|toefl|math|maths|mathematics|science|tutor|tutoring|teacher|teaching|coach|coaching|mentor|writer|copywriter|ghostwriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|web\s+design|designer|lesson|lessons)\b/i.test(
+    /\b(quran|tajweed|hifz|arabic|english|ielts|toefl|math|maths|mathematics|science|physics|chemistry|biology|history|geography|coding|programming|tutor|tutoring|teacher|teaching|homeschool|coach|coaching|mentor|writer|copywriter|ghostwriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|web\s+design|designer|lesson|lessons)\b/i.test(
       combined
     );
 
@@ -384,7 +386,7 @@ export function passesStrictLeadFilters(params: {
   if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, allowFacebook)) return false;
 
   if (leadType === "Demand") {
-    if (!isFreshGeneralLead(publishedIso)) return false;
+    if (!isFreshDemandLead(publishedIso)) return false;
     if (!isValidDemandClientLead(title, description, url)) return false;
   } else if (leadType === "Supply") {
     if (!isFreshGeneralLead(publishedIso)) return false;
@@ -411,7 +413,7 @@ export function passesStrictLeadFilters(params: {
 
   return true;
 }
-function extractBrightDataOrganicItems(payload: unknown): Array<Record<string, any>> {
+function extractSearloOrganicItems(payload: unknown): Array<Record<string, any>> {
   const visited = new Set<unknown>();
   const collected: Array<Record<string, any>> = [];
 
@@ -437,16 +439,8 @@ function extractBrightDataOrganicItems(payload: unknown): Array<Record<string, a
     }
 
     const record = node as Record<string, any>;
-    if (Array.isArray(record.organic)) scan(record.organic, depth + 1);
-    if (Array.isArray(record.results)) scan(record.results, depth + 1);
-    if (typeof record.body === "string") {
-      try {
-        scan(JSON.parse(record.body), depth + 1);
-      } catch {
-        // Ignore non-JSON body string
-      }
-    } else if (record.body && typeof record.body === "object") {
-      scan(record.body, depth + 1);
+    for (const key of ["organic", "organic_results", "results", "items", "webPages", "data"]) {
+      if (record[key]) scan(record[key], depth + 1);
     }
 
     for (const val of Object.values(record)) {
@@ -460,8 +454,61 @@ function extractBrightDataOrganicItems(payload: unknown): Array<Record<string, a
   return collected;
 }
 
-// DEMAND: Bright Data SERP API search for genuine non-PK/IN/BD buyer / client requests on Facebook
-export async function fetchBrightDataDemandLeads(
+function parseRecentPublishedIso(item: Record<string, any>, fallbackIso: string): string | null {
+  const rawDate =
+    item?.date ||
+    item?.published_at ||
+    item?.publishedAt ||
+    item?.pubDate ||
+    item?.timestamp ||
+    "";
+
+  if (typeof rawDate === "string" && rawDate.trim()) {
+    const trimmed = rawDate.trim().toLowerCase();
+
+    const relMatch = trimmed.match(
+      /(\d+)\s*(minute|minutes|min|hour|hours|hr|day|days|week|weeks|month|months)\s*ago/
+    );
+    if (relMatch) {
+      const value = Number(relMatch[1]);
+      const unit = relMatch[2];
+      const now = Date.now();
+      if (unit.startsWith("min")) return new Date(now - value * 60_000).toISOString();
+      if (unit.startsWith("h")) return new Date(now - value * 3_600_000).toISOString();
+      if (unit.startsWith("d")) return new Date(now - value * 86_400_000).toISOString();
+      if (unit.startsWith("w")) return new Date(now - value * 7 * 86_400_000).toISOString();
+      if (unit.startsWith("m")) return new Date(now - value * 30 * 86_400_000).toISOString();
+    }
+
+    if (trimmed.includes("just now") || trimmed.includes("today")) {
+      return fallbackIso;
+    }
+    if (trimmed.includes("yesterday")) {
+      return new Date(Date.now() - 86_400_000).toISOString();
+    }
+
+    const parsed = new Date(rawDate);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString();
+    }
+  }
+
+  const combinedText = `${item?.title || ""} ${item?.snippet || item?.description || ""}`.toLowerCase();
+  const inlineRel = combinedText.match(/\b(\d+)\s*(days?|weeks?|months?)\s*ago\b/);
+  if (inlineRel) {
+    const value = Number(inlineRel[1]);
+    const unit = inlineRel[2];
+    const now = Date.now();
+    if (unit.startsWith("d")) return new Date(now - value * 86_400_000).toISOString();
+    if (unit.startsWith("w")) return new Date(now - value * 7 * 86_400_000).toISOString();
+    if (unit.startsWith("m")) return new Date(now - value * 30 * 86_400_000).toISOString();
+  }
+
+  return null;
+}
+
+// DEMAND: Searlo web + social + community search for fresh non-PK/IN/BD buyer requests across subjects, Arabic & freelancers
+export async function fetchSearloDemandLeads(
   targetCountry: string,
   targetNiche: string,
   warnings: string[]
@@ -469,8 +516,8 @@ export async function fetchBrightDataDemandLeads(
   const leads: NormalizedLead[] = [];
   let queriesExecuted = 0;
 
-  if (!BRIGHT_DATA_API_KEY) {
-    warnings.push("Demand skipped: Bright Data API key is not configured.");
+  if (!SEARLO_API_KEY) {
+    warnings.push("Demand skipped: SEARLO_API_KEY is not configured.");
     return { leads, queriesExecuted };
   }
 
@@ -482,7 +529,8 @@ export async function fetchBrightDataDemandLeads(
       ? targetCountry.trim()
       : "";
 
-  const excludeSouthAsia = "-Pakistan -India -Bangladesh";
+  const excludeNoise =
+    '-Pakistan -India -Bangladesh -"tutor group" -"tutors group" -"dm me"';
 
   const nicheTerm =
     targetNiche && targetNiche.trim().toLowerCase() !== "all"
@@ -491,18 +539,38 @@ export async function fetchBrightDataDemandLeads(
 
   const baseQueries = nicheTerm
     ? [
-        `site:facebook.com "looking for" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
-        `site:facebook.com "need" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
-        `site:facebook.com "anyone recommend" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
-        `site:facebook.com/groups "looking for" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
-        `site:facebook.com/groups "need" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `"looking for" "${nicheTerm}" tutor OR teacher OR freelancer ${regionTerm} ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
+        `"need a" OR "anyone recommend" "${nicheTerm}" ${regionTerm} ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
+        `site:facebook.com "looking for" "${nicheTerm}" ${regionTerm} ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
+        `site:reddit.com "looking for" OR "need a" "${nicheTerm}" ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
+        `site:quora.com "looking for" OR "recommend" "${nicheTerm}" ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
       ]
     : [
-        `site:facebook.com/groups "looking for" tutor ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
-        `site:facebook.com/groups "looking for" "Quran" OR "Arabic" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
-        `site:facebook.com/groups "looking for" "freelance writer" OR "copywriter" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
-        `site:facebook.com/groups "anyone recommend" coach OR tutor ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
-        `site:facebook.com/groups "looking for" "virtual assistant" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `"looking for a" math OR english OR science tutor ${regionTerm} ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
+        `"looking for" "Arabic tutor" OR "Arabic teacher" ${regionTerm} ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
+        `"looking to hire" OR "need a freelancer" writer OR designer OR developer ${regionTerm} ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
+        `site:facebook.com "looking for" tutor OR Arabic OR freelancer ${regionTerm} ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
+        `site:reddit.com "looking for" tutor OR freelancer OR coach ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
       ];
 
   const searchQueries = baseQueries.slice(0, MAX_DEMAND_QUERIES_PER_RUN);
@@ -514,30 +582,27 @@ export async function fetchBrightDataDemandLeads(
     queriesExecuted++;
 
     try {
-      const searchUrl = new URL("https://www.google.com/search");
-      searchUrl.searchParams.set("q", rawQuery);
-      searchUrl.searchParams.set("gl", "us");
-      searchUrl.searchParams.set("hl", "en");
-      searchUrl.searchParams.set("brd_json", "1");
+      const endpointUrl = new URL(SEARLO_SEARCH_URL);
+      endpointUrl.searchParams.set("q", rawQuery);
+      endpointUrl.searchParams.set("gl", "us");
+      endpointUrl.searchParams.set("hl", "en");
+      endpointUrl.searchParams.set("tbs", "qdr:d2");
 
-      const res = await fetch("https://api.brightdata.com/request", {
-        method: "POST",
+      const res = await fetch(endpointUrl.toString(), {
+        method: "GET",
         headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${BRIGHT_DATA_API_KEY}`,
+          Accept: "application/json",
+          "x-api-key": SEARLO_API_KEY,
+          Authorization: `Bearer ${SEARLO_API_KEY}`,
+          "User-Agent": "OpportunityHubLeadCollector/1.0",
         },
-        body: JSON.stringify({
-          zone: BRIGHT_DATA_SERP_ZONE,
-          url: searchUrl.toString(),
-          format: "raw",
-        }),
         signal: AbortSignal.timeout(15000),
       });
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
         warnings.push(
-          `Bright Data HTTP ${res.status} (${BRIGHT_DATA_SERP_ZONE}): ${errText.slice(0, 140) || rawQuery}`
+          `Searlo HTTP ${res.status}: ${errText.slice(0, 140) || rawQuery}`
         );
         continue;
       }
@@ -547,13 +612,13 @@ export async function fetchBrightDataDemandLeads(
       try {
         payload = rawText ? JSON.parse(rawText) : null;
       } catch {
-        warnings.push(`Bright Data non-JSON response for query: ${rawQuery}`);
+        warnings.push(`Searlo non-JSON response for query: ${rawQuery}`);
         continue;
       }
 
-      const organic = extractBrightDataOrganicItems(payload);
+      const organic = extractSearloOrganicItems(payload);
       if (organic.length === 0) {
-        warnings.push(`Bright Data 0 parsed SERP items for query: ${rawQuery}`);
+        warnings.push(`Searlo 0 parsed items for query: ${rawQuery}`);
         continue;
       }
 
@@ -562,7 +627,7 @@ export async function fetchBrightDataDemandLeads(
 
         const title = cleanHtmlText(String(item?.title || ""));
         const snippet = cleanHtmlText(
-          String(item?.description || item?.snippet || item?.text || "")
+          String(item?.snippet || item?.description || item?.text || "")
         ).slice(0, 600);
         const link = unwrapDestinationUrl(String(item?.link || item?.url || item?.href || ""));
 
@@ -570,8 +635,11 @@ export async function fetchBrightDataDemandLeads(
         if (seenUrls.has(link.toLowerCase())) continue;
         if (isExcludedSouthAsiaLead(`${title} ${snippet}`, link)) continue;
 
+        const parsedPub = parseRecentPublishedIso(item, nowIso);
+        if (parsedPub && !isFreshDemandLead(parsedPub)) continue;
+        const publishedIso = parsedPub || nowIso;
+
         const country = inferCountryFromText(`${title} ${snippet} ${link}`, "Global / Remote");
-        const publishedIso = nowIso;
 
         if (
           !passesStrictLeadFilters({
@@ -590,9 +658,32 @@ export async function fetchBrightDataDemandLeads(
 
         seenUrls.add(link.toLowerCase());
         const skillInfo = inferSkillDetails(`${title} ${snippet}`);
-        const fbLabel = isFacebookUrl(link) ? "Facebook Group / Post" : "Client Inquiry";
+        const hostLower = (() => {
+          try {
+            return new URL(link).hostname.toLowerCase();
+          } catch {
+            return "";
+          }
+        })();
+
+        const sourceLabel = isFacebookUrl(link)
+          ? "Facebook (Searlo)"
+          : hostLower.includes("reddit.com")
+          ? "Reddit (Searlo)"
+          : hostLower.includes("quora.com")
+          ? "Quora (Searlo)"
+          : "Web Search (Searlo)";
+
+        const platformLabel = isFacebookUrl(link)
+          ? "Facebook"
+          : hostLower.includes("reddit.com")
+          ? "Reddit"
+          : hostLower.includes("quora.com")
+          ? "Quora"
+          : "Web Search";
+
         const contactName = cleanHtmlText(
-          String(item?.domain || item?.source || fbLabel)
+          String(item?.source || item?.domain || platformLabel)
         ).slice(0, 100);
 
         leads.push({
@@ -601,8 +692,8 @@ export async function fetchBrightDataDemandLeads(
           lead_type: "Demand",
           country,
           location: country,
-          source: isFacebookUrl(link) ? "Facebook (SERP)" : "Bright Data SERP",
-          platform: isFacebookUrl(link) ? "Facebook" : "Google / SERP",
+          source: sourceLabel,
+          platform: platformLabel,
           source_url: link,
           contact_url: link,
           contact_email: extractDirectEmail(`${title} ${snippet}`),
@@ -612,7 +703,7 @@ export async function fetchBrightDataDemandLeads(
           skill_needed: skillInfo.primarySkill,
           category: skillInfo.category,
           niche: skillInfo.primarySkill,
-          tags: [...skillInfo.tags, "facebook", "bright-data", "demand"],
+          tags: [...skillInfo.tags, platformLabel.toLowerCase().replace(/\s+/g, "-"), "demand"],
           status: "new",
           published_at: publishedIso,
           created_at: nowIso,
@@ -620,14 +711,13 @@ export async function fetchBrightDataDemandLeads(
       }
     } catch (err: unknown) {
       warnings.push(
-        `Bright Data demand query failed: ${err instanceof Error ? err.message : String(err)}`
+        `Searlo demand query failed: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), queriesExecuted };
 }
-
 // SUPPLY: Himalayas search + browse (limit <= 20) + Jobicy remote-jobs with openable URLs (untouched)
 export async function fetchHimalayasAndJobicySupply(
   targetCountry: string,
@@ -946,203 +1036,4 @@ export async function fetchBlueskySaasProspects(
   }
 
   return collected;
-}
-function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
-  const seen = new Set<string>();
-  const unique: NormalizedLead[] = [];
-
-  for (const lead of leads) {
-    const key = `${lead.lead_type}::${lead.source_url.toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(lead);
-  }
-  return unique;
-}
-
-function toDbLeadRow(lead: NormalizedLead): Record<string, unknown> {
-  return {
-    id: randomUUID(),
-    title: lead.title,
-    description: lead.description,
-    lead_type: lead.lead_type,
-    country: lead.country,
-    city: lead.country === "Global / Remote" ? "Remote" : lead.country,
-    source: lead.source,
-    source_url: lead.source_url,
-    contact_url: lead.contact_url,
-    contact_email: lead.contact_email || null,
-    contact_phone: extractContactPhoneOrHandle(`${lead.title} ${lead.description}`) || null,
-    contact_name: lead.contact_name,
-    client_name: lead.contact_name,
-    name: lead.name,
-    skill: lead.skill,
-    skill_needed: lead.skill_needed,
-    category: lead.category,
-    subcategory: lead.niche,
-    niche: lead.niche,
-    tags: lead.tags,
-    status: lead.status,
-    published_at: lead.published_at,
-    created_at: lead.created_at,
-    external_id: lead.source_url,
-    currency: null,
-    budget: null,
-    company: null,
-    raw_data: {
-      platform: lead.platform,
-      source: lead.source,
-      niche: lead.niche,
-      tags: lead.tags,
-    },
-  };
-}
-
-async function saveLeadsSafely(
-  supabase: SupabaseClient,
-  leads: NormalizedLead[],
-  warnings: string[]
-): Promise<{
-  insertedCount: number;
-  insertedDemand: number;
-  insertedSupply: number;
-  insertedSaas: number;
-}> {
-  if (leads.length === 0) {
-    return { insertedCount: 0, insertedDemand: 0, insertedSupply: 0, insertedSaas: 0 };
-  }
-
-  const urls = leads.map((l) => l.source_url);
-  const { data: existingRows, error: lookupError } = await supabase
-    .from("leads")
-    .select("source_url")
-    .in("source_url", urls);
-
-  if (lookupError) {
-    warnings.push(`Lookup warning: ${lookupError.message}`);
-  }
-
-  let freshLeads = leads;
-  if (!lookupError && Array.isArray(existingRows)) {
-    const existingSet = new Set(existingRows.map((r: any) => String(r?.source_url || "").toLowerCase()));
-    freshLeads = leads.filter((l) => !existingSet.has(l.source_url.toLowerCase()));
-  }
-
-  if (freshLeads.length === 0) {
-    return { insertedCount: 0, insertedDemand: 0, insertedSupply: 0, insertedSaas: 0 };
-  }
-
-  const rowsToInsert = freshLeads.map((l) => toDbLeadRow(l));
-
-  const { data: insertedRows, error: insertError } = await supabase
-    .from("leads")
-    .insert(rowsToInsert)
-    .select("id, lead_type");
-
-  if (!insertError && Array.isArray(insertedRows)) {
-    return {
-      insertedCount: insertedRows.length,
-      insertedDemand: insertedRows.filter((r: any) => r.lead_type === "Demand").length,
-      insertedSupply: insertedRows.filter((r: any) => r.lead_type === "Supply").length,
-      insertedSaas: insertedRows.filter((r: any) => r.lead_type === "SaaS").length,
-    };
-  }
-
-  warnings.push(`Batch insert error: ${insertError?.message || "unknown error"}`);
-  let insertedCount = 0;
-  let insertedDemand = 0;
-  let insertedSupply = 0;
-  let insertedSaas = 0;
-  let lastSingleErr = "";
-
-  for (const row of rowsToInsert) {
-    const { error: singleErr } = await supabase.from("leads").insert(row);
-    if (!singleErr) {
-      insertedCount++;
-      if (row.lead_type === "Demand") insertedDemand++;
-      else if (row.lead_type === "Supply") insertedSupply++;
-      else if (row.lead_type === "SaaS") insertedSaas++;
-    } else {
-      lastSingleErr = singleErr.message;
-    }
-  }
-
-  if (lastSingleErr && insertedCount === 0) {
-    warnings.push(`Row insert failed: ${lastSingleErr}`);
-  }
-
-  return { insertedCount, insertedDemand, insertedSupply, insertedSaas };
-}
-
-export default async function handler(req: any, res: any) {
-  if (req.method !== "POST" && req.method !== "GET") {
-    return res.status(405).json({ ok: false, error: "Method not allowed" });
-  }
-
-  const warnings: string[] = [];
-  const body = typeof req.body === "object" && req.body !== null ? req.body : {};
-  const query = typeof req.query === "object" && req.query !== null ? req.query : {};
-
-  const targetCountry = String(body.targetCountry ?? query.targetCountry ?? "ALL");
-  const targetNiche = String(body.targetNiche ?? query.targetNiche ?? "ALL");
-
-  const supabase = getSupabaseClient();
-  if (!supabase) {
-    return res.status(500).json({
-      ok: false,
-      error: "Supabase credentials (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY) are not configured.",
-    });
-  }
-
-  try {
-    const [demandResult, supplyLeads, saasLeads] = await Promise.all([
-      fetchBrightDataDemandLeads(targetCountry, targetNiche, warnings),
-      fetchHimalayasAndJobicySupply(targetCountry, targetNiche, warnings),
-      fetchBlueskySaasProspects(targetCountry, targetNiche, warnings),
-    ]);
-
-    const demandLeads = demandResult.leads;
-    const combinedLeads = deduplicateLeads([...demandLeads, ...supplyLeads, ...saasLeads]);
-    const saved = await saveLeadsSafely(supabase, combinedLeads, warnings);
-
-    await supabase
-      .from("lead_fetch_logs")
-      .insert({
-        queries_used: demandResult.queriesExecuted,
-        leads_fetched: combinedLeads.length,
-        leads_inserted: saved.insertedCount,
-        target_country: targetCountry,
-        target_niche: targetNiche,
-      })
-      .then(({ error }) => {
-        if (error) warnings.push(`Log insert skipped: ${error.message}`);
-      });
-
-    const summary = {
-      totalCollected: combinedLeads.length,
-      insertedCount: saved.insertedCount,
-      demandCount: combinedLeads.filter((l) => l.lead_type === "Demand").length,
-      supplyCount: combinedLeads.filter((l) => l.lead_type === "Supply").length,
-      saasCount: combinedLeads.filter((l) => l.lead_type === "SaaS").length,
-      insertedDemand: saved.insertedDemand,
-      insertedSupply: saved.insertedSupply,
-      insertedSaas: saved.insertedSaas,
-      queriesExecuted: demandResult.queriesExecuted,
-      remainingToday: Math.max(0, 100 - demandResult.queriesExecuted),
-    };
-
-    return res.status(200).json({
-      ok: true,
-      summary,
-      yieldStats: [],
-      warnings,
-    });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({
-      ok: false,
-      error: message,
-      warnings,
-    });
-  }
 }
