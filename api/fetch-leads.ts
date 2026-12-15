@@ -8,13 +8,8 @@ function readEnv(key: string): string {
 
 const SUPABASE_URL = readEnv("SUPABASE_URL") || readEnv("NEXT_PUBLIC_SUPABASE_URL");
 const SUPABASE_SERVICE_ROLE_KEY = readEnv("SUPABASE_SERVICE_ROLE_KEY");
-const SEARLO_API_KEY = readEnv("SEARLO_API_KEY");
 const HIMALAYAS_API_KEY = readEnv("HIMALAYAS_API_KEY");
 
-const SEARLO_DAILY_CAP = 100;
-const MAX_QUERIES_PER_CLICK = 8;
-const DAILY_QUERY_CEILING = 100;
-const COOLDOWN_MS = 15 * 1000;
 const DEMAND_MAX_AGE_HOURS = 72;
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
@@ -56,13 +51,6 @@ export interface NormalizedLead {
   created_at: string;
 }
 
-export interface YieldStat {
-  country: string;
-  niche: string;
-  queriesExecuted: number;
-  leadsFound: number;
-}
-
 const BLOCKED_DOMAINS = [
   "freelancer.com", "freelancer.in", "upwork.com", "fiverr.com", "peopleperhour.com",
   "guru.com", "truelancer.com", "workana.com", "99designs.com", "bark.com",
@@ -84,49 +72,10 @@ export function isBlockedMarketplaceUrl(url: string): boolean {
   }
 }
 
-export function extractVerifiedFreshIso(
-  rawDate: unknown,
-  fallbackText: string,
-  allowUndatedFromFreshSearch = false
-): string | null {
-  const now = Date.now();
-  const maxAgeMs = DEMAND_MAX_AGE_HOURS * 60 * 60 * 1000;
-
-  const parseRelativeAgeMs = (txt: string): number | null => {
-    if (/\b(just\s+now|today|moments?\s+ago)\b/i.test(txt)) return 15 * 60 * 1000;
-    if (/\byesterday\b/i.test(txt)) return 24 * 60 * 60 * 1000;
-
-    const m = txt.match(/\b(\d+)\s*(minute|min|m|hour|hr|h|day|d)s?\s*ago\b/i);
-    if (!m) return null;
-    const n = Number(m[1]);
-    const unit = m[2].toLowerCase();
-    if (unit === "m" || unit.startsWith("min")) return n * 60 * 1000;
-    if (unit === "h" || unit.startsWith("hr") || unit.startsWith("hour")) return n * 3600 * 1000;
-    return n * 86400 * 1000;
-  };
-
-  const candidates = [typeof rawDate === "string" ? rawDate : "", fallbackText].filter(Boolean);
-  for (const text of candidates) {
-    const relMs = parseRelativeAgeMs(text);
-    if (relMs !== null) {
-      return relMs <= maxAgeMs ? new Date(now - relMs).toISOString() : null;
-    }
-
-    const isoMatch = text.match(/\b20\d{2}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/i);
-    const namedDateMatch = text.match(
-      /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d{2}\b|\b\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+20\d{2}\b/i
-    );
-    const toParse = isoMatch ? isoMatch[0] : namedDateMatch ? namedDateMatch[0] : text === rawDate ? text : "";
-    if (toParse) {
-      const parsed = new Date(toParse).getTime();
-      if (!Number.isNaN(parsed)) {
-        const age = now - parsed;
-        return age >= -15 * 60 * 1000 && age <= maxAgeMs ? new Date(parsed).toISOString() : null;
-      }
-    }
-  }
-
-  return allowUndatedFromFreshSearch ? new Date(now).toISOString() : null;
+export function isFreshGeneralLead(publishedIso?: string | null): boolean {
+  if (!publishedIso) return true;
+  const ms = new Date(publishedIso).getTime();
+  return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
 }
 
 export function isFreshDemandLead(publishedIso?: string | null): boolean {
@@ -136,12 +85,6 @@ export function isFreshDemandLead(publishedIso?: string | null): boolean {
   const age = Date.now() - ms;
   return age >= -15 * 60 * 1000 && age <= DEMAND_MAX_AGE_HOURS * 60 * 60 * 1000;
 }
-
-export function isFreshGeneralLead(publishedIso?: string | null): boolean {
-  if (!publishedIso) return true;
-  const ms = new Date(publishedIso).getTime();
-  return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
-          }
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -207,76 +150,25 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
   );
 }
 
-// DEMAND (Searlo only): Individuals, parents, or businesses needing a teacher, tutor, coach, writer, or web dev
-// Must be <= 72h old AND have direct contact info
-export function isValidDemandLead(title: string, description: string, url: string, publishedIso?: string | null): boolean {
-  if (!isFreshDemandLead(publishedIso) || isArticleOrMarketplaceNoise(title, description, url)) return false;
-
-  const combined = `${title} ${description}`.toLowerCase();
-
-  // Reject teachers pitching themselves, job-seeker ads, agencies, or salary expectations
-  if (
-    /\b(i\s+am\s+from|want\s+to\s+teach|want\s+to\s+teaching|i\s+can\s+teach|teaching\s+quran|for\s+hire|looking\s+for\s+students|new\s+batch|free\s+trial|expected\s+\d+|request\s+job|job\s+seekers|agency|agencies|academy|institute|tuition\s+cent(er|re)|llc|ltd)\b/i.test(
-      combined
-    )
-  ) {
-    return false;
-  }
-
-  const hasSeekerRequest =
-    /\b(looking\s+for|need|seeking|in\s+search\s+of|recommend|recommendations\s+for|anyone\s+know|can\s+anyone\s+recommend|hiring|help\s+my\s+(son|daughter|kid|child))\b/i.test(
-      combined
-    );
-
-  const hasNeededServiceOrParentContext =
-    /\b(for\s+my\s+(son|daughter|kid|kids|child|children)|my\s+(son|daughter|kid|kids|child|children)|year\s+old|years\s+old|quran|tajweed|hifz|arabic|english|math|maths|science|tutor|tutoring|teacher|teaching|coach|coaching|writer|copywriter|content\s+writer|web\s+developer|web\s+dev|developer|freelancer)\b/i.test(
-      combined
-    );
-
-  return hasSeekerRequest && hasNeededServiceOrParentContext;
-}
-
-export function isGoldDemandLead(
-  title: string,
-  description: string,
-  url: string,
-  publishedIso?: string | null
-): boolean {
-  if (!isValidDemandLead(title, description, url, publishedIso)) return false;
-
-  const combined = `${title} ${description}`;
-  const lower = combined.toLowerCase();
-
-  const hasDirectEmail = Boolean(extractDirectEmail(combined));
-  const hasDirectPhoneOrHandle = Boolean(extractContactPhoneOrHandle(combined));
-  const hasDirectContactCue =
-    /\b(email\s+me|dm\s+me|message\s+me|reach\s+out|contact\s+me|whatsapp|telegram|text\s+me|call\s+me|reply\s+here)\b/i.test(
-      lower
-    );
-  const hasDirectNonSearchLink =
-    /^https?:\/\//i.test(url) && !url.includes("google.com/search") && !url.includes("searlo.tech");
-
-  return hasDirectEmail || hasDirectPhoneOrHandle || hasDirectContactCue || hasDirectNonSearchLink;
-}
-
 // SUPPLY: Open jobs/opportunities where teachers, freelancers, and coaches can apply
 export function isValidSupplyJobLead(title: string, description: string, url: string): boolean {
   if (!title || !url || isArticleOrMarketplaceNoise(title, description, url)) return false;
   const combined = `${title} ${description}`.toLowerCase();
-
+  if (/\b(directory|join\s+now|free\s+trial|request\s+job|job\s+seekers)\b/i.test(combined)) {
+    return false;
+  }
   return /\b(teacher|teaching|tutor|tutoring|instructor|educator|coach|coaching|mentor|freelance|freelancer|writer|copywriter|editor|translator|virtual\s+assistant|\bva\b|web\s+developer|frontend|backend|fullstack|designer|ui\/ux|remote)\b/i.test(
     combined
   );
 }
 
-// SAAS: Teachers, coaches & freelancers worldwide who can take the 14-day free trial (NOT SaaS builders)
+// SAAS: Teachers, coaches & freelancers worldwide who can take the 14-day free trial (NOT SaaS builders or job posts)
 export function isValidSaasTrialProspect(title: string, description: string, url: string): boolean {
   if (!title || !url || isArticleOrMarketplaceNoise(title, description, url)) return false;
   const combined = `${title} ${description}`.toLowerCase();
 
-  // Exclude people building/pitching SaaS products
   if (
-    /\b(built\s+(a|my|an)\s+(saas|app|tool|platform|startup)|launching\s+(my|our)\s+(saas|app|tool)|micro-?saas|b2b\s+saas|waitlist|product\s+hunt|indie\s+hacker|saas\s+founder)\b/i.test(
+    /\b(built\s+(a|my|an)\s+(saas|app|tool|platform|startup)|launching\s+(my|our)\s+(saas|app|tool)|micro-?saas|b2b\s+saas|waitlist|product\s+hunt|indie\s+hacker|saas\s+founder|we'?re\s+hiring|now\s+hiring|position\s+is\s+open|full-time|part-time|per\s+year|compensation:)\b/i.test(
       combined
     )
   ) {
@@ -358,8 +250,8 @@ export function inferSkillDetails(text: string): {
     return { primarySkill: "Web & Digital", category: "Tech & Digital", tags };
   }
 
-  addTag("general-demand");
-  return { primarySkill: "Client Demand", category: "General Services", tags };
+  addTag("general-opportunity");
+  return { primarySkill: "General Opportunity", category: "General Services", tags };
 }
 
 export function passesStrictLeadFilters(params: {
@@ -375,8 +267,9 @@ export function passesStrictLeadFilters(params: {
   const { leadType, title, description, url, publishedIso, country, targetCountry, targetNiche } = params;
   if (!title || !url || isBlockedMarketplaceUrl(url)) return false;
 
+  // Demand is paused in Phase 1
   if (leadType === "Demand") {
-    if (!isGoldDemandLead(title, description, url, publishedIso)) return false;
+    return false;
   } else if (leadType === "Supply") {
     if (!isFreshGeneralLead(publishedIso)) return false;
     if (!isValidSupplyJobLead(title, description, url)) return false;
@@ -403,49 +296,6 @@ export function passesStrictLeadFilters(params: {
   }
 
   return true;
-}
-
-export function resolvePaidDemandBudget(params: {
-  includePaidSearch: boolean;
-  maxSearchQueries: number;
-  lastPaidRunAt?: string | null;
-  todayQueriesUsed: number;
-}): {
-  allowedQueries: number;
-  remainingToday: number;
-  reason: string;
-} {
-  const { includePaidSearch, maxSearchQueries, lastPaidRunAt, todayQueriesUsed } = params;
-  const remainingToday = Math.max(0, DAILY_QUERY_CEILING - todayQueriesUsed);
-
-  if (!includePaidSearch) {
-    return { allowedQueries: 0, remainingToday, reason: "Paid search disabled" };
-  }
-  if (!SEARLO_API_KEY) {
-    return { allowedQueries: 0, remainingToday, reason: "SEARLO_API_KEY missing" };
-  }
-  if (remainingToday <= 0) {
-    return { allowedQueries: 0, remainingToday: 0, reason: "Daily Searlo query ceiling reached" };
-  }
-
-  if (lastPaidRunAt) {
-    const elapsed = Date.now() - new Date(lastPaidRunAt).getTime();
-    if (!Number.isNaN(elapsed) && elapsed >= 0 && elapsed < COOLDOWN_MS) {
-      const waitSec = Math.ceil((COOLDOWN_MS - elapsed) / 1000);
-      return {
-        allowedQueries: 0,
-        remainingToday,
-        reason: `Cooldown active (${waitSec}s remaining)`,
-      };
-    }
-  }
-
-  const allowedQueries = Math.max(0, Math.min(maxSearchQueries, MAX_QUERIES_PER_CLICK, remainingToday));
-  return {
-    allowedQueries,
-    remainingToday,
-    reason: allowedQueries > 0 ? "Ready" : "Query budget zero",
-  };
 }
 
 export async function fetchHimalayasAndJobicySupply(
@@ -605,7 +455,7 @@ export async function fetchHimalayasAndJobicySupply(
   }
 
   return results.slice(0, MAX_FREE_LEADS_PER_BUCKET);
-      }
+}
 export async function fetchBlueskySaasProspects(
   targetCountry: string,
   targetNiche: string,
@@ -713,209 +563,6 @@ export async function fetchBlueskySaasProspects(
   return collected;
 }
 
-const DEMAND_EXCLUSIONS =
-  '-site:facebook.com -site:instagram.com -site:tiktok.com -site:upwork.com -site:fiverr.com -site:freelancer.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:indeed.com -site:mzadqatar.com -"for hire" -"want to teach" -"request job"';
-
-interface DemandSerpSlot {
-  nicheLabel: string;
-  countryLabel: string;
-  gl?: string;
-  query: string;
-}
-
-const DEMAND_SERP_POOL: DemandSerpSlot[] = [
-  { nicheLabel: "Parent Tutor Request", countryLabel: "UAE", gl: "ae", query: `("looking for a tutor" OR "need a teacher" OR "recommend a tutor") ("my son" OR "my daughter" OR "dubai" OR "uae") ("email" OR "whatsapp" OR "@") ${DEMAND_EXCLUSIONS}` },
-  { nicheLabel: "Parent Tutor Request", countryLabel: "Qatar", gl: "qa", query: `("looking for a tutor" OR "need a teacher" OR "recommend a tutor") ("my son" OR "my daughter" OR "doha" OR "qatar") ("email" OR "whatsapp" OR "@") ${DEMAND_EXCLUSIONS}` },
-  { nicheLabel: "Parent Tutor Request", countryLabel: "Saudi Arabia", gl: "sa", query: `("looking for a tutor" OR "need a teacher" OR "recommend a tutor") ("my son" OR "my daughter" OR "riyadh" OR "jeddah") ("email" OR "whatsapp" OR "@") ${DEMAND_EXCLUSIONS}` },
-  { nicheLabel: "Parent Tutor Request", countryLabel: "Kuwait", gl: "kw", query: `("looking for a tutor" OR "need a teacher" OR "recommend a tutor") ("my son" OR "my daughter" OR "kuwait") ("email" OR "whatsapp" OR "@") ${DEMAND_EXCLUSIONS}` },
-  { nicheLabel: "Student & Parent Tutoring", countryLabel: "UK", gl: "gb", query: `("looking for a tutor" OR "need a maths tutor" OR "need an english tutor") ("my son" OR "my daughter" OR "gcse" OR "london") ("email" OR "dm" OR "@") ${DEMAND_EXCLUSIONS}` },
-  { nicheLabel: "Student & Parent Tutoring", countryLabel: "US", gl: "us", query: `("looking for a tutor" OR "need a math tutor" OR "need a coach") ("my son" OR "my daughter" OR "year old") ("email" OR "dm" OR "whatsapp") ${DEMAND_EXCLUSIONS}` },
-  { nicheLabel: "Writer & Web Dev Demand", countryLabel: "Global / Remote", query: `("looking for a writer" OR "need a copywriter" OR "need a web developer") ("email" OR "dm" OR "whatsapp" OR "@") ${DEMAND_EXCLUSIONS}` },
-  { nicheLabel: "Coach & Freelancer Demand", countryLabel: "Global / Remote", query: `("looking for a coach" OR "need a freelancer" OR "need a virtual assistant") ("email" OR "dm" OR "whatsapp") ${DEMAND_EXCLUSIONS}` },
-];
-
-function selectDemandQueryBatch(
-  allowedQueries: number,
-  targetCountry: string,
-  rotationIndex: number,
-  targetNiche = "ALL"
-): DemandSerpSlot[] {
-  if (allowedQueries <= 0) return [];
-  const cFilter = (targetCountry || "").trim().toLowerCase();
-  const nFilter = (targetNiche || "").trim().toLowerCase();
-  let pool = DEMAND_SERP_POOL;
-
-  if (cFilter && cFilter !== "all") {
-    if (cFilter === "gulf" || cFilter === "gcc") {
-      const gulf = new Set(["Kuwait", "UAE", "Saudi Arabia", "Qatar", "Bahrain", "Oman"]);
-      const matched = pool.filter((s) => gulf.has(s.countryLabel));
-      if (matched.length) pool = matched;
-    } else {
-      const matched = pool.filter((s) => s.countryLabel.toLowerCase() === cFilter || s.gl?.toLowerCase() === cFilter);
-      if (matched.length) pool = matched;
-    }
-  }
-
-  if (nFilter && nFilter !== "all") {
-    const matched = pool.filter(
-      (s) => s.nicheLabel.toLowerCase().includes(nFilter) || s.query.toLowerCase().includes(nFilter)
-    );
-    if (matched.length) pool = matched;
-  }
-
-  if (pool.length <= allowedQueries) return pool;
-  const batchCount = Math.ceil(pool.length / allowedQueries);
-  const start = (rotationIndex % batchCount) * allowedQueries;
-  const slice = pool.slice(start, start + allowedQueries);
-  return slice.length ? slice : pool.slice(0, allowedQueries);
-        }
-export async function fetchSearloDemandLeads(
-  slots: DemandSerpSlot[],
-  targetCountry: string,
-  targetNiche: string,
-  warnings: string[]
-): Promise<{
-  leads: NormalizedLead[];
-  queriesExecuted: number;
-  yieldStats: YieldStat[];
-}> {
-  const leads: NormalizedLead[] = [];
-  const yieldStats: YieldStat[] = [];
-  let queriesExecuted = 0;
-
-  if (!SEARLO_API_KEY || slots.length === 0) {
-    return { leads, queriesExecuted, yieldStats };
-  }
-
-  for (const slot of slots) {
-    let slotFound = 0;
-    try {
-      const url = new URL("https://api.searlo.tech/api/v1/search/web");
-      url.searchParams.set("q", slot.query.slice(0, 490));
-      url.searchParams.set("num", "10");
-      url.searchParams.set("tbs", "qdr:d3");
-      if (slot.gl) url.searchParams.set("gl", slot.gl);
-
-      const res = await fetch(url.toString(), {
-        method: "GET",
-        headers: {
-          "x-api-key": SEARLO_API_KEY,
-          Accept: "application/json",
-        },
-        signal: AbortSignal.timeout(12000),
-      });
-
-      queriesExecuted++;
-
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => "");
-        warnings.push(`Searlo HTTP ${res.status} (${slot.countryLabel} / ${slot.nicheLabel}): ${errBody.slice(0, 140)}`);
-        yieldStats.push({
-          country: slot.countryLabel,
-          niche: slot.nicheLabel,
-          queriesExecuted: 1,
-          leadsFound: 0,
-        });
-        continue;
-      }
-
-      const data = await res.json();
-      const organic: Array<Record<string, unknown>> =
-        (Array.isArray(data?.organic) && data.organic) ||
-        (Array.isArray(data?.organic_results) && data.organic_results) ||
-        (Array.isArray(data?.results) && data.results) ||
-        (Array.isArray(data?.data?.organic) && data.data.organic) ||
-        [];
-
-      const nowIso = new Date().toISOString();
-
-      for (const item of organic) {
-        const rawUrl = String(item.link || item.url || item.href || "");
-        const cleanUrl = unwrapDestinationUrl(rawUrl);
-        const title = cleanHtmlText(String(item.title || ""));
-        const snippet = cleanHtmlText(String(item.snippet || item.description || item.content || ""));
-        const rawDate = item.date || item.published_at || item.publishedDate || item.time || "";
-
-        if (!title || !cleanUrl) continue;
-
-        const publishedIso = extractVerifiedFreshIso(rawDate, `${title} ${snippet}`, true);
-        const combined = `${title} ${snippet}`;
-        const country = inferCountryFromText(combined, slot.countryLabel || "Global / Remote");
-
-        if (
-          !passesStrictLeadFilters({
-            leadType: "Demand",
-            title,
-            description: snippet,
-            url: cleanUrl,
-            publishedIso,
-            country,
-            targetCountry,
-            targetNiche,
-          })
-        ) {
-          continue;
-        }
-
-        const skillInfo = inferSkillDetails(combined);
-        const contactEmail = extractDirectEmail(combined);
-        const contactHandleOrPhone = extractContactPhoneOrHandle(combined);
-        const contactUrl = extractPortfolioUrl(snippet, cleanUrl);
-        const platform = detectPlatformFromUrl(cleanUrl);
-
-        leads.push({
-          title: title.slice(0, 220),
-          description: `${snippet || title}${contactHandleOrPhone ? ` | Contact: ${contactHandleOrPhone}` : ""}`.slice(0, 600),
-          lead_type: "Demand",
-          country,
-          location: country,
-          source: `Searlo (${platform})`,
-          platform,
-          source_url: cleanUrl,
-          contact_url: contactUrl,
-          contact_email: contactEmail,
-          contact_name: "Prospective Client",
-          name: "Prospective Client",
-          skill: skillInfo.primarySkill,
-          skill_needed: skillInfo.primarySkill,
-          category: skillInfo.category,
-          niche: slot.nicheLabel || skillInfo.primarySkill,
-          tags: [...skillInfo.tags, "demand-72h", "direct-contact"],
-          status: "new",
-          published_at: publishedIso || nowIso,
-          created_at: nowIso,
-        });
-        slotFound++;
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      warnings.push(`Searlo request failed (${slot.countryLabel} / ${slot.nicheLabel}): ${msg}`);
-    }
-
-    yieldStats.push({
-      country: slot.countryLabel,
-      niche: slot.nicheLabel,
-      queriesExecuted: 1,
-      leadsFound: slotFound,
-    });
-  }
-
-  return { leads, queriesExecuted, yieldStats };
-}
-
-function detectPlatformFromUrl(rawUrl: string): string {
-  try {
-    const host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, "");
-    if (host.includes("reddit.com")) return "Reddit";
-    if (host.includes("x.com") || host.includes("twitter.com")) return "X";
-    if (host.includes("bsky.app")) return "Bluesky";
-    if (host.includes("linkedin.com")) return "LinkedIn";
-    return host || "Web";
-  } catch {
-    return "Web";
-  }
-}
-
 function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   const seen = new Set<string>();
   const unique: NormalizedLead[] = [];
@@ -965,8 +612,7 @@ function toDbLeadRow(lead: NormalizedLead): Record<string, unknown> {
       tags: lead.tags,
     },
   };
-}
-
+            }
 async function saveLeadsSafely(
   supabase: SupabaseClient,
   leads: NormalizedLead[],
@@ -1052,12 +698,6 @@ export default async function handler(req: any, res: any) {
   const body = typeof req.body === "object" && req.body !== null ? req.body : {};
   const query = typeof req.query === "object" && req.query !== null ? req.query : {};
 
-  const includePaidSearch =
-    body.includePaidSearch !== undefined
-      ? Boolean(body.includePaidSearch)
-      : query.includePaidSearch !== "false";
-
-  const maxSearchQueries = Number(body.maxSearchQueries ?? query.maxSearchQueries ?? 6) || 6;
   const targetCountry = String(body.targetCountry ?? query.targetCountry ?? "ALL");
   const targetNiche = String(body.targetNiche ?? query.targetNiche ?? "ALL");
 
@@ -1070,50 +710,21 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const startOfDayIso = new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
+    // Phase 1: Demand is intentionally paused while verifying Supply & SaaS
+    warnings.push("Demand collection is paused in Phase 1 while Supply and SaaS are verified.");
 
-    const { data: recentLogs } = await supabase
-      .from("lead_fetch_logs")
-      .select("queries_used, created_at")
-      .gte("created_at", startOfDayIso)
-      .order("created_at", { ascending: false });
-
-    const logs = Array.isArray(recentLogs) ? recentLogs : [];
-    const todayQueriesUsed = logs.reduce((acc, row: any) => acc + (Number(row?.queries_used) || 0), 0);
-    const lastPaidRunRow = logs.find((row: any) => (Number(row?.queries_used) || 0) > 0);
-    const rotationIndex = logs.length;
-
-    const budget = resolvePaidDemandBudget({
-      includePaidSearch,
-      maxSearchQueries,
-      lastPaidRunAt: lastPaidRunRow?.created_at || null,
-      todayQueriesUsed: Math.min(todayQueriesUsed, SEARLO_DAILY_CAP),
-    });
-
-    if (includePaidSearch && budget.allowedQueries === 0) {
-      warnings.push(`Paid Demand search skipped: ${budget.reason}`);
-    }
-
-    const selectedSlots = selectDemandQueryBatch(
-      budget.allowedQueries,
-      targetCountry,
-      rotationIndex,
-      targetNiche
-    );
-
-    const [supplyLeads, saasLeads, demandResult] = await Promise.all([
+    const [supplyLeads, saasLeads] = await Promise.all([
       fetchHimalayasAndJobicySupply(targetCountry, targetNiche, warnings),
       fetchBlueskySaasProspects(targetCountry, targetNiche, warnings),
-      fetchSearloDemandLeads(selectedSlots, targetCountry, targetNiche, warnings),
     ]);
 
-    const combinedLeads = deduplicateLeads([...demandResult.leads, ...supplyLeads, ...saasLeads]);
+    const combinedLeads = deduplicateLeads([...supplyLeads, ...saasLeads]);
     const saved = await saveLeadsSafely(supabase, combinedLeads, warnings);
 
     await supabase
       .from("lead_fetch_logs")
       .insert({
-        queries_used: demandResult.queriesExecuted,
+        queries_used: 0,
         leads_fetched: combinedLeads.length,
         leads_inserted: saved.insertedCount,
         target_country: targetCountry,
@@ -1126,20 +737,20 @@ export default async function handler(req: any, res: any) {
     const summary = {
       totalCollected: combinedLeads.length,
       insertedCount: saved.insertedCount,
-      demandCount: combinedLeads.filter((l) => l.lead_type === "Demand").length,
+      demandCount: 0,
       supplyCount: combinedLeads.filter((l) => l.lead_type === "Supply").length,
       saasCount: combinedLeads.filter((l) => l.lead_type === "SaaS").length,
-      insertedDemand: saved.insertedDemand,
+      insertedDemand: 0,
       insertedSupply: saved.insertedSupply,
       insertedSaas: saved.insertedSaas,
-      queriesExecuted: demandResult.queriesExecuted,
-      remainingToday: Math.max(0, budget.remainingToday - demandResult.queriesExecuted),
+      queriesExecuted: 0,
+      remainingToday: 100,
     };
 
     return res.status(200).json({
       ok: true,
       summary,
-      yieldStats: demandResult.yieldStats,
+      yieldStats: [],
       warnings,
     });
   } catch (err: unknown) {
@@ -1150,4 +761,4 @@ export default async function handler(req: any, res: any) {
       warnings,
     });
   }
-  }
+}
