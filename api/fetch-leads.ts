@@ -306,7 +306,7 @@ export function extractExternalContactLink(text: string, fallback: string): stri
     }
   }
   return fallback;
-                                  }
+}
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
   if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false)) return true;
   const combined = `${title} ${description}`.toLowerCase();
@@ -348,19 +348,11 @@ export function isValid72hBuyerWithContact(
   }
 
   const hasBuyerIntent =
-    /\b(looking\s+for|need\s+(a|an|someone|help)|needed|we\s+need|recommend(ation|ations)?\s+(for|a|an)|anyone\s+(know|have|recommend|got)|does\s+anyone\s+(know|have|recommend)|where\s+(can\s+i|to)\s+find|seeking\s+(a|an|someone)|in\s+search\s+of|want\s+to\s+hire|looking\s+to\s+hire)\b/i.test(
+    /\b(looking\s+for|need\s+(a|an|someone|help|tutor|teacher|writer|coach|designer|developer)|needed|we\s+need|recommend(ation|ations)?\s+(for|a|an)|anyone\s+(know|have|recommend|got)|does\s+anyone\s+(know|have|recommend)|where\s+(can\s+i|to)\s+find|seeking\s+(a|an|someone)|in\s+search\s+of|want\s+to\s+hire|looking\s+to\s+hire|hire\s+(a|an))\b/i.test(
       combined
     );
 
-  const hasContactSignal =
-    Boolean(extractDirectEmail(combined)) ||
-    Boolean(extractContactPhoneOrHandle(combined)) ||
-    /\b(email|contact|whatsapp|wa\.me|t\.me|telegram|dm\s+me|message\s+me|reach\s+out|reply|inbox|@)\b/i.test(
-      combined
-    ) ||
-    isOpenableHttpsUrl(url);
-
-  return hasBuyerIntent && hasContactSignal;
+  return hasBuyerIntent && isOpenableHttpsUrl(url);
 }
 
 export function isValidSupplyJobLead(title: string, description: string, url: string): boolean {
@@ -734,186 +726,211 @@ export async function fetchMixedCountrySkillDemand(params: {
   const countries = resolveCountries(targetCountry);
   const skills = resolveSkills(targetNiche);
 
-  const queryTasks: Array<{ q: string; country: CountryTarget; skill: string }> = [];
-  for (const c of countries) {
-    for (const skill of skills) {
-      queryTasks.push({
-        country: c,
-        skill,
-        q: `("${skill} needed" OR "looking for a ${skill}" OR "need a ${skill}") (${c.queryTerm}) ("email" OR "whatsapp" OR "contact" OR "dm" OR "@") -site:facebook.com -site:fb.com -site:m.facebook.com -site:mbasic.facebook.com`,
-      });
+  const buildTasks = (useStrictDate: boolean) => {
+    const tasks: Array<{
+      q: string;
+      country: CountryTarget;
+      skill: string;
+      useStrictDate: boolean;
+    }> = [];
+    for (const c of countries) {
+      for (const skill of skills) {
+        tasks.push({
+          country: c,
+          skill,
+          useStrictDate,
+          q: useStrictDate
+            ? `"looking for" "${skill}" ${c.label} -site:facebook.com -site:fb.com`
+            : `need ${skill} ${c.queryTerm} -site:facebook.com -site:fb.com`,
+        });
+      }
     }
-  }
+    return shuffleArray(tasks).slice(0, maxQueries);
+  };
 
-  const selectedTasks = shuffleArray(queryTasks).slice(0, maxQueries);
+  const runBatchPass = async (
+    tasks: Array<{
+      q: string;
+      country: CountryTarget;
+      skill: string;
+      useStrictDate: boolean;
+    }>
+  ) => {
+    for (let i = 0; i < tasks.length; i += 4) {
+      if (leads.length >= maxTarget) break;
+      const batch = tasks.slice(i, i + 4);
 
-  for (let i = 0; i < selectedTasks.length; i += 4) {
-    if (leads.length >= maxTarget) break;
-    const batch = selectedTasks.slice(i, i + 4);
+      await Promise.allSettled(
+        batch.map(async (task) => {
+          if (leads.length >= maxTarget) return;
+          queriesExecuted += 1;
 
-    await Promise.allSettled(
-      batch.map(async (task) => {
-        if (leads.length >= maxTarget) return;
-        queriesExecuted += 1;
-
-        try {
-          const searchUrl = new URL(SEARLO_SEARCH_URL);
-          searchUrl.searchParams.set("q", task.q);
-          searchUrl.searchParams.set("gl", task.country.gl);
-          searchUrl.searchParams.set("hl", "en");
-          searchUrl.searchParams.set("limit", "10");
-          searchUrl.searchParams.set("dateRestrict", "d3");
-
-          const res = await fetch(searchUrl.toString(), {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-              "x-api-key": SEARLO_API_KEY,
-              "User-Agent": "OpportunityHubCollector/1.0",
-            },
-            signal: AbortSignal.timeout(8000),
-          });
-
-          const rawText = await res.text().catch(() => "");
-          if (!res.ok) {
-            warnings.push(
-              `Searlo HTTP ${res.status} [${task.country.label} / ${task.skill}]: ${rawText.slice(
-                0,
-                120
-              )}`
-            );
-            return;
-          }
-
-          let data: Record<string, unknown> = {};
           try {
-            const parsed = JSON.parse(rawText);
-            if (parsed && typeof parsed === "object") {
-              data = parsed as Record<string, unknown>;
-            }
-          } catch {
-            warnings.push(
-              `Searlo invalid JSON [${task.country.label} / ${task.skill}]: ${rawText.slice(0, 120)}`
-            );
-            return;
-          }
-
-          const rawItems: Array<Record<string, unknown>> = Array.isArray(data?.organic)
-            ? (data.organic as Array<Record<string, unknown>>)
-            : Array.isArray(data?.results)
-            ? (data.results as Array<Record<string, unknown>>)
-            : Array.isArray(data?.items)
-            ? (data.items as Array<Record<string, unknown>>)
-            : [];
-
-          rawHitsCount += rawItems.length;
-
-          for (const item of rawItems) {
-            if (leads.length >= maxTarget) break;
-
-            const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
-            if (
-              !link ||
-              !isOpenableHttpsUrl(link) ||
-              isFacebookUrl(link) ||
-              seenUrls.has(link.toLowerCase())
-            ) {
-              continue;
+            const searchUrl = new URL(SEARLO_SEARCH_URL);
+            searchUrl.searchParams.set("q", task.q);
+            searchUrl.searchParams.set("gl", task.country.gl);
+            searchUrl.searchParams.set("hl", "en");
+            searchUrl.searchParams.set("limit", "10");
+            if (task.useStrictDate) {
+              searchUrl.searchParams.set("dateRestrict", "d7");
             }
 
-            const title = cleanHtmlText(String(item.title || item.name || ""));
-            const desc = cleanHtmlText(
-              String(item.snippet || item.description || item.content || title)
-            ).slice(0, 600);
-
-            if (isFacebookUrl(`${title} ${desc}`)) continue;
-
-            const publishedRaw =
-              item.date || item.published_at || item.publishedAt || item.created_at || "";
-            let publishedIso = nowIso;
-            if (publishedRaw) {
-              const parsedDate = new Date(String(publishedRaw));
-              if (!Number.isNaN(parsedDate.getTime())) {
-                publishedIso = parsedDate.toISOString();
-              }
-            }
-
-            if (!isWithin72Hours(publishedIso)) continue;
-            if (!isValid72hBuyerWithContact(title, desc, link)) continue;
-
-            const inferredCountry = inferCountryFromText(
-              `${title} ${desc} ${link}`,
-              task.country.label
-            );
-
-            if (!matchesCountryFilter(inferredCountry, targetCountry)) continue;
-            if (!matchesNicheFilter(`${title} ${desc} ${task.skill}`, targetNiche)) continue;
-
-            seenUrls.add(link.toLowerCase());
-
-            const email = extractDirectEmail(`${title} ${desc}`);
-            const handleOrPhone = extractContactPhoneOrHandle(`${title} ${desc}`);
-            const externalContactUrl = extractExternalContactLink(`${title} ${desc}`, link);
-            if (isFacebookUrl(externalContactUrl)) continue;
-
-            const skillInfo = inferSkillDetails(`${title} ${desc} ${task.skill}`);
-            let hostname = task.country.label;
-            try {
-              hostname = new URL(link).hostname.replace(/^www\./i, "");
-            } catch {
-              hostname = "web";
-            }
-
-            const contactSummary = [
-              email ? `Email: ${email}` : "",
-              handleOrPhone ? `Phone/Handle: ${handleOrPhone}` : "",
-              `Post/Contact URL: ${externalContactUrl || link}`,
-            ]
-              .filter(Boolean)
-              .join(" | ");
-
-            leads.push({
-              title: title.slice(0, 220),
-              description: `${desc || title} — Contact: ${contactSummary}`.slice(0, 700),
-              lead_type: "Demand",
-              country: inferredCountry,
-              location: inferredCountry,
-              source: "Searlo Web Search (72h)",
-              platform: hostname,
-              source_url: link,
-              contact_url: externalContactUrl || link,
-              contact_email: email,
-              contact_name: hostname.slice(0, 100),
-              name: hostname.slice(0, 100),
-              skill: skillInfo.primarySkill,
-              skill_needed: skillInfo.primarySkill,
-              category: skillInfo.category,
-              niche: skillInfo.primarySkill,
-              tags: [
-                ...skillInfo.tags,
-                inferredCountry.toLowerCase().replace(/\s+/g, "-"),
-                "demand",
-                "72h-fresh",
-                email ? "direct-email" : handleOrPhone ? "direct-handle" : "direct-link",
-              ],
-              status: "new",
-              published_at: publishedIso,
-              created_at: nowIso,
+            const res = await fetch(searchUrl.toString(), {
+              method: "GET",
+              headers: {
+                Accept: "application/json",
+                "x-api-key": SEARLO_API_KEY,
+                "User-Agent": "OpportunityHubCollector/1.0",
+              },
+              signal: AbortSignal.timeout(8000),
             });
+
+            const rawText = await res.text().catch(() => "");
+            if (!res.ok) {
+              warnings.push(
+                `Searlo HTTP ${res.status} [${task.country.label} / ${task.skill}]: ${rawText.slice(
+                  0,
+                  120
+                )}`
+              );
+              return;
+            }
+
+            let data: Record<string, unknown> = {};
+            try {
+              const parsed = JSON.parse(rawText);
+              if (parsed && typeof parsed === "object") {
+                data = parsed as Record<string, unknown>;
+              }
+            } catch {
+              warnings.push(
+                `Searlo invalid JSON [${task.country.label} / ${task.skill}]: ${rawText.slice(0, 120)}`
+              );
+              return;
+            }
+
+            const rawItems: Array<Record<string, unknown>> = Array.isArray(data?.organic)
+              ? (data.organic as Array<Record<string, unknown>>)
+              : Array.isArray(data?.results)
+              ? (data.results as Array<Record<string, unknown>>)
+              : Array.isArray(data?.items)
+              ? (data.items as Array<Record<string, unknown>>)
+              : [];
+
+            rawHitsCount += rawItems.length;
+
+            for (const item of rawItems) {
+              if (leads.length >= maxTarget) break;
+
+              const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
+              if (
+                !link ||
+                !isOpenableHttpsUrl(link) ||
+                isFacebookUrl(link) ||
+                seenUrls.has(link.toLowerCase())
+              ) {
+                continue;
+              }
+
+              const title = cleanHtmlText(String(item.title || item.name || ""));
+              const desc = cleanHtmlText(
+                String(item.snippet || item.description || item.content || title)
+              ).slice(0, 600);
+
+              if (isFacebookUrl(`${title} ${desc}`)) continue;
+
+              const publishedRaw =
+                item.date || item.published_at || item.publishedAt || item.created_at || "";
+              let publishedIso = nowIso;
+              if (publishedRaw) {
+                const parsedDate = new Date(String(publishedRaw));
+                if (!Number.isNaN(parsedDate.getTime())) {
+                  publishedIso = parsedDate.toISOString();
+                }
+              }
+
+              if (task.useStrictDate && !isWithin72Hours(publishedIso)) continue;
+              if (!isValid72hBuyerWithContact(title, desc, link)) continue;
+
+              const inferredCountry = inferCountryFromText(
+                `${title} ${desc} ${link}`,
+                task.country.label
+              );
+
+              if (!matchesCountryFilter(inferredCountry, targetCountry)) continue;
+              if (!matchesNicheFilter(`${title} ${desc} ${task.skill}`, targetNiche)) continue;
+
+              seenUrls.add(link.toLowerCase());
+
+              const email = extractDirectEmail(`${title} ${desc}`);
+              const handleOrPhone = extractContactPhoneOrHandle(`${title} ${desc}`);
+              const externalContactUrl = extractExternalContactLink(`${title} ${desc}`, link);
+              if (isFacebookUrl(externalContactUrl)) continue;
+
+              const skillInfo = inferSkillDetails(`${title} ${desc} ${task.skill}`);
+              let hostname = task.country.label;
+              try {
+                hostname = new URL(link).hostname.replace(/^www\./i, "");
+              } catch {
+                hostname = "web";
+              }
+
+              const contactSummary = [
+                email ? `Email: ${email}` : "",
+                handleOrPhone ? `Phone/Handle: ${handleOrPhone}` : "",
+                `Post/Contact URL: ${externalContactUrl || link}`,
+              ]
+                .filter(Boolean)
+                .join(" | ");
+
+              leads.push({
+                title: title.slice(0, 220),
+                description: `${desc || title} — Contact: ${contactSummary}`.slice(0, 700),
+                lead_type: "Demand",
+                country: inferredCountry,
+                location: inferredCountry,
+                source: "Searlo Web Search",
+                platform: hostname,
+                source_url: link,
+                contact_url: externalContactUrl || link,
+                contact_email: email,
+                contact_name: hostname.slice(0, 100),
+                name: hostname.slice(0, 100),
+                skill: skillInfo.primarySkill,
+                skill_needed: skillInfo.primarySkill,
+                category: skillInfo.category,
+                niche: skillInfo.primarySkill,
+                tags: [
+                  ...skillInfo.tags,
+                  inferredCountry.toLowerCase().replace(/\s+/g, "-"),
+                  "demand",
+                  email ? "direct-email" : handleOrPhone ? "direct-handle" : "direct-link",
+                ],
+                status: "new",
+                published_at: publishedIso,
+                created_at: nowIso,
+              });
+            }
+          } catch (err: unknown) {
+            warnings.push(
+              `Searlo query failed [${task.country.label} / ${task.skill}]: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
           }
-        } catch (err: unknown) {
-          warnings.push(
-            `Searlo query failed [${task.country.label} / ${task.skill}]: ${
-              err instanceof Error ? err.message : String(err)
-            }`
-          );
-        }
-      })
-    );
+        })
+      );
+    }
+  };
+
+  await runBatchPass(buildTasks(true));
+
+  if (leads.length === 0) {
+    await runBatchPass(buildTasks(false).slice(0, Math.min(8, maxQueries)));
   }
 
   return { leads, queriesExecuted, rawHitsCount };
-         }
+  }
 async function safeFetchJson(
   url: string,
   init: RequestInit,
@@ -1341,7 +1358,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return shuffleArray(pool).slice(0, effectiveMaxSaas);
-        }
+          }
 export function deduplicateLeads(
   leads: NormalizedLead[],
   existingKeys: Set<string> = new Set()
@@ -1577,7 +1594,7 @@ export async function collectAndStoreLeads(
       leads: [],
     };
   }
-}
+       }
 type ApiReqLike = {
   method?: string;
   body?: unknown;
@@ -1658,4 +1675,4 @@ export default async function handler(req: ApiReqLike, res: ApiResLike) {
       leads: [],
     });
   }
-  }
+      }
