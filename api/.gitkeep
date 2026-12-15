@@ -58,7 +58,6 @@ export interface NormalizedLead {
   published_at: string;
   created_at: string;
 }
-
 const BLOCKED_DOMAINS = [
   "freelancer.com", "freelancer.in", "upwork.com", "fiverr.com", "peopleperhour.com",
   "guru.com", "truelancer.com", "workana.com", "99designs.com", "bark.com",
@@ -96,6 +95,7 @@ export function isExcludedSouthAsiaLead(text: string, url = ""): boolean {
     /\/(pk|in|bd)\b/i.test(url)
   );
 }
+
 export function isOpenableHttpsUrl(rawUrl: string): boolean {
   if (!rawUrl) return false;
   try {
@@ -131,7 +131,6 @@ export function isFreshGeneralLead(publishedIso?: string | null): boolean {
   const ms = new Date(publishedIso).getTime();
   return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
 }
-
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -191,7 +190,7 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
   );
 }
 
-// DEMAND: Genuine non-PK/IN/BD buyers/clients seeking tutors (all subjects), Arabic teachers, coaches, or freelancers
+// DEMAND: Genuine non-PK/IN/BD buyers/clients seeking tutors (all subjects), art/painting, language classes, law/Arabic writing & translation, or freelancers
 export function isValidDemandClientLead(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, true)) {
     return false;
@@ -204,7 +203,7 @@ export function isValidDemandClientLead(title: string, description: string, url:
   const combined = `${title} ${description}`.toLowerCase();
 
   if (
-    /\b(tutors?\s+group|facebook\s+group|group\s+rules|join\s+(this\s+)?group|group\s+admin|i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant)|i\s+teach\b|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services)|my\s+services|book\s+a\s+session|free\s+consultation|hourly\s+rate|dm\s+me\s+for|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|marketing\s+agency|web\s+design\s+agency|hiring\s+a\s+full-?time)\b/i.test(
+    /\b(tutors?\s+group|facebook\s+group|group\s+rules|join\s+(this\s+)?group|group\s+admin|i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant|artist|painter|lawyer)|i\s+teach\b|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services|classes)|my\s+services|book\s+a\s+session|free\s+consultation|hourly\s+rate|dm\s+me\s+for|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|marketing\s+agency|web\s+design\s+agency|hiring\s+a\s+full-?time)\b/i.test(
       combined
     )
   ) {
@@ -217,7 +216,7 @@ export function isValidDemandClientLead(title: string, description: string, url:
     );
 
   const hasTargetRoleOrSubject =
-    /\b(quran|tajweed|hifz|arabic|english|ielts|toefl|math|maths|mathematics|science|physics|chemistry|biology|history|geography|coding|programming|tutor|tutoring|teacher|teaching|homeschool|coach|coaching|mentor|writer|copywriter|ghostwriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|web\s+design|designer|lesson|lessons)\b/i.test(
+    /\b(quran|tajweed|hifz|arabic|english|urdu|punjabi|french|spanish|german|turkish|ielts|toefl|math|maths|mathematics|science|physics|chemistry|biology|history|geography|coding|programming|painting|art\s+class(?:es)?|drawing|sketching|law\s+writ(?:ing|er)|legal\s+writ(?:ing|er)|translat(?:ion|or)|tutor|tutoring|teacher|teaching|homeschool|coach|coaching|mentor|writer|copywriter|ghostwriter|editor|freelancer|virtual\s+assistant|\bva\b|developer|web\s+design|designer|video\s+edit(?:ing|or)|graphic\s+design|lesson|lessons|class|classes)\b/i.test(
       combined
     );
 
@@ -257,7 +256,6 @@ export function isValidSaasTrialProspect(title: string, description: string, url
     combined
   );
 }
-
 export function inferCountryFromText(text: string, fallback = "Global / Remote"): string {
   const lower = text.toLowerCase();
   if (/\b(kuwait|kuwaiti|salmiya|hawally|jahra|farwaniya|mangaf|fahaheel)\b|\+965\b/.test(lower)) return "Kuwait";
@@ -291,20 +289,38 @@ export function inferSkillDetails(text: string): {
     if (/hifz/.test(lower)) addTag("hifz");
     return { primarySkill: "Quran & Tajweed", category: "Education & Tutoring", tags };
   }
+  if (/\b(arabic\s+translat|translat\w*\s+arabic|arabic\s+writ|arabic\s+copywrit)\b/.test(lower)) {
+    addTag("arabic");
+    addTag("translation");
+    return { primarySkill: "Arabic Translation & Writing", category: "Writing & Translation", tags };
+  }
   if (/\b(arabic|msa|fus?ha|levantine|khaleeji|egyptian\s+arabic)\b/.test(lower)) {
     addTag("arabic");
-    return { primarySkill: "Arabic Language", category: "Education & Tutoring", tags };
+    return { primarySkill: "Arabic Language Classes", category: "Education & Tutoring", tags };
   }
-  if (/\b(ielts|toefl|esl|efl|english\s+tutor|english\s+teacher|spoken\s+english)\b/.test(lower)) {
+  if (/\b(urdu|punjabi)\b/.test(lower)) {
+    if (/urdu/.test(lower)) addTag("urdu");
+    if (/punjabi/.test(lower)) addTag("punjabi");
+    return { primarySkill: "Urdu & Punjabi Classes", category: "Education & Tutoring", tags };
+  }
+  if (/\b(ielts|toefl|esl|efl|english\s+tutor|english\s+teacher|english\s+class|spoken\s+english)\b/.test(lower)) {
     addTag("english");
     if (/ielts/.test(lower)) addTag("ielts");
     return { primarySkill: "English Tutoring", category: "Education & Tutoring", tags };
+  }
+  if (/\b(painting|art\s+class(?:es)?|fine\s+art|drawing|sketching|watercolor|acrylic|illustration)\b/.test(lower)) {
+    addTag("art-painting");
+    return { primarySkill: "Art & Painting Classes", category: "Creative & Arts", tags };
+  }
+  if (/\b(law\s+writ(?:ing|er)|legal\s+writ(?:ing|er)|contract\s+draft|legal\s+research)\b/.test(lower)) {
+    addTag("law-writing");
+    return { primarySkill: "Law & Legal Writing", category: "Writing & Translation", tags };
   }
   if (/\b(math|maths|mathematics|algebra|calculus|geometry|igcse|gcse|a-level|sat\s+math)\b/.test(lower)) {
     addTag("math");
     return { primarySkill: "Math & STEM Tutoring", category: "Education & Tutoring", tags };
   }
-  if (/\b(french|spanish|german|urdu|turkish|language\s+tutor|language\s+teacher)\b/.test(lower)) {
+  if (/\b(french|spanish|german|turkish|language\s+tutor|language\s+teacher|language\s+class)\b/.test(lower)) {
     addTag("languages");
     return { primarySkill: "Language Tutoring", category: "Education & Tutoring", tags };
   }
@@ -316,17 +332,17 @@ export function inferSkillDetails(text: string): {
     addTag("coaching");
     return { primarySkill: "Coaching & Mentorship", category: "Coaching & Advisory", tags };
   }
-  if (/\b(legal\s+writ|contract\s+writ|copywrit|ghostwrit|content\s+writ|editor|proofread|writer|writing)\b/.test(lower)) {
+  if (/\b(translat\w*|copywrit|ghostwrit|content\s+writ|editor|proofread|writer|writing)\b/.test(lower)) {
     addTag("writing");
-    return { primarySkill: "Writing & Copywriting", category: "Writing & Translation", tags };
+    return { primarySkill: "Writing & Translation", category: "Writing & Translation", tags };
   }
   if (/\b(virtual\s+assistant|\bva\b|executive\s+assistant|admin\s+support)\b/.test(lower)) {
     addTag("virtual-assistant");
     return { primarySkill: "Virtual Assistant", category: "Operations & Support", tags };
   }
-  if (/\b(wordpress|shopify|webflow|web\s+design|ui\/ux|frontend|backend|fullstack|developer)\b/.test(lower)) {
-    addTag("web-development");
-    return { primarySkill: "Web & Digital", category: "Tech & Digital", tags };
+  if (/\b(wordpress|shopify|webflow|web\s+design|ui\/ux|frontend|backend|fullstack|developer|graphic\s+design|video\s+edit)\b/.test(lower)) {
+    addTag("creative-tech");
+    return { primarySkill: "Freelance Creative & Tech", category: "Tech & Digital", tags };
   }
 
   addTag("general-opportunity");
@@ -344,7 +360,16 @@ export function matchesNicheFilter(text: string, targetNiche: string): boolean {
     return /\b(quran|tajweed|nazra|hifz)\b/.test(lower);
   }
   if (n.includes("arabic")) {
-    return /\b(arabic|msa|fus?ha)\b/.test(lower);
+    return /\b(arabic|msa|fus?ha|translat\w*)\b/.test(lower);
+  }
+  if (n.includes("urdu") || n.includes("punjabi") || n.includes("language")) {
+    return /\b(urdu|punjabi|arabic|english|french|spanish|german|turkish|language)\b/.test(lower);
+  }
+  if (n.includes("paint") || n.includes("art") || n.includes("draw")) {
+    return /\b(painting|art\s+class(?:es)?|fine\s+art|drawing|sketching|watercolor|acrylic)\b/.test(lower);
+  }
+  if (n.includes("law") || n.includes("legal")) {
+    return /\b(law\s+writ(?:ing|er)|legal\s+writ(?:ing|er)|legal|contract)\b/.test(lower);
   }
   if (n.includes("english") || n.includes("ielts") || n.includes("toefl")) {
     return /\b(english|ielts|toefl|esl|efl)\b/.test(lower);
@@ -364,8 +389,8 @@ export function matchesNicheFilter(text: string, targetNiche: string): boolean {
   if (n.includes("virtual") || n === "va" || n.includes("assistant")) {
     return /\b(virtual\s+assistant|\bva\b|assistant|admin)\b/.test(lower);
   }
-  if (n.includes("web") || n.includes("dev") || n.includes("design")) {
-    return /\b(developer|development|web|frontend|backend|fullstack|ui\/ux|designer)\b/.test(lower);
+  if (n.includes("web") || n.includes("dev") || n.includes("design") || n.includes("freelanc")) {
+    return /\b(developer|development|web|frontend|backend|fullstack|ui\/ux|designer|freelancer|freelance)\b/.test(lower);
   }
 
   return false;
@@ -504,10 +529,9 @@ function parseRecentPublishedIso(item: Record<string, any>, fallbackIso: string)
     if (unit.startsWith("m")) return new Date(now - value * 30 * 86_400_000).toISOString();
   }
 
-  return null;
+  return fallbackIso;
 }
-
-// DEMAND: Searlo web + social + community search for fresh non-PK/IN/BD buyer requests across subjects, Arabic & freelancers
+// DEMAND: Searlo multi-source search for fresh non-PK/IN/BD buyer requests across subjects, languages, painting/art, law/Arabic writing & translation, and freelancers
 export async function fetchSearloDemandLeads(
   targetCountry: string,
   targetNiche: string,
@@ -539,13 +563,10 @@ export async function fetchSearloDemandLeads(
 
   const baseQueries = nicheTerm
     ? [
-        `"looking for" "${nicheTerm}" tutor OR teacher OR freelancer ${regionTerm} ${excludeNoise}`
+        `"looking for" "${nicheTerm}" tutor OR teacher OR class OR freelancer ${regionTerm} ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
-        `"need a" OR "anyone recommend" "${nicheTerm}" ${regionTerm} ${excludeNoise}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        `site:facebook.com "looking for" "${nicheTerm}" ${regionTerm} ${excludeNoise}`
+        `"need a" OR "anyone recommend" "${nicheTerm}" ${regionTerm} -facebook.com ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
         `site:reddit.com "looking for" OR "need a" "${nicheTerm}" ${excludeNoise}`
@@ -554,21 +575,24 @@ export async function fetchSearloDemandLeads(
         `site:quora.com "looking for" OR "recommend" "${nicheTerm}" ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
+        `site:facebook.com "looking for" "${nicheTerm}" ${regionTerm} ${excludeNoise}`
+          .replace(/\s+/g, " ")
+          .trim(),
       ]
     : [
-        `"looking for a" math OR english OR science tutor ${regionTerm} ${excludeNoise}`
+        `"looking for" ("math tutor" OR "english tutor" OR "science tutor" OR "arabic teacher" OR "urdu teacher" OR "punjabi") ${regionTerm} -facebook.com ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
-        `"looking for" "Arabic tutor" OR "Arabic teacher" ${regionTerm} ${excludeNoise}`
+        `"looking for" ("painting classes" OR "art classes" OR "law writing" OR "arabic translation" OR "arabic writing") ${regionTerm} ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
-        `"looking to hire" OR "need a freelancer" writer OR designer OR developer ${regionTerm} ${excludeNoise}`
+        `"looking to hire" OR "need a freelancer" (writer OR translator OR designer OR developer OR editor) ${regionTerm} -facebook.com ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
-        `site:facebook.com "looking for" tutor OR Arabic OR freelancer ${regionTerm} ${excludeNoise}`
+        `site:reddit.com "looking for" OR "need a" (tutor OR arabic OR translation OR freelancer OR art) ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
-        `site:reddit.com "looking for" tutor OR freelancer OR coach ${excludeNoise}`
+        `site:facebook.com "looking for" ("arabic teacher" OR "painting class" OR "freelancer" OR "tutor") ${regionTerm} ${excludeNoise}`
           .replace(/\s+/g, " ")
           .trim(),
       ];
@@ -635,9 +659,8 @@ export async function fetchSearloDemandLeads(
         if (seenUrls.has(link.toLowerCase())) continue;
         if (isExcludedSouthAsiaLead(`${title} ${snippet}`, link)) continue;
 
-        const parsedPub = parseRecentPublishedIso(item, nowIso);
-        if (parsedPub && !isFreshDemandLead(parsedPub)) continue;
-        const publishedIso = parsedPub || nowIso;
+        const publishedIso = parseRecentPublishedIso(item, nowIso) || nowIso;
+        if (!isFreshDemandLead(publishedIso)) continue;
 
         const country = inferCountryFromText(`${title} ${snippet} ${link}`, "Global / Remote");
 
@@ -718,6 +741,7 @@ export async function fetchSearloDemandLeads(
 
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), queriesExecuted };
 }
+
 // SUPPLY: Himalayas search + browse (limit <= 20) + Jobicy remote-jobs with openable URLs (untouched)
 export async function fetchHimalayasAndJobicySupply(
   targetCountry: string,
@@ -1036,4 +1060,127 @@ export async function fetchBlueskySaasProspects(
   }
 
   return collected;
+}
+export function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
+  const seen = new Set<string>();
+  const out: NormalizedLead[] = [];
+
+  for (const lead of leads) {
+    const urlKey = (lead.source_url || lead.contact_url || "").trim().toLowerCase();
+    const titleKey = `${(lead.lead_type || "").toLowerCase()}::${(lead.title || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ")}`;
+    const compositeKey = urlKey && !urlKey.includes("facebook.com/groups") ? `${lead.lead_type}::${urlKey}` : titleKey;
+
+    if (!compositeKey || seen.has(compositeKey)) continue;
+    seen.add(compositeKey);
+    out.push(lead);
+  }
+
+  return out;
+}
+
+export interface CollectAndStoreParams {
+  leadType?: string;
+  country?: string;
+  niche?: string;
+  limit?: number;
+}
+
+export interface CollectAndStoreResult {
+  ok: boolean;
+  insertedCount: number;
+  fetchedCount: number;
+  demandCount: number;
+  supplyCount: number;
+  saasCount: number;
+  queriesExecuted: number;
+  warnings: string[];
+  leads: NormalizedLead[];
+}
+
+export async function collectAndStoreLeads(
+  params: CollectAndStoreParams = {}
+): Promise<CollectAndStoreResult> {
+  const warnings: string[] = [];
+  const requestedType = (params.leadType || "ALL").trim().toUpperCase();
+  const targetCountry = (params.country || "ALL").trim();
+  const targetNiche = (params.niche || "ALL").trim();
+  const maxTotal = Math.min(Math.max(Number(params.limit) || 105, 1), 105);
+
+  const shouldRunDemand = requestedType === "ALL" || requestedType === "DEMAND";
+  const shouldRunSupply = requestedType === "ALL" || requestedType === "SUPPLY";
+  const shouldRunSaas = requestedType === "ALL" || requestedType === "SAAS";
+
+  let demandLeads: NormalizedLead[] = [];
+  let supplyLeads: NormalizedLead[] = [];
+  let saasLeads: NormalizedLead[] = [];
+  let queriesExecuted = 0;
+
+  if (shouldRunDemand) {
+    const searloRes = await fetchSearloDemandLeads(targetCountry, targetNiche, warnings);
+    demandLeads = searloRes.leads;
+    queriesExecuted += searloRes.queriesExecuted;
+  }
+
+  if (shouldRunSupply) {
+    supplyLeads = await fetchHimalayasAndJobicySupply(targetCountry, targetNiche, warnings);
+  }
+
+  if (shouldRunSaas) {
+    saasLeads = await fetchBlueskySaasProspects(targetCountry, targetNiche, warnings);
+  }
+
+  const combined = deduplicateLeads([...demandLeads, ...supplyLeads, ...saasLeads]).slice(0, maxTotal);
+
+  let insertedCount = 0;
+  const supabase = getSupabaseClient();
+
+  if (supabase && combined.length > 0) {
+    const dbRows = combined.map((item) => ({
+      id: randomUUID(),
+      title: item.title,
+      description: item.description,
+      lead_type: item.lead_type,
+      country: item.country,
+      location: item.location,
+      source: item.source,
+      platform: item.platform,
+      source_url: item.source_url,
+      contact_url: item.contact_url,
+      contact_email: item.contact_email || null,
+      contact_name: item.contact_name || null,
+      name: item.name || null,
+      skill: item.skill,
+      skill_needed: item.skill_needed,
+      category: item.category,
+      niche: item.niche,
+      tags: item.tags,
+      status: item.status,
+      published_at: item.published_at,
+      created_at: item.created_at,
+    }));
+
+    const { error } = await supabase.from("leads").insert(dbRows);
+    if (error) {
+      warnings.push(`Supabase insert warning: ${error.message}`);
+    } else {
+      insertedCount = dbRows.length;
+    }
+  } else if (!supabase && combined.length > 0) {
+    warnings.push("Supabase env vars missing; returned leads without persisting to DB.");
+  }
+
+  return {
+    ok: true,
+    insertedCount,
+    fetchedCount: combined.length,
+    demandCount: combined.filter((l) => l.lead_type === "Demand").length,
+    supplyCount: combined.filter((l) => l.lead_type === "Supply").length,
+    saasCount: combined.filter((l) => l.lead_type === "SaaS").length,
+    queriesExecuted,
+    warnings,
+    leads: combined,
+  };
 }
