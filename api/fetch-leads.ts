@@ -10,8 +10,19 @@ const SUPABASE_URL = readEnv("SUPABASE_URL") || readEnv("NEXT_PUBLIC_SUPABASE_UR
 const SUPABASE_SERVICE_ROLE_KEY = readEnv("SUPABASE_SERVICE_ROLE_KEY");
 const HIMALAYAS_API_KEY = readEnv("HIMALAYAS_API_KEY");
 
+const BRIGHT_DATA_API_KEY =
+  readEnv("BRIGHT_DATA_API_KEY") ||
+  readEnv("BRIGHTDATA_API_KEY") ||
+  readEnv("BRIGHT_DATA_TOKEN");
+const BRIGHT_DATA_SERP_ZONE =
+  readEnv("BRIGHT_DATA_SERP_ZONE") ||
+  readEnv("BRIGHTDATA_SERP_ZONE") ||
+  readEnv("BRIGHT_DATA_ZONE") ||
+  "serp_api1";
+
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
+const MAX_DEMAND_QUERIES_PER_RUN = 4;
 
 let cachedSupabase: SupabaseClient | null = null;
 
@@ -139,7 +150,7 @@ export function extractExternalContactLink(text: string, fallback: string): stri
     }
   }
   return fallback;
-}
+  }
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
   if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return true;
   const combined = `${title} ${description}`.toLowerCase();
@@ -148,7 +159,29 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
   );
 }
 
-// SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply
+// DEMAND: Genuine buyers/clients looking to hire a teacher, tutor, coach, writer, VA, or freelancer
+export function isValidDemandClientLead(title: string, description: string, url: string): boolean {
+  if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
+    return false;
+  }
+
+  const combined = `${title} ${description}`.toLowerCase();
+
+  // Reject service providers pitching themselves, hiring posts, SaaS pitches, or agencies
+  if (
+    /\b(i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant)|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services)|my\s+services|book\s+a\s+session|free\s+consultation|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|agency|marketing\s+agency|web\s+design\s+agency)\b/i.test(
+      combined
+    )
+  ) {
+    return false;
+  }
+
+  return /\b(looking\s+for\s+(a|an|some)\s+(quran|arabic|english|math|maths|science|tutor|teacher|coach|mentor|writer|copywriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|designer)|need\s+(a|an|some)\s+(quran|arabic|english|math|maths|science|tutor|teacher|coach|mentor|writer|copywriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|designer)|searching\s+for\s+(a|an)\s+(tutor|teacher|coach|writer|freelancer|\bva\b)|anyone\s+recommend\s+(a|an)\s+(tutor|teacher|coach|writer|freelancer|\bva\b)|recommend\s+(a|an)\s+(quran|arabic|english|math|tutor|teacher|coach|writer|freelancer|\bva\b)|hire\s+(a|an)\s+(quran|arabic|english|math|tutor|teacher|coach|writer|copywriter|editor|translator|freelancer|virtual\s+assistant|\bva\b))\b/i.test(
+    combined
+  );
+}
+
+// SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply (kept intact)
 export function isValidSupplyJobLead(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -162,7 +195,7 @@ export function isValidSupplyJobLead(title: string, description: string, url: st
   );
 }
 
-// SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial
+// SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial (kept intact)
 export function isValidSaasTrialProspect(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -309,7 +342,8 @@ export function passesStrictLeadFilters(params: {
   if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return false;
 
   if (leadType === "Demand") {
-    return false;
+    if (!isFreshGeneralLead(publishedIso)) return false;
+    if (!isValidDemandClientLead(title, description, url)) return false;
   } else if (leadType === "Supply") {
     if (!isFreshGeneralLead(publishedIso)) return false;
     if (!isValidSupplyJobLead(title, description, url)) return false;
@@ -335,6 +369,156 @@ export function passesStrictLeadFilters(params: {
 
   return true;
 }
+// DEMAND: Bright Data SERP API search for genuine buyer / client requests
+export async function fetchBrightDataDemandLeads(
+  targetCountry: string,
+  targetNiche: string,
+  warnings: string[]
+): Promise<{ leads: NormalizedLead[]; queriesExecuted: number }> {
+  const leads: NormalizedLead[] = [];
+  let queriesExecuted = 0;
+
+  if (!BRIGHT_DATA_API_KEY) {
+    warnings.push("Demand skipped: Bright Data API key is not configured.");
+    return { leads, queriesExecuted };
+  }
+
+  const cFilter = (targetCountry || "").trim().toLowerCase();
+  const regionPhrase =
+    cFilter === "gulf" || cFilter === "gcc"
+      ? `(Kuwait OR UAE OR Dubai OR Qatar OR Saudi OR Riyadh OR Bahrain OR Oman)`
+      : cFilter && cFilter !== "all"
+      ? `"${targetCountry}"`
+      : `(Kuwait OR UAE OR Dubai OR Qatar OR Saudi OR remote)`;
+
+  const nichePhrase =
+    targetNiche && targetNiche.trim().toLowerCase() !== "all"
+      ? `"${targetNiche.trim()}"`
+      : `(tutor OR teacher OR coach OR writer OR freelancer OR "virtual assistant")`;
+
+  const searchQueries = [
+    `"looking for a" ${nichePhrase} ${regionPhrase}`,
+    `"need a" ${nichePhrase} ${regionPhrase}`,
+    `"anyone recommend a" ${nichePhrase} ${regionPhrase}`,
+    `"searching for a" ${nichePhrase} ${regionPhrase}`,
+  ].slice(0, MAX_DEMAND_QUERIES_PER_RUN);
+
+  const seenUrls = new Set<string>();
+  const nowIso = new Date().toISOString();
+
+  for (const rawQuery of searchQueries) {
+    if (leads.length >= MAX_FREE_LEADS_PER_BUCKET) break;
+    queriesExecuted++;
+
+    try {
+      const searchUrl = new URL("https://www.google.com/search");
+      searchUrl.searchParams.set("q", rawQuery);
+      searchUrl.searchParams.set("num", "20");
+      searchUrl.searchParams.set("tbs", "qdr:w");
+      searchUrl.searchParams.set("brd_json", "1");
+
+      const res = await fetch("https://api.brightdata.com/request", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${BRIGHT_DATA_API_KEY}`,
+        },
+        body: JSON.stringify({
+          zone: BRIGHT_DATA_SERP_ZONE,
+          url: searchUrl.toString(),
+          format: "json",
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        warnings.push(`Bright Data HTTP ${res.status}: ${errText.slice(0, 140) || rawQuery}`);
+        continue;
+      }
+
+      const payload = await res.json().catch(() => null);
+      const parsedBody =
+        typeof payload?.body === "string"
+          ? JSON.parse(payload.body)
+          : typeof payload?.body === "object" && payload?.body !== null
+          ? payload.body
+          : payload;
+
+      const organic: Array<Record<string, any>> = Array.isArray(parsedBody?.organic)
+        ? parsedBody.organic
+        : Array.isArray(parsedBody?.results)
+        ? parsedBody.results
+        : [];
+
+      for (const item of organic) {
+        if (leads.length >= MAX_FREE_LEADS_PER_BUCKET) break;
+
+        const title = cleanHtmlText(String(item?.title || ""));
+        const snippet = cleanHtmlText(
+          String(item?.description || item?.snippet || item?.text || "")
+        ).slice(0, 600);
+        const link = unwrapDestinationUrl(String(item?.link || item?.url || ""));
+
+        if (!title || !isOpenableHttpsUrl(link)) continue;
+        if (seenUrls.has(link.toLowerCase())) continue;
+
+        const country = inferCountryFromText(`${title} ${snippet} ${link}`, "Global / Remote");
+        const publishedIso = nowIso;
+
+        if (
+          !passesStrictLeadFilters({
+            leadType: "Demand",
+            title,
+            description: snippet || title,
+            url: link,
+            publishedIso,
+            country,
+            targetCountry,
+            targetNiche,
+          })
+        ) {
+          continue;
+        }
+
+        seenUrls.add(link.toLowerCase());
+        const skillInfo = inferSkillDetails(`${title} ${snippet}`);
+        const contactName = cleanHtmlText(String(item?.domain || item?.source || "Client Inquiry")).slice(0, 100);
+
+        leads.push({
+          title: title.slice(0, 220),
+          description: snippet || title,
+          lead_type: "Demand",
+          country,
+          location: country,
+          source: "Bright Data SERP",
+          platform: "Google / SERP",
+          source_url: link,
+          contact_url: link,
+          contact_email: extractDirectEmail(`${title} ${snippet}`),
+          contact_name: contactName,
+          name: contactName,
+          skill: skillInfo.primarySkill,
+          skill_needed: skillInfo.primarySkill,
+          category: skillInfo.category,
+          niche: skillInfo.primarySkill,
+          tags: [...skillInfo.tags, "bright-data", "demand"],
+          status: "new",
+          published_at: publishedIso,
+          created_at: nowIso,
+        });
+      }
+    } catch (err: unknown) {
+      warnings.push(
+        `Bright Data demand query failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), queriesExecuted };
+}
+
+// SUPPLY: Himalayas search + browse (limit <= 20) + Jobicy remote-jobs with openable URLs (kept intact)
 export async function fetchHimalayasAndJobicySupply(
   targetCountry: string,
   targetNiche: string,
@@ -420,7 +604,6 @@ export async function fetchHimalayasAndJobicySupply(
     });
   };
 
-  // 1. Himalayas search endpoint (keyword + limit=20) & browse endpoint (limit=20)
   const searchKeywords = ["teacher", "tutor", "coach", "writer", "freelance"];
   for (const kw of searchKeywords) {
     if (results.length >= MAX_FREE_LEADS_PER_BUCKET) break;
@@ -500,7 +683,6 @@ export async function fetchHimalayasAndJobicySupply(
     }
   }
 
-  // 2. Jobicy remote jobs API (supports tag & count; order=newest)
   if (results.length < MAX_FREE_LEADS_PER_BUCKET) {
     try {
       const jobicyUrl = new URL("https://jobicy.com/api/jobs");
@@ -654,7 +836,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return collected;
-                                 }
+}
 function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   const seen = new Set<string>();
   const unique: NormalizedLead[] = [];
@@ -803,20 +985,20 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    warnings.push("Demand collection is paused while Supply and SaaS are verified.");
-
-    const [supplyLeads, saasLeads] = await Promise.all([
+    const [demandResult, supplyLeads, saasLeads] = await Promise.all([
+      fetchBrightDataDemandLeads(targetCountry, targetNiche, warnings),
       fetchHimalayasAndJobicySupply(targetCountry, targetNiche, warnings),
       fetchBlueskySaasProspects(targetCountry, targetNiche, warnings),
     ]);
 
-    const combinedLeads = deduplicateLeads([...supplyLeads, ...saasLeads]);
+    const demandLeads = demandResult.leads;
+    const combinedLeads = deduplicateLeads([...demandLeads, ...supplyLeads, ...saasLeads]);
     const saved = await saveLeadsSafely(supabase, combinedLeads, warnings);
 
     await supabase
       .from("lead_fetch_logs")
       .insert({
-        queries_used: 0,
+        queries_used: demandResult.queriesExecuted,
         leads_fetched: combinedLeads.length,
         leads_inserted: saved.insertedCount,
         target_country: targetCountry,
@@ -829,14 +1011,14 @@ export default async function handler(req: any, res: any) {
     const summary = {
       totalCollected: combinedLeads.length,
       insertedCount: saved.insertedCount,
-      demandCount: 0,
+      demandCount: combinedLeads.filter((l) => l.lead_type === "Demand").length,
       supplyCount: combinedLeads.filter((l) => l.lead_type === "Supply").length,
       saasCount: combinedLeads.filter((l) => l.lead_type === "SaaS").length,
-      insertedDemand: 0,
+      insertedDemand: saved.insertedDemand,
       insertedSupply: saved.insertedSupply,
       insertedSaas: saved.insertedSaas,
-      queriesExecuted: 0,
-      remainingToday: 100,
+      queriesExecuted: demandResult.queriesExecuted,
+      remainingToday: Math.max(0, 100 - demandResult.queriesExecuted),
     };
 
     return res.status(200).json({
@@ -853,4 +1035,4 @@ export default async function handler(req: any, res: any) {
       warnings,
     });
   }
-    }
+                                        }
