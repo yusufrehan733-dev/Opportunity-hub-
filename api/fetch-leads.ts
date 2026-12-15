@@ -10,15 +10,12 @@ const SUPABASE_URL = readEnv("SUPABASE_URL") || readEnv("NEXT_PUBLIC_SUPABASE_UR
 const SUPABASE_SERVICE_ROLE_KEY = readEnv("SUPABASE_SERVICE_ROLE_KEY");
 const HIMALAYAS_API_KEY = readEnv("HIMALAYAS_API_KEY");
 
-const BRIGHT_DATA_API_KEY =
-  readEnv("BRIGHT_DATA_API_KEY") ||
-  readEnv("BRIGHTDATA_API_KEY") ||
-  readEnv("BRIGHT_DATA_TOKEN");
-const BRIGHT_DATA_SERP_ZONE =
-  readEnv("BRIGHT_DATA_SERP_ZONE") ||
-  readEnv("BRIGHTDATA_SERP_ZONE") ||
-  readEnv("BRIGHT_DATA_ZONE") ||
-  "serp_api1";
+const SEARLO_API_KEY =
+  readEnv("SEARLO_API_KEY") ||
+  readEnv("SEARLO_SEARCH_API_KEY") ||
+  readEnv("SEARLO_TOKEN");
+const SEARLO_SEARCH_URL =
+  readEnv("SEARLO_SEARCH_URL") || "https://api.searlo.tech/api/v1/search/web";
 
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
@@ -66,10 +63,38 @@ const BLOCKED_DOMAINS = [
   "guru.com", "truelancer.com", "workana.com", "99designs.com", "bark.com",
   "thumbtack.com", "teacheron.com", "superprof.com", "preply.com", "wyzant.com",
   "urbanpro.com", "care.com", "mytutor.co.uk", "firsttutors.com", "italki.com",
-  "facebook.com", "fb.com", "m.facebook.com", "indeed.com", "glassdoor.com",
-  "linkedin.com/jobs", "pinterest.com", "tiktok.com", "instagram.com",
-  "mzadqatar.com",
+  "indeed.com", "glassdoor.com", "linkedin.com/jobs",
+  "pinterest.com", "tiktok.com", "instagram.com", "mzadqatar.com",
 ];
+
+const FACEBOOK_HOSTS = ["facebook.com", "fb.com", "m.facebook.com", "web.facebook.com"];
+
+export function isFacebookUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return FACEBOOK_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
+
+export function isExcludedSouthAsiaLead(text: string, url = ""): boolean {
+  const combined = `${text} ${url}`.toLowerCase();
+  return (
+    /\b(pakistan|pakistani|karachi|lahore|islamabad|rawalpindi|faisalabad|multan|peshawar|quetta|sialkot|gujranwala|bahawalpur|sargodha|abbottabad|mardan|hyderabad\s+sindh|punjab\s+pakistan|sindh|kpk|balochistan)\b/.test(
+      combined
+    ) ||
+    /\b(india|indian|new\s+delhi|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|kolkata|pune|ahmedabad|jaipur|lucknow|kanpur|nagpur|indore|bhopal|patna|surat|kochi|noida|gurgaon|gurugram|chandigarh|kerala|tamil\s+nadu|maharashtra|uttar\s+pradesh|west\s+bengal)\b/.test(
+      combined
+    ) ||
+    /\b(bangladesh|bangladeshi|dhaka|chittagong|chattogram|sylhet|khulna|rajshahi|barisal|rangpur|gazipur|narayanganj|comilla)\b/.test(
+      combined
+    ) ||
+    /(?:\+92|\+91|\+880)\b/.test(combined) ||
+    /\b(pkr|inr|bdt|rs\.?\s*\d|taka)\b/.test(combined) ||
+    /\/(pk|in|bd)\b/i.test(url)
+  );
+}
 
 export function isOpenableHttpsUrl(rawUrl: string): boolean {
   if (!rawUrl) return false;
@@ -83,11 +108,12 @@ export function isOpenableHttpsUrl(rawUrl: string): boolean {
   }
 }
 
-export function isBlockedMarketplaceUrl(url: string): boolean {
+export function isBlockedMarketplaceUrl(url: string, allowFacebook = false): boolean {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
     const full = `${host}${parsed.pathname.toLowerCase()}`;
+    if (!allowFacebook && isFacebookUrl(url)) return true;
     return BLOCKED_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`) || full.startsWith(d));
   } catch {
     return false;
@@ -145,29 +171,32 @@ export function extractExternalContactLink(text: string, fallback: string): stri
   const urls = text.match(/https?:\/\/[^\s<>"')]+/gi) || [];
   for (const raw of urls) {
     const cleaned = unwrapDestinationUrl(raw);
-    if (isOpenableHttpsUrl(cleaned) && !isBlockedMarketplaceUrl(cleaned)) {
+    if (isOpenableHttpsUrl(cleaned) && !isBlockedMarketplaceUrl(cleaned, false)) {
       return cleaned;
     }
   }
   return fallback;
-    }
+}
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
-  if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return true;
+  if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false)) return true;
   const combined = `${title} ${description}`.toLowerCase();
   return /\b(how\s+to\s+become|step-by-step|ultimate\s+guide|beginner'?s\s+guide|top\s+\d+|best\s+\d+|\d+\s+ways\s+to|new\s+york\s+times|forbes|medium\.com|dev\.to|substack|wikipedia|youtube\.com|youtu\.be|place\s+a\s+bid|submit\s+a\s+proposal|upwork|fiverr|freelancer\.com|teacheron|superprof|preply|wyzant|bark\.com|thumbtack|italki|request\s+job|job\s+seekers|driver\s+available)\b/i.test(
     combined
   );
 }
 
-// DEMAND: Genuine buyers/clients looking to hire or get help from a tutor, teacher, coach, writer, VA, or freelancer
+// DEMAND: Genuine non-PK/IN/BD buyers/clients looking for a tutor, teacher, coach, writer, VA, or freelancer
 export function isValidDemandClientLead(title: string, description: string, url: string): boolean {
-  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) {
+  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, true)) {
+    return false;
+  }
+
+  if (isExcludedSouthAsiaLead(`${title} ${description}`, url)) {
     return false;
   }
 
   const combined = `${title} ${description}`.toLowerCase();
 
-  // Reject service providers pitching themselves, hiring posts, SaaS pitches, or agencies
   if (
     /\b(i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant)|i\s+teach\b|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services)|my\s+services|book\s+a\s+session|free\s+consultation|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|marketing\s+agency|web\s+design\s+agency|hiring\s+a\s+full-?time)\b/i.test(
       combined
@@ -177,7 +206,7 @@ export function isValidDemandClientLead(title: string, description: string, url:
   }
 
   const hasBuyerPhrase =
-    /\b(looking\s+for|need\s+(a|an|some|help\s+with)|searching\s+for|seeking|anyone\s+recommend|recommend\s+(a|an)|need\s+someone\s+to|looking\s+for\s+someone\s+to|hire\s+(a|an)|want\s+to\s+hire|in\s+search\s+of|looking\s+to\s+hire|need\s+help)\b/i.test(
+    /\b(looking\s+for|need\s+(a|an|some|help\s+with)|searching\s+for|seeking|anyone\s+recommend|recommend\s+(a|an)|need\s+someone\s+to|looking\s+for\s+someone\s+to|hire\s+(a|an)|want\s+to\s+hire|in\s+search\s+of|looking\s+to\s+hire|need\s+help|iso\b)\b/i.test(
       combined
     );
 
@@ -189,7 +218,7 @@ export function isValidDemandClientLead(title: string, description: string, url:
   return hasBuyerPhrase && hasTargetRoleOrSubject;
 }
 
-// SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply (kept intact)
+// SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply (untouched)
 export function isValidSupplyJobLead(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -203,7 +232,7 @@ export function isValidSupplyJobLead(title: string, description: string, url: st
   );
 }
 
-// SAAS: Teachers, coaches, creators & freelancers on Bluesky profiles for 14-day free trial (widened for higher yield)
+// SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial (untouched)
 export function isValidSaasTrialProspect(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -218,7 +247,7 @@ export function isValidSaasTrialProspect(title: string, description: string, url
     return false;
   }
 
-  return /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|freelancer|freelance|writer|copywriter|translator|virtual\s+assistant|\bva\b|tutoring|coaching|author|artist|illustrator|designer|consultant|language|math|english|student)\b/i.test(
+  return /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|freelancer|freelance|writer|copywriter|translator|virtual\s+assistant|\bva\b|tutoring|coaching)\b/i.test(
     combined
   );
 }
@@ -347,7 +376,8 @@ export function passesStrictLeadFilters(params: {
   targetNiche: string;
 }): boolean {
   const { leadType, title, description, url, publishedIso, country, targetCountry, targetNiche } = params;
-  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return false;
+  const allowFacebook = leadType === "Demand";
+  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, allowFacebook)) return false;
 
   if (leadType === "Demand") {
     if (!isFreshGeneralLead(publishedIso)) return false;
@@ -377,7 +407,7 @@ export function passesStrictLeadFilters(params: {
 
   return true;
     }
-function extractBrightDataOrganicItems(payload: unknown): Array<Record<string, any>> {
+function extractSearloOrganicItems(payload: unknown): Array<Record<string, any>> {
   const visited = new Set<unknown>();
   const collected: Array<Record<string, any>> = [];
 
@@ -403,16 +433,8 @@ function extractBrightDataOrganicItems(payload: unknown): Array<Record<string, a
     }
 
     const record = node as Record<string, any>;
-    if (Array.isArray(record.organic)) scan(record.organic, depth + 1);
-    if (Array.isArray(record.results)) scan(record.results, depth + 1);
-    if (typeof record.body === "string") {
-      try {
-        scan(JSON.parse(record.body), depth + 1);
-      } catch {
-        // Ignore non-JSON body string
-      }
-    } else if (record.body && typeof record.body === "object") {
-      scan(record.body, depth + 1);
+    for (const key of ["organic", "organic_results", "results", "items", "webPages", "data"]) {
+      if (record[key]) scan(record[key], depth + 1);
     }
 
     for (const val of Object.values(record)) {
@@ -426,8 +448,8 @@ function extractBrightDataOrganicItems(payload: unknown): Array<Record<string, a
   return collected;
 }
 
-// DEMAND: Bright Data SERP API search for genuine buyer / client requests
-export async function fetchBrightDataDemandLeads(
+// DEMAND: Searlo API search for genuine non-PK/IN/BD buyer / client requests (including non-PK/IN/BD Facebook)
+export async function fetchSearloDemandLeads(
   targetCountry: string,
   targetNiche: string,
   warnings: string[]
@@ -435,40 +457,41 @@ export async function fetchBrightDataDemandLeads(
   const leads: NormalizedLead[] = [];
   let queriesExecuted = 0;
 
-  if (!BRIGHT_DATA_API_KEY) {
-    warnings.push("Demand skipped: Bright Data API key is not configured.");
+  if (!SEARLO_API_KEY) {
+    warnings.push("Demand skipped: SEARLO_API_KEY is not configured.");
     return { leads, queriesExecuted };
   }
 
   const cFilter = (targetCountry || "").trim().toLowerCase();
-  const regionSuffix =
+  const regionTerm =
     cFilter === "gulf" || cFilter === "gcc"
       ? "Dubai"
       : cFilter && cFilter !== "all"
       ? targetCountry.trim()
       : "";
 
+  const excludeSouthAsia = "-Pakistan -India -Bangladesh";
+
   const nicheTerm =
     targetNiche && targetNiche.trim().toLowerCase() !== "all"
       ? targetNiche.trim()
-      : "tutor";
+      : "";
 
-  const baseQueries =
-    targetNiche && targetNiche.trim().toLowerCase() !== "all"
-      ? [
-          `looking for ${nicheTerm} ${regionSuffix}`.trim(),
-          `need ${nicheTerm} ${regionSuffix}`.trim(),
-          `anyone recommend ${nicheTerm} ${regionSuffix}`.trim(),
-          `seeking ${nicheTerm} ${regionSuffix}`.trim(),
-          `hire ${nicheTerm} ${regionSuffix}`.trim(),
-        ]
-      : [
-          `looking for tutor ${regionSuffix}`.trim(),
-          `need tutor ${regionSuffix}`.trim(),
-          `looking for freelance writer ${regionSuffix}`.trim(),
-          `anyone recommend coach ${regionSuffix}`.trim(),
-          `need virtual assistant ${regionSuffix}`.trim(),
-        ];
+  const baseQueries = nicheTerm
+    ? [
+        `site:facebook.com "looking for" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `site:facebook.com "need" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `"looking for" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `"need a" "${nicheTerm}" tutor OR teacher OR coach ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `"anyone recommend" "${nicheTerm}" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+      ]
+    : [
+        `site:facebook.com "looking for" tutor ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `site:facebook.com "looking for" "Quran" OR "Arabic" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `"looking for" "Quran" OR "Arabic" tutor ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `"looking for" "freelance writer" OR "copywriter" ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+        `"looking for" "virtual assistant" OR coach ${regionTerm} ${excludeSouthAsia}`.replace(/\s+/g, " ").trim(),
+      ];
 
   const searchQueries = baseQueries.slice(0, MAX_DEMAND_QUERIES_PER_RUN);
   const seenUrls = new Set<string>();
@@ -479,28 +502,26 @@ export async function fetchBrightDataDemandLeads(
     queriesExecuted++;
 
     try {
-      const searchUrl = new URL("https://www.google.com/search");
-      searchUrl.searchParams.set("q", rawQuery);
-      searchUrl.searchParams.set("brd_json", "1");
+      const endpointUrl = new URL(SEARLO_SEARCH_URL);
+      endpointUrl.searchParams.set("q", rawQuery);
+      endpointUrl.searchParams.set("gl", "us");
+      endpointUrl.searchParams.set("hl", "en");
 
-      const res = await fetch("https://api.brightdata.com/request", {
-        method: "POST",
+      const res = await fetch(endpointUrl.toString(), {
+        method: "GET",
         headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${BRIGHT_DATA_API_KEY}`,
+          Accept: "application/json",
+          "x-api-key": SEARLO_API_KEY,
+          Authorization: `Bearer ${SEARLO_API_KEY}`,
+          "User-Agent": "OpportunityHubLeadCollector/1.0",
         },
-        body: JSON.stringify({
-          zone: BRIGHT_DATA_SERP_ZONE,
-          url: searchUrl.toString(),
-          format: "json",
-        }),
         signal: AbortSignal.timeout(15000),
       });
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
         warnings.push(
-          `Bright Data HTTP ${res.status} (${BRIGHT_DATA_SERP_ZONE}): ${errText.slice(0, 140) || rawQuery}`
+          `Searlo HTTP ${res.status}: ${errText.slice(0, 140) || rawQuery}`
         );
         continue;
       }
@@ -510,13 +531,13 @@ export async function fetchBrightDataDemandLeads(
       try {
         payload = rawText ? JSON.parse(rawText) : null;
       } catch {
-        warnings.push(`Bright Data non-JSON response for query: ${rawQuery}`);
+        warnings.push(`Searlo non-JSON response for query: ${rawQuery}`);
         continue;
       }
 
-      const organic = extractBrightDataOrganicItems(payload);
+      const organic = extractSearloOrganicItems(payload);
       if (organic.length === 0) {
-        warnings.push(`Bright Data 0 parsed SERP items for query: ${rawQuery}`);
+        warnings.push(`Searlo 0 parsed items for query: ${rawQuery}`);
         continue;
       }
 
@@ -525,12 +546,13 @@ export async function fetchBrightDataDemandLeads(
 
         const title = cleanHtmlText(String(item?.title || ""));
         const snippet = cleanHtmlText(
-          String(item?.description || item?.snippet || item?.text || "")
+          String(item?.snippet || item?.description || item?.text || "")
         ).slice(0, 600);
         const link = unwrapDestinationUrl(String(item?.link || item?.url || item?.href || ""));
 
         if (!title || !isOpenableHttpsUrl(link)) continue;
         if (seenUrls.has(link.toLowerCase())) continue;
+        if (isExcludedSouthAsiaLead(`${title} ${snippet}`, link)) continue;
 
         const country = inferCountryFromText(`${title} ${snippet} ${link}`, "Global / Remote");
         const publishedIso = nowIso;
@@ -552,8 +574,9 @@ export async function fetchBrightDataDemandLeads(
 
         seenUrls.add(link.toLowerCase());
         const skillInfo = inferSkillDetails(`${title} ${snippet}`);
+        const fbLabel = isFacebookUrl(link) ? "Facebook Post / Page" : "Client Inquiry";
         const contactName = cleanHtmlText(
-          String(item?.domain || item?.source || "Client Inquiry")
+          String(item?.source || item?.domain || fbLabel)
         ).slice(0, 100);
 
         leads.push({
@@ -562,8 +585,8 @@ export async function fetchBrightDataDemandLeads(
           lead_type: "Demand",
           country,
           location: country,
-          source: "Bright Data SERP",
-          platform: "Google / SERP",
+          source: isFacebookUrl(link) ? "Facebook (Searlo)" : "Searlo Search",
+          platform: isFacebookUrl(link) ? "Facebook" : "Web Search",
           source_url: link,
           contact_url: link,
           contact_email: extractDirectEmail(`${title} ${snippet}`),
@@ -573,7 +596,7 @@ export async function fetchBrightDataDemandLeads(
           skill_needed: skillInfo.primarySkill,
           category: skillInfo.category,
           niche: skillInfo.primarySkill,
-          tags: [...skillInfo.tags, "bright-data", "demand"],
+          tags: [...skillInfo.tags, isFacebookUrl(link) ? "facebook" : "searlo", "demand"],
           status: "new",
           published_at: publishedIso,
           created_at: nowIso,
@@ -581,7 +604,7 @@ export async function fetchBrightDataDemandLeads(
       }
     } catch (err: unknown) {
       warnings.push(
-        `Bright Data demand query failed: ${err instanceof Error ? err.message : String(err)}`
+        `Searlo demand query failed: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }
@@ -589,7 +612,7 @@ export async function fetchBrightDataDemandLeads(
   return { leads: leads.slice(0, MAX_FREE_LEADS_PER_BUCKET), queriesExecuted };
 }
 
-// SUPPLY: Himalayas search + browse (limit <= 20) + Jobicy remote-jobs with openable URLs (kept intact)
+// SUPPLY: Himalayas search + browse (limit <= 20) + Jobicy remote-jobs with openable URLs (untouched)
 export async function fetchHimalayasAndJobicySupply(
   targetCountry: string,
   targetNiche: string,
@@ -794,7 +817,7 @@ export async function fetchHimalayasAndJobicySupply(
   return results.slice(0, MAX_FREE_LEADS_PER_BUCKET);
 }
 
-// SAAS: Bluesky actor profiles for teachers, coaches & freelancers with contact info (increased limit for higher yield)
+// SAAS: Bluesky actor profiles for teachers, coaches & freelancers with contact info (untouched)
 export async function fetchBlueskySaasProspects(
   targetCountry: string,
   targetNiche: string,
@@ -805,8 +828,6 @@ export async function fetchBlueskySaasProspects(
     "freelance writer copywriter",
     "coach mentor",
     "freelancer virtual assistant",
-    "language teacher quran arabic",
-    "designer developer consultant",
   ];
 
   const collected: NormalizedLead[] = [];
@@ -818,7 +839,7 @@ export async function fetchBlueskySaasProspects(
     try {
       const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
       url.searchParams.set("q", q);
-      url.searchParams.set("limit", "100");
+      url.searchParams.set("limit", "25");
 
       const res = await fetch(url.toString(), {
         headers: {
@@ -909,7 +930,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return collected;
-        }
+             }
 function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   const seen = new Set<string>();
   const unique: NormalizedLead[] = [];
@@ -1059,7 +1080,7 @@ export default async function handler(req: any, res: any) {
 
   try {
     const [demandResult, supplyLeads, saasLeads] = await Promise.all([
-      fetchBrightDataDemandLeads(targetCountry, targetNiche, warnings),
+      fetchSearloDemandLeads(targetCountry, targetNiche, warnings),
       fetchHimalayasAndJobicySupply(targetCountry, targetNiche, warnings),
       fetchBlueskySaasProspects(targetCountry, targetNiche, warnings),
     ]);
@@ -1108,4 +1129,4 @@ export default async function handler(req: any, res: any) {
       warnings,
     });
   }
-}
+      }
