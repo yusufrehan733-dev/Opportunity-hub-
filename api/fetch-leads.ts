@@ -12,8 +12,8 @@ const SEARLO_API_KEY = readEnv("SEARLO_API_KEY");
 const SEARLO_DAILY_CAP = 100;
 const MAX_QUERIES_PER_CLICK = 8;
 const DAILY_QUERY_CEILING = 100;
-const COOLDOWN_MS = 15 * 60 * 1000;
-const DEMAND_MAX_AGE_HOURS = 168; // 7 days aligned with Searlo tbs=qdr:w
+const COOLDOWN_MS = 30 * 1000;
+const DEMAND_MAX_AGE_HOURS = 168;
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
 
@@ -140,7 +140,7 @@ export function isFreshGeneralLead(publishedIso?: string | null): boolean {
   if (!publishedIso) return true;
   const ms = new Date(publishedIso).getTime();
   return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
-}
+  }
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -295,7 +295,7 @@ export function isGoldDemandLead(
   );
   const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
   return hasEmail || hasPhoneOrWhatsApp || hasContactCue || hasDirectLink;
-}
+      }
 export function inferCountryFromText(text: string, fallback = "Global / Remote"): string {
   const lower = text.toLowerCase();
   if (/\b(kuwait|kuwaiti|salmiya|hawally|jahra|farwaniya|mangaf|fahaheel)\b|\+965\b/.test(lower)) return "Kuwait";
@@ -622,7 +622,7 @@ function detectPlatformFromUrl(url: string): string {
   } catch {
     return "Web";
   }
-}
+    }
 const MARKETPLACE_EXCLUSIONS =
   '-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com -site:facebook.com -site:indeed.com -site:glassdoor.com -"looking for students" -"for hire" -"new batch" -"free trial"';
 
@@ -686,8 +686,7 @@ function selectDemandQueryBatch(
   const start = (rotationIndex % batchCount) * allowedQueries;
   const slice = pool.slice(start, start + allowedQueries);
   return slice.length ? slice : pool.slice(0, allowedQueries);
-    }
-
+}
 export async function fetchSearloDemandLeads(
   slots: DemandSerpSlot[],
   targetCountry: string,
@@ -834,6 +833,69 @@ function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   return unique;
 }
 
+async function saveLeadsSafely(
+  supabase: SupabaseClient,
+  leads: NormalizedLead[],
+  warnings: string[]
+): Promise<{
+  insertedCount: number;
+  insertedDemand: number;
+  insertedSupply: number;
+  insertedSaas: number;
+}> {
+  if (leads.length === 0) {
+    return { insertedCount: 0, insertedDemand: 0, insertedSupply: 0, insertedSaas: 0 };
+  }
+
+  const urls = leads.map((l) => l.source_url);
+  const { data: existingRows, error: lookupError } = await supabase
+    .from("leads")
+    .select("source_url")
+    .in("source_url", urls);
+
+  let freshLeads = leads;
+  if (!lookupError && Array.isArray(existingRows)) {
+    const existingSet = new Set(existingRows.map((r: any) => String(r?.source_url || "").toLowerCase()));
+    freshLeads = leads.filter((l) => !existingSet.has(l.source_url.toLowerCase()));
+  }
+
+  if (freshLeads.length === 0) {
+    return { insertedCount: 0, insertedDemand: 0, insertedSupply: 0, insertedSaas: 0 };
+  }
+
+  const { data: insertedRows, error: insertError } = await supabase
+    .from("leads")
+    .insert(freshLeads)
+    .select("id, lead_type");
+
+  if (!insertError && Array.isArray(insertedRows)) {
+    return {
+      insertedCount: insertedRows.length,
+      insertedDemand: insertedRows.filter((r: any) => r.lead_type === "Demand").length,
+      insertedSupply: insertedRows.filter((r: any) => r.lead_type === "Supply").length,
+      insertedSaas: insertedRows.filter((r: any) => r.lead_type === "SaaS").length,
+    };
+  }
+
+  warnings.push(`Batch insert fallback (${insertError?.message || "unknown error"})`);
+  let insertedCount = 0;
+  let insertedDemand = 0;
+  let insertedSupply = 0;
+  let insertedSaas = 0;
+
+  for (const lead of freshLeads) {
+    const { error: singleErr } = await supabase.from("leads").insert(lead);
+    if (!singleErr) {
+      insertedCount++;
+      if (lead.lead_type === "Demand") insertedDemand++;
+      else if (lead.lead_type === "Supply") insertedSupply++;
+      else if (lead.lead_type === "SaaS") insertedSaas++;
+    }
+  }
+
+  return { insertedCount, insertedDemand, insertedSupply, insertedSaas };
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== "POST" && req.method !== "GET") {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
@@ -898,27 +960,14 @@ export default async function handler(req: any, res: any) {
     ]);
 
     const combinedLeads = deduplicateLeads([...demandResult.leads, ...freeLeads]);
-
-    let insertedCount = 0;
-    if (combinedLeads.length > 0) {
-      const { data: upserted, error: upsertError } = await supabase
-        .from("leads")
-        .upsert(combinedLeads, { onConflict: "source_url", ignoreDuplicates: true })
-        .select("id");
-
-      if (upsertError) {
-        warnings.push(`Supabase upsert warning: ${upsertError.message}`);
-      } else {
-        insertedCount = Array.isArray(upserted) ? upserted.length : combinedLeads.length;
-      }
-    }
+    const saved = await saveLeadsSafely(supabase, combinedLeads, warnings);
 
     await supabase
       .from("lead_fetch_logs")
       .insert({
         queries_used: demandResult.queriesExecuted,
         leads_fetched: combinedLeads.length,
-        leads_inserted: insertedCount,
+        leads_inserted: saved.insertedCount,
         target_country: targetCountry,
         target_niche: targetNiche,
       })
@@ -928,10 +977,13 @@ export default async function handler(req: any, res: any) {
 
     const summary = {
       totalCollected: combinedLeads.length,
-      insertedCount,
+      insertedCount: saved.insertedCount,
       demandCount: combinedLeads.filter((l) => l.lead_type === "Demand").length,
       supplyCount: combinedLeads.filter((l) => l.lead_type === "Supply").length,
       saasCount: combinedLeads.filter((l) => l.lead_type === "SaaS").length,
+      insertedDemand: saved.insertedDemand,
+      insertedSupply: saved.insertedSupply,
+      insertedSaas: saved.insertedSaas,
       queriesExecuted: demandResult.queriesExecuted,
       remainingToday: Math.max(0, budget.remainingToday - demandResult.queriesExecuted),
     };
@@ -950,4 +1002,4 @@ export default async function handler(req: any, res: any) {
       warnings,
     });
   }
-        }
+      }
