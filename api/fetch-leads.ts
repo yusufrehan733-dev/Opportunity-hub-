@@ -98,7 +98,7 @@ export interface NormalizedLead {
   status: string;
   published_at: string;
   created_at: string;
-  }
+}
 export function isOpenableHttpsUrl(rawUrl: string): boolean {
   if (!rawUrl || typeof rawUrl !== "string") return false;
   const trimmed = rawUrl.trim();
@@ -306,7 +306,7 @@ export function extractExternalContactLink(text: string, fallback: string): stri
     }
   }
   return fallback;
-}
+                                  }
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
   if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false)) return true;
   const combined = `${title} ${description}`.toLowerCase();
@@ -699,7 +699,7 @@ function resolveSkills(targetNiche: string): string[] {
     }
   }
   return [raw];
-    }
+}
 export async function fetchMixedCountrySkillDemand(params: {
   country?: string;
   niche?: string;
@@ -913,7 +913,7 @@ export async function fetchMixedCountrySkillDemand(params: {
   }
 
   return { leads, queriesExecuted, rawHitsCount };
-}
+         }
 async function safeFetchJson(
   url: string,
   init: RequestInit,
@@ -1341,7 +1341,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return shuffleArray(pool).slice(0, effectiveMaxSaas);
-  }
+        }
 export function deduplicateLeads(
   leads: NormalizedLead[],
   existingKeys: Set<string> = new Set()
@@ -1577,30 +1577,39 @@ export async function collectAndStoreLeads(
       leads: [],
     };
   }
-       }
-import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { collectAndStoreLeads } from "./fetchLeads";
+}
+type ApiReqLike = {
+  method?: string;
+  body?: unknown;
+  query?: Record<string, unknown>;
+};
 
-function parseBody(req: VercelRequest): Record<string, unknown> {
-  if (!req.body) return {};
-  if (typeof req.body === "string") {
+type ApiResLike = {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => { json: (payload: unknown) => unknown };
+};
+
+function parseApiBody(rawBody: unknown): Record<string, unknown> {
+  if (!rawBody) return {};
+  if (typeof rawBody === "string") {
     try {
-      const parsed = JSON.parse(req.body);
-      return parsed && typeof parsed === "object" ? parsed : {};
+      const parsed = JSON.parse(rawBody);
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
     } catch {
       return {};
     }
   }
-  return typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+  return typeof rawBody === "object" ? (rawBody as Record<string, unknown>) : {};
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(req: ApiReqLike, res: ApiResLike) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
 
-  if (req.method !== "GET" && req.method !== "POST") {
+  const method = String(req?.method || "POST").toUpperCase();
+  if (method !== "GET" && method !== "POST") {
     return res.status(405).json({
       ok: false,
-      error: `Method ${req.method} not allowed`,
+      error: `Method ${method} not allowed`,
       insertedCount: 0,
       fetchedCount: 0,
       demandCount: 0,
@@ -1608,14 +1617,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       saasCount: 0,
       queriesExecuted: 0,
       rawHitsCount: 0,
-      warnings: [`Unsupported HTTP method: ${req.method}`],
+      warnings: [`Unsupported HTTP method: ${method}`],
       leads: [],
     });
   }
 
   try {
-    const body = req.method === "POST" ? parseBody(req) : {};
-    const query = req.query || {};
+    const body = method === "POST" ? parseApiBody(req?.body) : {};
+    const query = req?.query && typeof req.query === "object" ? req.query : {};
 
     const leadType = String(
       body.leadType ?? body.lead_type ?? query.leadType ?? query.lead_type ?? "ALL"
@@ -1645,8 +1654,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       saasCount: 0,
       queriesExecuted: 0,
       rawHitsCount: 0,
-      warnings: [`Route handler caught error: ${message}`],
+      warnings: [`Route handler error: ${message}`],
       leads: [],
     });
   }
-}
+  }
