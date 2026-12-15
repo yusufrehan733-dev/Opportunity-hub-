@@ -154,14 +154,14 @@ export function extractExternalContactLink(text: string, fallback: string): stri
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
   if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return true;
   const combined = `${title} ${description}`.toLowerCase();
-  return /\b(how\s+to|step-by-step|ultimate\s+guide|beginner'?s\s+guide|top\s+\d+|best\s+\d+|\d+\s+ways\s+to|new\s+york\s+times|forbes|medium\.com|dev\.to|substack|wikipedia|youtube\.com|youtu\.be|place\s+a\s+bid|submit\s+a\s+proposal|upwork|fiverr|freelancer\.com|teacheron|superprof|preply|wyzant|bark\.com|thumbtack|italki|request\s+job|job\s+seekers|driver\s+available)\b/i.test(
+  return /\b(how\s+to\s+become|step-by-step|ultimate\s+guide|beginner'?s\s+guide|top\s+\d+|best\s+\d+|\d+\s+ways\s+to|new\s+york\s+times|forbes|medium\.com|dev\.to|substack|wikipedia|youtube\.com|youtu\.be|place\s+a\s+bid|submit\s+a\s+proposal|upwork|fiverr|freelancer\.com|teacheron|superprof|preply|wyzant|bark\.com|thumbtack|italki|request\s+job|job\s+seekers|driver\s+available)\b/i.test(
     combined
   );
 }
 
-// DEMAND: Genuine buyers/clients looking to hire a teacher, tutor, coach, writer, VA, or freelancer
+// DEMAND: Genuine buyers/clients looking to hire or get help from a tutor, teacher, coach, writer, VA, or freelancer
 export function isValidDemandClientLead(title: string, description: string, url: string): boolean {
-  if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
+  if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) {
     return false;
   }
 
@@ -169,16 +169,24 @@ export function isValidDemandClientLead(title: string, description: string, url:
 
   // Reject service providers pitching themselves, hiring posts, SaaS pitches, or agencies
   if (
-    /\b(i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant)|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services)|my\s+services|book\s+a\s+session|free\s+consultation|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|agency|marketing\s+agency|web\s+design\s+agency)\b/i.test(
+    /\b(i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant)|i\s+teach\b|offering\s+(tutoring|coaching|writing|editing|translation|va\s+services)|my\s+services|book\s+a\s+session|free\s+consultation|14-day\s+trial|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+your\s+resume|submit\s+cv|marketing\s+agency|web\s+design\s+agency|hiring\s+a\s+full-?time)\b/i.test(
       combined
     )
   ) {
     return false;
   }
 
-  return /\b(looking\s+for\s+(a|an|some)\s+(quran|arabic|english|math|maths|science|tutor|teacher|coach|mentor|writer|copywriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|designer)|need\s+(a|an|some)\s+(quran|arabic|english|math|maths|science|tutor|teacher|coach|mentor|writer|copywriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|designer)|searching\s+for\s+(a|an)\s+(tutor|teacher|coach|writer|freelancer|\bva\b)|anyone\s+recommend\s+(a|an)\s+(tutor|teacher|coach|writer|freelancer|\bva\b)|recommend\s+(a|an)\s+(quran|arabic|english|math|tutor|teacher|coach|writer|freelancer|\bva\b)|hire\s+(a|an)\s+(quran|arabic|english|math|tutor|teacher|coach|writer|copywriter|editor|translator|freelancer|virtual\s+assistant|\bva\b))\b/i.test(
-    combined
-  );
+  const hasBuyerPhrase =
+    /\b(looking\s+for|need\s+(a|an|some|help\s+with)|searching\s+for|seeking|anyone\s+recommend|recommend\s+(a|an)|need\s+someone\s+to|looking\s+for\s+someone\s+to|hire\s+(a|an)|want\s+to\s+hire|in\s+search\s+of)\b/i.test(
+      combined
+    );
+
+  const hasTargetRoleOrSubject =
+    /\b(quran|tajweed|hifz|arabic|english|ielts|toefl|math|maths|mathematics|science|tutor|tutoring|teacher|teaching|coach|coaching|mentor|writer|copywriter|ghostwriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|web\s+design|designer)\b/i.test(
+      combined
+    );
+
+  return hasBuyerPhrase && hasTargetRoleOrSubject;
 }
 
 // SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply (kept intact)
@@ -368,7 +376,56 @@ export function passesStrictLeadFilters(params: {
   }
 
   return true;
+      }
+function extractBrightDataOrganicItems(payload: unknown): Array<Record<string, any>> {
+  const visited = new Set<unknown>();
+  const collected: Array<Record<string, any>> = [];
+
+  const scan = (node: unknown, depth: number) => {
+    if (!node || typeof node !== "object" || visited.has(node) || depth > 5) return;
+    visited.add(node);
+
+    if (Array.isArray(node)) {
+      for (const entry of node) {
+        if (entry && typeof entry === "object") {
+          const obj = entry as Record<string, any>;
+          const hasTitle = typeof obj.title === "string" && obj.title.trim().length > 0;
+          const rawUrl = obj.link || obj.url || obj.href;
+          const hasUrl = typeof rawUrl === "string" && rawUrl.trim().length > 0;
+          if (hasTitle && hasUrl) {
+            collected.push(obj);
+          } else {
+            scan(entry, depth + 1);
+          }
+        }
+      }
+      return;
+    }
+
+    const record = node as Record<string, any>;
+    if (Array.isArray(record.organic)) scan(record.organic, depth + 1);
+    if (Array.isArray(record.results)) scan(record.results, depth + 1);
+    if (typeof record.body === "string") {
+      try {
+        scan(JSON.parse(record.body), depth + 1);
+      } catch {
+        // Ignore non-JSON body string
+      }
+    } else if (record.body && typeof record.body === "object") {
+      scan(record.body, depth + 1);
+    }
+
+    for (const val of Object.values(record)) {
+      if (val && typeof val === "object") {
+        scan(val, depth + 1);
+      }
+    }
+  };
+
+  scan(payload, 0);
+  return collected;
 }
+
 // DEMAND: Bright Data SERP API search for genuine buyer / client requests
 export async function fetchBrightDataDemandLeads(
   targetCountry: string,
@@ -386,21 +443,21 @@ export async function fetchBrightDataDemandLeads(
   const cFilter = (targetCountry || "").trim().toLowerCase();
   const regionPhrase =
     cFilter === "gulf" || cFilter === "gcc"
-      ? `(Kuwait OR UAE OR Dubai OR Qatar OR Saudi OR Riyadh OR Bahrain OR Oman)`
+      ? "(Kuwait OR UAE OR Dubai OR Qatar OR Saudi OR Riyadh OR Bahrain OR Oman)"
       : cFilter && cFilter !== "all"
       ? `"${targetCountry}"`
-      : `(Kuwait OR UAE OR Dubai OR Qatar OR Saudi OR remote)`;
+      : "(Kuwait OR UAE OR Dubai OR Qatar OR Saudi OR remote)";
 
   const nichePhrase =
     targetNiche && targetNiche.trim().toLowerCase() !== "all"
       ? `"${targetNiche.trim()}"`
-      : `(tutor OR teacher OR coach OR writer OR freelancer OR "virtual assistant")`;
+      : "(tutor OR teacher OR coach OR writer OR freelancer OR VA)";
 
   const searchQueries = [
-    `"looking for a" ${nichePhrase} ${regionPhrase}`,
-    `"need a" ${nichePhrase} ${regionPhrase}`,
-    `"anyone recommend a" ${nichePhrase} ${regionPhrase}`,
-    `"searching for a" ${nichePhrase} ${regionPhrase}`,
+    `looking for ${nichePhrase} ${regionPhrase}`,
+    `need ${nichePhrase} ${regionPhrase}`,
+    `anyone recommend ${nichePhrase} ${regionPhrase}`,
+    `seeking ${nichePhrase} ${regionPhrase}`,
   ].slice(0, MAX_DEMAND_QUERIES_PER_RUN);
 
   const seenUrls = new Set<string>();
@@ -414,7 +471,6 @@ export async function fetchBrightDataDemandLeads(
       const searchUrl = new URL("https://www.google.com/search");
       searchUrl.searchParams.set("q", rawQuery);
       searchUrl.searchParams.set("num", "20");
-      searchUrl.searchParams.set("tbs", "qdr:w");
       searchUrl.searchParams.set("brd_json", "1");
 
       const res = await fetch("https://api.brightdata.com/request", {
@@ -433,23 +489,24 @@ export async function fetchBrightDataDemandLeads(
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
-        warnings.push(`Bright Data HTTP ${res.status}: ${errText.slice(0, 140) || rawQuery}`);
+        warnings.push(`Bright Data HTTP ${res.status} (${BRIGHT_DATA_SERP_ZONE}): ${errText.slice(0, 140) || rawQuery}`);
         continue;
       }
 
-      const payload = await res.json().catch(() => null);
-      const parsedBody =
-        typeof payload?.body === "string"
-          ? JSON.parse(payload.body)
-          : typeof payload?.body === "object" && payload?.body !== null
-          ? payload.body
-          : payload;
+      const rawText = await res.text().catch(() => "");
+      let payload: unknown = null;
+      try {
+        payload = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        warnings.push(`Bright Data non-JSON response for query: ${rawQuery}`);
+        continue;
+      }
 
-      const organic: Array<Record<string, any>> = Array.isArray(parsedBody?.organic)
-        ? parsedBody.organic
-        : Array.isArray(parsedBody?.results)
-        ? parsedBody.results
-        : [];
+      const organic = extractBrightDataOrganicItems(payload);
+      if (organic.length === 0) {
+        warnings.push(`Bright Data 0 parsed SERP items for query: ${rawQuery}`);
+        continue;
+      }
 
       for (const item of organic) {
         if (leads.length >= MAX_FREE_LEADS_PER_BUCKET) break;
@@ -458,7 +515,7 @@ export async function fetchBrightDataDemandLeads(
         const snippet = cleanHtmlText(
           String(item?.description || item?.snippet || item?.text || "")
         ).slice(0, 600);
-        const link = unwrapDestinationUrl(String(item?.link || item?.url || ""));
+        const link = unwrapDestinationUrl(String(item?.link || item?.url || item?.href || ""));
 
         if (!title || !isOpenableHttpsUrl(link)) continue;
         if (seenUrls.has(link.toLowerCase())) continue;
@@ -836,7 +893,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return collected;
-}
+    }
 function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   const seen = new Set<string>();
   const unique: NormalizedLead[] = [];
@@ -1035,4 +1092,4 @@ export default async function handler(req: any, res: any) {
       warnings,
     });
   }
-                                        }
+      }
