@@ -727,7 +727,14 @@ export async function fetchMixedCountrySkillDemand(params: {
             if (leads.length >= maxTarget) break;
 
             const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
-            if (!link || !isOpenableHttpsUrl(link) || seenUrls.has(link.toLowerCase())) continue;
+            if (
+              !link ||
+              !isOpenableHttpsUrl(link) ||
+              isFacebookUrl(link) ||
+              seenUrls.has(link.toLowerCase())
+            ) {
+              continue;
+            }
 
             const title = cleanHtmlText(String(item.title || item.name || ""));
             const desc = cleanHtmlText(
@@ -760,6 +767,8 @@ export async function fetchMixedCountrySkillDemand(params: {
             const email = extractDirectEmail(`${title} ${desc}`);
             const handleOrPhone = extractContactPhoneOrHandle(`${title} ${desc}`);
             const externalContactUrl = extractExternalContactLink(`${title} ${desc}`, link);
+            if (isFacebookUrl(externalContactUrl)) continue;
+
             const skillInfo = inferSkillDetails(`${title} ${desc} ${task.skill}`);
             const hostname = new URL(link).hostname.replace(/^www\./i, "");
 
@@ -1202,7 +1211,7 @@ export async function fetchBlueskySaasProspects(
 
           const contactSummary = [
             email ? `Email: ${email}` : "",
-            handleOrPhone ? `Handle/Phone: ${handleOrPhone}` : "",
+            handleOrPhone ? `Phone/Handle: ${handleOrPhone}` : "",
             `Profile: ${bestContactUrl}`,
           ]
             .filter(Boolean)
@@ -1251,4 +1260,193 @@ export async function fetchBlueskySaasProspects(
   }
 
   return shuffleArray(pool).slice(0, MAX_SAAS_LEADS);
+}
+export function deduplicateLeads(
+  leads: NormalizedLead[],
+  existingKeys: Set<string> = new Set()
+): NormalizedLead[] {
+  const seen = new Set<string>(existingKeys);
+  const out: NormalizedLead[] = [];
+
+  for (const lead of leads) {
+    if (
+      lead.lead_type === "Demand" &&
+      (isFacebookUrl(lead.source_url || "") || isFacebookUrl(lead.contact_url || ""))
+    ) {
+      continue;
+    }
+
+    const urlKey = (lead.source_url || lead.contact_url || "").trim().toLowerCase();
+    const titleKey = `${(lead.lead_type || "").toLowerCase()}::${(lead.title || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ")}`;
+    const compositeKey = urlKey ? `${lead.lead_type}::${urlKey}` : titleKey;
+
+    if (!compositeKey || seen.has(compositeKey)) continue;
+    if (urlKey && seen.has(urlKey)) continue;
+    if (seen.has(titleKey)) continue;
+
+    seen.add(compositeKey);
+    seen.add(titleKey);
+    if (urlKey) seen.add(urlKey);
+    out.push(lead);
+  }
+
+  return out;
+}
+
+export interface CollectAndStoreParams {
+  leadType?: string;
+  country?: string;
+  niche?: string;
+  limit?: number;
+}
+
+export interface CollectAndStoreResult {
+  ok: boolean;
+  insertedCount: number;
+  fetchedCount: number;
+  demandCount: number;
+  supplyCount: number;
+  saasCount: number;
+  queriesExecuted: number;
+  rawHitsCount: number;
+  warnings: string[];
+  leads: NormalizedLead[];
+}
+
+export async function collectAndStoreLeads(
+  params: CollectAndStoreParams = {}
+): Promise<CollectAndStoreResult> {
+  const warnings: string[] = [];
+  const requestedType = (params.leadType || "ALL").trim().toUpperCase();
+  const targetCountry = (params.country || "ALL").trim();
+  const targetNiche = (params.niche || "ALL").trim();
+  const maxCombinedCeiling = MAX_DEMAND_LEADS + MAX_SUPPLY_LEADS + MAX_SAAS_LEADS;
+  const maxTotal = Math.min(
+    Math.max(Number(params.limit) || maxCombinedCeiling, 1),
+    maxCombinedCeiling
+  );
+
+  const shouldRunDemand = requestedType === "ALL" || requestedType === "DEMAND";
+  const shouldRunSupply = requestedType === "ALL" || requestedType === "SUPPLY";
+  const shouldRunSaas = requestedType === "ALL" || requestedType === "SAAS";
+
+  const [demandSettled, supplySettled, saasSettled] = await Promise.allSettled([
+    shouldRunDemand
+      ? fetchMixedCountrySkillDemand({
+          country: targetCountry,
+          niche: targetNiche,
+          limit: MAX_DEMAND_LEADS,
+          maxQueries: MAX_DEMAND_QUERIES,
+          warnings,
+        })
+      : Promise.resolve({ leads: [] as NormalizedLead[], queriesExecuted: 0, rawHitsCount: 0 }),
+    shouldRunSupply
+      ? fetchMultiSourceSupplyJobs(targetCountry, targetNiche, warnings)
+      : Promise.resolve([] as NormalizedLead[]),
+    shouldRunSaas
+      ? fetchBlueskySaasProspects(targetCountry, targetNiche, warnings)
+      : Promise.resolve([] as NormalizedLead[]),
+  ]);
+
+  const demandLeads =
+    demandSettled.status === "fulfilled"
+      ? demandSettled.value.leads.filter(
+          (l) => !isFacebookUrl(l.source_url || "") && !isFacebookUrl(l.contact_url || "")
+        )
+      : [];
+  const queriesExecuted =
+    demandSettled.status === "fulfilled" ? demandSettled.value.queriesExecuted : 0;
+  const rawHitsCount =
+    demandSettled.status === "fulfilled" ? demandSettled.value.rawHitsCount : 0;
+  const supplyLeads = supplySettled.status === "fulfilled" ? supplySettled.value : [];
+  const saasLeads = saasSettled.status === "fulfilled" ? saasSettled.value : [];
+
+  const supabase = getSupabaseClient();
+  const existingKeys = new Set<string>();
+
+  if (supabase) {
+    const { data: existingRows, error: existingErr } = await supabase
+      .from("leads")
+      .select("lead_type, source_url, title")
+      .order("created_at", { ascending: false })
+      .limit(2000);
+
+    if (existingErr) {
+      warnings.push(`Existing leads lookup warning: ${existingErr.message}`);
+    } else if (Array.isArray(existingRows)) {
+      for (const row of existingRows) {
+        const u = String(row?.source_url || "").trim().toLowerCase();
+        const t = String(row?.lead_type || "").trim();
+        const titleNorm = `${t.toLowerCase()}::${String(row?.title || "")
+          .trim()
+          .toLowerCase()
+          .replace(/\s+/g, " ")}`;
+        if (titleNorm !== "::") existingKeys.add(titleNorm);
+        if (u) {
+          existingKeys.add(u);
+          if (t) existingKeys.add(`${t}::${u}`);
+        }
+      }
+    }
+  }
+
+  const combined = deduplicateLeads(
+    [...demandLeads, ...supplyLeads, ...saasLeads],
+    existingKeys
+  ).slice(0, maxTotal);
+
+  let insertedCount = 0;
+
+  if (supabase && combined.length > 0) {
+    const dbRows = combined.map((item) => ({
+      id: randomUUID(),
+      title: item.title,
+      description: item.description,
+      lead_type: item.lead_type,
+      country: item.country,
+      location: item.location,
+      source: item.source,
+      platform: item.platform,
+      source_url: item.source_url,
+      contact_url: item.contact_url,
+      contact_email: item.contact_email || null,
+      contact_name: item.contact_name || null,
+      name: item.name || null,
+      skill: item.skill,
+      skill_needed: item.skill_needed,
+      category: item.category,
+      niche: item.niche,
+      tags: item.tags,
+      status: item.status,
+      published_at: item.published_at,
+      created_at: item.created_at,
+    }));
+
+    const { error } = await supabase.from("leads").insert(dbRows);
+    if (error) {
+      warnings.push(`Supabase insert warning: ${error.message}`);
+    } else {
+      insertedCount = dbRows.length;
+    }
+  } else if (supabase && combined.length === 0) {
+    warnings.push("No unseen leads matched filters in this run; existing leads in DB remain unchanged.");
+  } else if (!supabase && combined.length > 0) {
+    warnings.push("Supabase env vars missing; returned leads without persisting to DB.");
+  }
+
+  return {
+    ok: true,
+    insertedCount,
+    fetchedCount: combined.length,
+    demandCount: combined.filter((l) => l.lead_type === "Demand").length,
+    supplyCount: combined.filter((l) => l.lead_type === "Supply").length,
+    saasCount: combined.filter((l) => l.lead_type === "SaaS").length,
+    queriesExecuted,
+    rawHitsCount,
+    warnings,
+    leads: combined,
+  };
 }
