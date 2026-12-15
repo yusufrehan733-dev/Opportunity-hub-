@@ -22,7 +22,7 @@ const BRIGHT_DATA_SERP_ZONE =
 
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
-const MAX_DEMAND_QUERIES_PER_RUN = 4;
+const MAX_DEMAND_QUERIES_PER_RUN = 5;
 
 let cachedSupabase: SupabaseClient | null = null;
 
@@ -150,7 +150,7 @@ export function extractExternalContactLink(text: string, fallback: string): stri
     }
   }
   return fallback;
-  }
+    }
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
   if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return true;
   const combined = `${title} ${description}`.toLowerCase();
@@ -177,12 +177,12 @@ export function isValidDemandClientLead(title: string, description: string, url:
   }
 
   const hasBuyerPhrase =
-    /\b(looking\s+for|need\s+(a|an|some|help\s+with)|searching\s+for|seeking|anyone\s+recommend|recommend\s+(a|an)|need\s+someone\s+to|looking\s+for\s+someone\s+to|hire\s+(a|an)|want\s+to\s+hire|in\s+search\s+of)\b/i.test(
+    /\b(looking\s+for|need\s+(a|an|some|help\s+with)|searching\s+for|seeking|anyone\s+recommend|recommend\s+(a|an)|need\s+someone\s+to|looking\s+for\s+someone\s+to|hire\s+(a|an)|want\s+to\s+hire|in\s+search\s+of|looking\s+to\s+hire|need\s+help)\b/i.test(
       combined
     );
 
   const hasTargetRoleOrSubject =
-    /\b(quran|tajweed|hifz|arabic|english|ielts|toefl|math|maths|mathematics|science|tutor|tutoring|teacher|teaching|coach|coaching|mentor|writer|copywriter|ghostwriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|web\s+design|designer)\b/i.test(
+    /\b(quran|tajweed|hifz|arabic|english|ielts|toefl|math|maths|mathematics|science|tutor|tutoring|teacher|teaching|coach|coaching|mentor|writer|copywriter|ghostwriter|editor|translator|freelancer|virtual\s+assistant|\bva\b|developer|web\s+design|designer|lesson|lessons)\b/i.test(
       combined
     );
 
@@ -203,7 +203,7 @@ export function isValidSupplyJobLead(title: string, description: string, url: st
   );
 }
 
-// SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial (kept intact)
+// SAAS: Teachers, coaches, creators & freelancers on Bluesky profiles for 14-day free trial (widened for higher yield)
 export function isValidSaasTrialProspect(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -218,7 +218,7 @@ export function isValidSaasTrialProspect(title: string, description: string, url
     return false;
   }
 
-  return /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|freelancer|freelance|writer|copywriter|translator|virtual\s+assistant|\bva\b|tutoring|coaching)\b/i.test(
+  return /\b(teacher|tutor|coach|mentor|educator|instructor|quran|tajweed|arabic|freelancer|freelance|writer|copywriter|translator|virtual\s+assistant|\bva\b|tutoring|coaching|author|artist|illustrator|designer|consultant|language|math|english|student)\b/i.test(
     combined
   );
 }
@@ -376,7 +376,7 @@ export function passesStrictLeadFilters(params: {
   }
 
   return true;
-      }
+    }
 function extractBrightDataOrganicItems(payload: unknown): Array<Record<string, any>> {
   const visited = new Set<unknown>();
   const collected: Array<Record<string, any>> = [];
@@ -441,25 +441,36 @@ export async function fetchBrightDataDemandLeads(
   }
 
   const cFilter = (targetCountry || "").trim().toLowerCase();
-  const regionPhrase =
+  const regionSuffix =
     cFilter === "gulf" || cFilter === "gcc"
-      ? "(Kuwait OR UAE OR Dubai OR Qatar OR Saudi OR Riyadh OR Bahrain OR Oman)"
+      ? "Dubai"
       : cFilter && cFilter !== "all"
-      ? `"${targetCountry}"`
-      : "(Kuwait OR UAE OR Dubai OR Qatar OR Saudi OR remote)";
+      ? targetCountry.trim()
+      : "";
 
-  const nichePhrase =
+  const nicheTerm =
     targetNiche && targetNiche.trim().toLowerCase() !== "all"
-      ? `"${targetNiche.trim()}"`
-      : "(tutor OR teacher OR coach OR writer OR freelancer OR VA)";
+      ? targetNiche.trim()
+      : "tutor";
 
-  const searchQueries = [
-    `looking for ${nichePhrase} ${regionPhrase}`,
-    `need ${nichePhrase} ${regionPhrase}`,
-    `anyone recommend ${nichePhrase} ${regionPhrase}`,
-    `seeking ${nichePhrase} ${regionPhrase}`,
-  ].slice(0, MAX_DEMAND_QUERIES_PER_RUN);
+  const baseQueries =
+    targetNiche && targetNiche.trim().toLowerCase() !== "all"
+      ? [
+          `looking for ${nicheTerm} ${regionSuffix}`.trim(),
+          `need ${nicheTerm} ${regionSuffix}`.trim(),
+          `anyone recommend ${nicheTerm} ${regionSuffix}`.trim(),
+          `seeking ${nicheTerm} ${regionSuffix}`.trim(),
+          `hire ${nicheTerm} ${regionSuffix}`.trim(),
+        ]
+      : [
+          `looking for tutor ${regionSuffix}`.trim(),
+          `need tutor ${regionSuffix}`.trim(),
+          `looking for freelance writer ${regionSuffix}`.trim(),
+          `anyone recommend coach ${regionSuffix}`.trim(),
+          `need virtual assistant ${regionSuffix}`.trim(),
+        ];
 
+  const searchQueries = baseQueries.slice(0, MAX_DEMAND_QUERIES_PER_RUN);
   const seenUrls = new Set<string>();
   const nowIso = new Date().toISOString();
 
@@ -470,7 +481,6 @@ export async function fetchBrightDataDemandLeads(
     try {
       const searchUrl = new URL("https://www.google.com/search");
       searchUrl.searchParams.set("q", rawQuery);
-      searchUrl.searchParams.set("num", "20");
       searchUrl.searchParams.set("brd_json", "1");
 
       const res = await fetch("https://api.brightdata.com/request", {
@@ -489,7 +499,9 @@ export async function fetchBrightDataDemandLeads(
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
-        warnings.push(`Bright Data HTTP ${res.status} (${BRIGHT_DATA_SERP_ZONE}): ${errText.slice(0, 140) || rawQuery}`);
+        warnings.push(
+          `Bright Data HTTP ${res.status} (${BRIGHT_DATA_SERP_ZONE}): ${errText.slice(0, 140) || rawQuery}`
+        );
         continue;
       }
 
@@ -540,7 +552,9 @@ export async function fetchBrightDataDemandLeads(
 
         seenUrls.add(link.toLowerCase());
         const skillInfo = inferSkillDetails(`${title} ${snippet}`);
-        const contactName = cleanHtmlText(String(item?.domain || item?.source || "Client Inquiry")).slice(0, 100);
+        const contactName = cleanHtmlText(
+          String(item?.domain || item?.source || "Client Inquiry")
+        ).slice(0, 100);
 
         leads.push({
           title: title.slice(0, 220),
@@ -780,7 +794,7 @@ export async function fetchHimalayasAndJobicySupply(
   return results.slice(0, MAX_FREE_LEADS_PER_BUCKET);
 }
 
-// SAAS: Bluesky actor profiles for teachers, coaches & freelancers with contact info (kept intact)
+// SAAS: Bluesky actor profiles for teachers, coaches & freelancers with contact info (increased limit for higher yield)
 export async function fetchBlueskySaasProspects(
   targetCountry: string,
   targetNiche: string,
@@ -791,6 +805,8 @@ export async function fetchBlueskySaasProspects(
     "freelance writer copywriter",
     "coach mentor",
     "freelancer virtual assistant",
+    "language teacher quran arabic",
+    "designer developer consultant",
   ];
 
   const collected: NormalizedLead[] = [];
@@ -802,7 +818,7 @@ export async function fetchBlueskySaasProspects(
     try {
       const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
       url.searchParams.set("q", q);
-      url.searchParams.set("limit", "25");
+      url.searchParams.set("limit", "100");
 
       const res = await fetch(url.toString(), {
         headers: {
@@ -893,7 +909,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return collected;
-    }
+        }
 function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   const seen = new Set<string>();
   const unique: NormalizedLead[] = [];
@@ -1092,4 +1108,4 @@ export default async function handler(req: any, res: any) {
       warnings,
     });
   }
-      }
+}
