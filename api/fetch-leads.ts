@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { randomUUID } from "crypto";
 
 function readEnv(key: string): string {
   const val = process.env[key];
@@ -296,7 +297,7 @@ export function isGoldDemandLead(
   );
   const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
   return hasEmail || hasPhoneOrWhatsApp || hasContactCue || hasDirectLink;
-    }
+}
 export function inferCountryFromText(text: string, fallback = "Global / Remote"): string {
   const lower = text.toLowerCase();
   if (/\b(kuwait|kuwaiti|salmiya|hawally|jahra|farwaniya|mangaf|fahaheel)\b|\+965\b/.test(lower)) return "Kuwait";
@@ -457,7 +458,7 @@ export function resolvePaidDemandBudget(params: {
     remainingToday,
     reason: allowedQueries > 0 ? "Ready" : "Query budget zero",
   };
-  }
+}
 function extractXmlBlocks(xml: string, tagName: string): string[] {
   const regex = new RegExp(`<${tagName}\\b[^>]*>[\\s\\S]*?<\\/${tagName}>`, "gi");
   return xml.match(regex) || [];
@@ -621,7 +622,6 @@ function detectPlatformFromUrl(url: string): string {
     if (host.includes("threads.net")) return "Threads";
     return host.replace(/^www\./, "");
   } catch {
-    
     return "Web";
   }
 }
@@ -835,6 +835,44 @@ function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   return unique;
 }
 
+function toDbLeadRow(lead: NormalizedLead): Record<string, unknown> {
+  return {
+    id: randomUUID(),
+    title: lead.title,
+    description: lead.description,
+    lead_type: lead.lead_type,
+    country: lead.country,
+    city: lead.country === "Global / Remote" ? "Remote" : lead.country,
+    source: lead.source,
+    source_url: lead.source_url,
+    contact_url: lead.contact_url,
+    contact_email: lead.contact_email || null,
+    contact_phone: null,
+    contact_name: lead.contact_name,
+    client_name: lead.contact_name,
+    name: lead.name,
+    skill: lead.skill,
+    skill_needed: lead.skill_needed,
+    category: lead.category,
+    subcategory: lead.niche,
+    niche: lead.niche,
+    tags: lead.tags,
+    status: lead.status,
+    published_at: lead.published_at,
+    created_at: lead.created_at,
+    external_id: lead.source_url,
+    currency: null,
+    budget: null,
+    company: null,
+    raw_data: {
+      platform: lead.platform,
+      source: lead.source,
+      niche: lead.niche,
+      tags: lead.tags,
+    },
+  };
+}
+
 async function saveLeadsSafely(
   supabase: SupabaseClient,
   leads: NormalizedLead[],
@@ -855,6 +893,10 @@ async function saveLeadsSafely(
     .select("source_url")
     .in("source_url", urls);
 
+  if (lookupError) {
+    warnings.push(`Lookup warning: ${lookupError.message}`);
+  }
+
   let freshLeads = leads;
   if (!lookupError && Array.isArray(existingRows)) {
     const existingSet = new Set(existingRows.map((r: any) => String(r?.source_url || "").toLowerCase()));
@@ -865,9 +907,11 @@ async function saveLeadsSafely(
     return { insertedCount: 0, insertedDemand: 0, insertedSupply: 0, insertedSaas: 0 };
   }
 
+  const rowsToInsert = freshLeads.map((l) => toDbLeadRow(l));
+
   const { data: insertedRows, error: insertError } = await supabase
     .from("leads")
-    .insert(freshLeads)
+    .insert(rowsToInsert)
     .select("id, lead_type");
 
   if (!insertError && Array.isArray(insertedRows)) {
@@ -879,20 +923,27 @@ async function saveLeadsSafely(
     };
   }
 
-  warnings.push(`Batch insert fallback (${insertError?.message || "unknown error"})`);
+  warnings.push(`Batch insert error: ${insertError?.message || "unknown error"}`);
   let insertedCount = 0;
   let insertedDemand = 0;
   let insertedSupply = 0;
   let insertedSaas = 0;
+  let lastSingleErr = "";
 
-  for (const lead of freshLeads) {
-    const { error: singleErr } = await supabase.from("leads").insert(lead);
+  for (const row of rowsToInsert) {
+    const { error: singleErr } = await supabase.from("leads").insert(row);
     if (!singleErr) {
       insertedCount++;
-      if (lead.lead_type === "Demand") insertedDemand++;
-      else if (lead.lead_type === "Supply") insertedSupply++;
-      else if (lead.lead_type === "SaaS") insertedSaas++;
+      if (row.lead_type === "Demand") insertedDemand++;
+      else if (row.lead_type === "Supply") insertedSupply++;
+      else if (row.lead_type === "SaaS") insertedSaas++;
+    } else {
+      lastSingleErr = singleErr.message;
     }
+  }
+
+  if (lastSingleErr && insertedCount === 0) {
+    warnings.push(`Row insert failed: ${lastSingleErr}`);
   }
 
   return { insertedCount, insertedDemand, insertedSupply, insertedSaas };
