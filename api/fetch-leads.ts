@@ -22,7 +22,7 @@ const GENERAL_MAX_AGE_DAYS = 45;
 export const MAX_DEMAND_LEADS = 300;
 export const MAX_SUPPLY_LEADS = 500;
 export const MAX_SAAS_LEADS = 120;
-const MAX_DEMAND_QUERIES = 24;
+const MAX_DEMAND_QUERIES = 28;
 
 export interface CountryTarget {
   label: string;
@@ -42,16 +42,18 @@ export const SUPPORTED_COUNTRIES: Record<string, CountryTarget> = {
 };
 
 export const SKILL_QUERY_SETS: Record<string, string[]> = {
-  math: ["math tutor", "maths tutor", "calculus tutor"],
-  quran: ["quran tutor", "tajweed teacher", "hifz tutor"],
-  arabic: ["arabic tutor", "arabic teacher", "arabic translator"],
-  english: ["english tutor", "ielts tutor", "spoken english teacher"],
-  art: ["painting teacher", "art tutor", "drawing teacher"],
-  law: ["legal writer", "law writer", "contract writer"],
-  writing: ["freelance writer", "copywriter", "content editor"],
+  math: ["math tutor", "calculus tutor", "algebra tutor"],
+  english: ["english tutor", "ielts tutor", "essay editor"],
+  science: ["physics tutor", "chemistry tutor", "biology tutor"],
+  quran: ["quran tutor", "tajweed teacher"],
+  arabic: ["arabic tutor", "arabic translator"],
+  coding: ["web developer", "react developer", "python developer", "shopify developer"],
+  design: ["ui ux designer", "graphic designer", "logo designer", "brand designer"],
+  video: ["video editor", "youtube video editor", "short form video editor"],
+  writing: ["freelance writer", "copywriter", "content writer"],
+  marketing: ["digital marketer", "seo specialist", "social media manager"],
+  va: ["virtual assistant", "executive assistant", "data entry freelancer"],
   coaching: ["life coach", "career coach", "business coach"],
-  va: ["virtual assistant", "executive assistant"],
-  tech: ["web designer", "freelance developer", "video editor"],
 };
 
 let cachedSupabase: SupabaseClient | null = null;
@@ -124,7 +126,11 @@ export function isOpenableHttpsUrl(rawUrl: string): boolean {
   }
 }
 
-export function isBlockedMarketplaceUrl(rawUrl: string, allowSocialForumPosts = false): boolean {
+export function isBlockedMarketplaceUrl(
+  rawUrl: string,
+  allowSocialForumPosts = false,
+  allowLinkedInAndTikTok = false
+): boolean {
   try {
     const host = new URL(rawUrl).hostname.toLowerCase();
     const marketplaceDomains = [
@@ -141,7 +147,6 @@ export function isBlockedMarketplaceUrl(rawUrl: string, allowSocialForumPosts = 
       "bark.com",
       "thumbtack.com",
       "italki.com",
-      "linkedin.com",
       "indeed.com",
       "glassdoor.com",
       "monster.com",
@@ -158,12 +163,14 @@ export function isBlockedMarketplaceUrl(rawUrl: string, allowSocialForumPosts = 
     if (marketplaceDomains.some((d) => host === d || host.endsWith(`.${d}`))) {
       return true;
     }
+
     if (!allowSocialForumPosts) {
       const blockedSocialHosts = [
         "facebook.com",
         "fb.com",
-        "instagram.com",
+        "linkedin.com",
         "tiktok.com",
+        "instagram.com",
         "youtube.com",
         "youtu.be",
         "x.com",
@@ -173,7 +180,30 @@ export function isBlockedMarketplaceUrl(rawUrl: string, allowSocialForumPosts = 
       if (blockedSocialHosts.some((d) => host === d || host.endsWith(`.${d}`))) {
         return true;
       }
+      return false;
     }
+
+    const alwaysBlockedSocialHosts = [
+      "facebook.com",
+      "fb.com",
+      "instagram.com",
+      "youtube.com",
+      "youtu.be",
+      "x.com",
+      "twitter.com",
+      "pinterest.com",
+    ];
+    if (alwaysBlockedSocialHosts.some((d) => host === d || host.endsWith(`.${d}`))) {
+      return true;
+    }
+
+    if (!allowLinkedInAndTikTok) {
+      const liOrTt = ["linkedin.com", "tiktok.com"];
+      if (liOrTt.some((d) => host === d || host.endsWith(`.${d}`))) {
+        return true;
+      }
+    }
+
     return false;
   } catch {
     return true;
@@ -299,16 +329,16 @@ export function extractExternalContactLink(text: string, fallback: string): stri
     const cleaned = unwrapDestinationUrl(raw);
     if (
       isOpenableHttpsUrl(cleaned) &&
-      !isBlockedMarketplaceUrl(cleaned, false) &&
+      !isBlockedMarketplaceUrl(cleaned, true, true) &&
       !isFacebookUrl(cleaned)
     ) {
       return cleaned;
     }
   }
   return fallback;
-}
+  }
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
-  if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false)) return true;
+  if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false, false)) return true;
   const combined = `${title} ${description}`.toLowerCase();
   return /\b(how\s+to\s+become|step-by-step|ultimate\s+guide|beginner'?s\s+guide|top\s+\d+|best\s+\d+|\d+\s+ways\s+to|new\s+york\s+times|forbes|wikipedia|youtube\.com|youtu\.be|place\s+a\s+bid|submit\s+a\s+proposal|upwork|fiverr|freelancer\.com|teacheron|superprof|preply|wyzant|bark\.com|thumbtack|italki|request\s+job|job\s+seekers|driver\s+available)\b/i.test(
     combined
@@ -323,7 +353,7 @@ export function isValid72hBuyerWithContact(
   if (
     !title ||
     !isOpenableHttpsUrl(url) ||
-    isBlockedMarketplaceUrl(url, false) ||
+    isBlockedMarketplaceUrl(url, true, true) ||
     isFacebookUrl(url)
   ) {
     return false;
@@ -339,16 +369,18 @@ export function isValid72hBuyerWithContact(
     return false;
   }
 
+  // Exclude teacher, tutor, and freelancer self-promotions
   if (
-    /\b(looking\s+for\s+students|accepting\s+(new\s+)?students|spots?\s+available|my\s+rates|hourly\s+rate|i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant|artist|painter|developer|designer)|offering\s+(tutoring|coaching|writing|editing|translation|classes|services)|book\s+a\s+session|free\s+consultation|we'?re\s+hiring|now\s+hiring|job\s+opening|apply\s+now|send\s+(your\s+)?resume|submit\s+cv|hiring\s+agency|recruitment\s+agency)\b/i.test(
+    /\b(looking\s+for\s+students|accepting\s+(new\s+)?students|spots?\s+available|my\s+rates|hourly\s+rate|i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant|artist|painter|developer|designer|marketer)|offering\s+(tutoring|coaching|writing|editing|translation|classes|services|design|development)|book\s+a\s+session|free\s+consultation|dm\s+me\s+for\s+rates|open\s+for\s+commissions)\b/i.test(
       combined
     )
   ) {
     return false;
   }
 
+  // Require explicit client buyer / hiring / recommendation phrasing
   const hasBuyerIntent =
-    /\b(looking\s+for|need\s+(a|an|someone|help|tutor|teacher|writer|coach|designer|developer)|needed|we\s+need|recommend(ation|ations)?\s+(for|a|an)|anyone\s+(know|have|recommend|got)|does\s+anyone\s+(know|have|recommend)|where\s+(can\s+i|to)\s+find|seeking\s+(a|an|someone)|in\s+search\s+of|want\s+to\s+hire|looking\s+to\s+hire|hire\s+(a|an))\b/i.test(
+    /\b(looking\s+for\s+(a|an|someone)|need\s+(a|an|someone|help\s+with|tutor|teacher|writer|coach|designer|developer)|we\s+need\s+(a|an)|want\s+to\s+hire|looking\s+to\s+hire|anyone\s+(know|have|recommend)|recommend\s+(a|an|good)|seeking\s+(a|an|freelance|freelancer)|in\s+search\s+of\s+(a|an)|budget\s*[:$]|\$\d+|freelancer\s+needed|developer\s+needed|designer\s+needed|writer\s+needed|editor\s+needed|tutor\s+needed)\b/i.test(
       combined
     );
 
@@ -479,21 +511,21 @@ export function inferSkillDetails(text: string): {
     return { primarySkill: "Law & Legal Writing", category: "Writing & Translation", tags };
   }
   if (
-    /\b(ielts|toefl|esl|efl|english\s+tutor|english\s+teacher|english\s+class|spoken\s+english)\b/.test(
+    /\b(ielts|toefl|esl|efl|english\s+tutor|english\s+teacher|english\s+class|spoken\s+english|essay\s+edit)\b/.test(
       lower
     )
   ) {
     addTag("english");
     if (/ielts/.test(lower)) addTag("ielts");
-    return { primarySkill: "English Tutoring", category: "Education & Tutoring", tags };
+    return { primarySkill: "English Tutoring & Editing", category: "Education & Tutoring", tags };
   }
   if (
-    /\b(math|maths|mathematics|algebra|calculus|geometry|igcse|gcse|a-level|sat\s+math)\b/.test(
+    /\b(math|maths|mathematics|algebra|calculus|geometry|statistics|physics|chemistry|biology|stem|igcse|gcse|a-level|sat\s+math)\b/.test(
       lower
     )
   ) {
-    addTag("math");
-    return { primarySkill: "Math & STEM Tutoring", category: "Education & Tutoring", tags };
+    addTag("math-science");
+    return { primarySkill: "Math & Science Tutoring", category: "Education & Tutoring", tags };
   }
   if (
     /\b(french|spanish|german|turkish|language\s+tutor|language\s+teacher|language\s+class)\b/.test(
@@ -523,12 +555,20 @@ export function inferSkillDetails(text: string): {
     addTag("writing");
     return { primarySkill: "Writing & Translation", category: "Writing & Translation", tags };
   }
-  if (/\b(virtual\s+assistant|\bva\b|executive\s+assistant|admin\s+support)\b/.test(lower)) {
+  if (/\b(virtual\s+assistant|\bva\b|executive\s+assistant|admin\s+support|data\s+entry)\b/.test(lower)) {
     addTag("virtual-assistant");
     return { primarySkill: "Virtual Assistant", category: "Operations & Support", tags };
   }
   if (
-    /\b(wordpress|shopify|webflow|web\s+design|ui\/ux|frontend|backend|fullstack|developer|graphic\s+design|video\s+edit)\b/.test(
+    /\b(digital\s+market\w*|seo|social\s+media\s+manag\w*|ads\s+manag\w*)\b/.test(
+      lower
+    )
+  ) {
+    addTag("marketing");
+    return { primarySkill: "Digital Marketing", category: "Marketing & Growth", tags };
+  }
+  if (
+    /\b(wordpress|shopify|webflow|web\s+design|ui\s*\/?\s*ux|frontend|backend|fullstack|react|python|developer|graphic\s+design|logo\s+design|video\s+edit)\b/.test(
       lower
     )
   ) {
@@ -574,10 +614,10 @@ export function matchesNicheFilter(text: string, targetNiche: string): boolean {
     return /\b(law\s+writ(?:ing|er)|legal\s+writ(?:ing|er)|legal|contract)\b/.test(lower);
   }
   if (n.includes("english") || n.includes("ielts") || n.includes("toefl")) {
-    return /\b(english|ielts|toefl|esl|efl)\b/.test(lower);
+    return /\b(english|ielts|toefl|esl|efl|essay)\b/.test(lower);
   }
-  if (n.includes("math") || n.includes("stem")) {
-    return /\b(math|maths|mathematics|algebra|calculus|geometry|stem)\b/.test(lower);
+  if (n.includes("math") || n.includes("science") || n.includes("stem") || n.includes("physics") || n.includes("chemistry") || n.includes("biology")) {
+    return /\b(math|maths|mathematics|algebra|calculus|geometry|statistics|physics|chemistry|biology|stem)\b/.test(lower);
   }
   if (n.includes("tutor") || n.includes("teach") || n.includes("educat")) {
     return /\b(tutor|tutoring|teacher|teaching|educator|instructor)\b/.test(lower);
@@ -588,11 +628,14 @@ export function matchesNicheFilter(text: string, targetNiche: string): boolean {
   if (n.includes("writ") || n.includes("copywrit") || n.includes("translat")) {
     return /\b(writer|writing|copywriter|copywriting|editor|translator|translation)\b/.test(lower);
   }
-  if (n.includes("virtual") || n === "va" || n.includes("assistant")) {
-    return /\b(virtual\s+assistant|\bva\b|assistant|admin)\b/.test(lower);
+  if (n.includes("market") || n.includes("seo") || n.includes("social")) {
+    return /\b(market\w*|seo|social\s+media|ads)\b/.test(lower);
   }
-  if (n.includes("web") || n.includes("dev") || n.includes("design") || n.includes("freelanc")) {
-    return /\b(developer|development|web|frontend|backend|fullstack|ui\/ux|designer|freelancer|freelance)\b/.test(
+  if (n.includes("virtual") || n === "va" || n.includes("assistant") || n.includes("data")) {
+    return /\b(virtual\s+assistant|\bva\b|assistant|admin|data\s+entry)\b/.test(lower);
+  }
+  if (n.includes("web") || n.includes("dev") || n.includes("design") || n.includes("video") || n.includes("freelanc")) {
+    return /\b(developer|development|web|frontend|backend|fullstack|ui\s*\/?\s*ux|designer|video\s+edit\w*|freelancer|freelance)\b/.test(
       lower
     );
   }
@@ -662,7 +705,7 @@ function resolveSkills(targetNiche: string): string[] {
   const raw = (targetNiche || "ALL").trim();
   const n = raw.toLowerCase();
   if (!n || n === "all") {
-    return Object.values(SKILL_QUERY_SETS).map((list) => list[0]);
+    return shuffleArray(Object.values(SKILL_QUERY_SETS).flat()).slice(0, 14);
   }
 
   const tokens = raw
@@ -726,211 +769,211 @@ export async function fetchMixedCountrySkillDemand(params: {
   const countries = resolveCountries(targetCountry);
   const skills = resolveSkills(targetNiche);
 
-  const buildTasks = (useStrictDate: boolean) => {
-    const tasks: Array<{
-      q: string;
-      country: CountryTarget;
-      skill: string;
-      useStrictDate: boolean;
-    }> = [];
-    for (const c of countries) {
-      for (const skill of skills) {
-        tasks.push({
-          country: c,
-          skill,
-          useStrictDate,
-          q: useStrictDate
-            ? `"looking for" "${skill}" ${c.label} -site:facebook.com -site:fb.com`
-            : `need ${skill} ${c.queryTerm} -site:facebook.com -site:fb.com`,
-        });
-      }
+  const queryTasks: Array<{
+    q: string;
+    country: CountryTarget;
+    skill: string;
+    channel: string;
+    useStrictDate: boolean;
+  }> = [];
+
+  for (const c of countries) {
+    for (const skill of skills) {
+      queryTasks.push({
+        country: c,
+        skill,
+        channel: "web-client",
+        useStrictDate: true,
+        q: `("looking for a ${skill}" OR "need a ${skill}" OR "want to hire" "${skill}" OR "recommend a ${skill}") ${c.label} -site:facebook.com -site:fb.com`,
+      });
+      queryTasks.push({
+        country: c,
+        skill,
+        channel: "linkedin",
+        useStrictDate: true,
+        q: `site:linkedin.com ("looking for a ${skill}" OR "need a ${skill}" OR "hiring a ${skill}") ${c.label}`,
+      });
+      queryTasks.push({
+        country: c,
+        skill,
+        channel: "tiktok",
+        useStrictDate: false,
+        q: `site:tiktok.com ("looking for a ${skill}" OR "need a ${skill}" OR "recommend a ${skill}") ${c.label}`,
+      });
     }
-    return shuffleArray(tasks).slice(0, maxQueries);
-  };
+  }
 
-  const runBatchPass = async (
-    tasks: Array<{
-      q: string;
-      country: CountryTarget;
-      skill: string;
-      useStrictDate: boolean;
-    }>
-  ) => {
-    for (let i = 0; i < tasks.length; i += 4) {
-      if (leads.length >= maxTarget) break;
-      const batch = tasks.slice(i, i + 4);
+  const selectedTasks = shuffleArray(queryTasks).slice(0, maxQueries);
 
-      await Promise.allSettled(
-        batch.map(async (task) => {
-          if (leads.length >= maxTarget) return;
-          queriesExecuted += 1;
+  for (let i = 0; i < selectedTasks.length; i += 4) {
+    if (leads.length >= maxTarget) break;
+    const batch = selectedTasks.slice(i, i + 4);
 
-          try {
-            const searchUrl = new URL(SEARLO_SEARCH_URL);
-            searchUrl.searchParams.set("q", task.q);
-            searchUrl.searchParams.set("gl", task.country.gl);
-            searchUrl.searchParams.set("hl", "en");
-            searchUrl.searchParams.set("limit", "10");
-            if (task.useStrictDate) {
-              searchUrl.searchParams.set("dateRestrict", "d7");
-            }
+    await Promise.allSettled(
+      batch.map(async (task) => {
+        if (leads.length >= maxTarget) return;
+        queriesExecuted += 1;
 
-            const res = await fetch(searchUrl.toString(), {
-              method: "GET",
-              headers: {
-                Accept: "application/json",
-                "x-api-key": SEARLO_API_KEY,
-                "User-Agent": "OpportunityHubCollector/1.0",
-              },
-              signal: AbortSignal.timeout(8000),
-            });
-
-            const rawText = await res.text().catch(() => "");
-            if (!res.ok) {
-              warnings.push(
-                `Searlo HTTP ${res.status} [${task.country.label} / ${task.skill}]: ${rawText.slice(
-                  0,
-                  120
-                )}`
-              );
-              return;
-            }
-
-            let data: Record<string, unknown> = {};
-            try {
-              const parsed = JSON.parse(rawText);
-              if (parsed && typeof parsed === "object") {
-                data = parsed as Record<string, unknown>;
-              }
-            } catch {
-              warnings.push(
-                `Searlo invalid JSON [${task.country.label} / ${task.skill}]: ${rawText.slice(0, 120)}`
-              );
-              return;
-            }
-
-            const rawItems: Array<Record<string, unknown>> = Array.isArray(data?.organic)
-              ? (data.organic as Array<Record<string, unknown>>)
-              : Array.isArray(data?.results)
-              ? (data.results as Array<Record<string, unknown>>)
-              : Array.isArray(data?.items)
-              ? (data.items as Array<Record<string, unknown>>)
-              : [];
-
-            rawHitsCount += rawItems.length;
-
-            for (const item of rawItems) {
-              if (leads.length >= maxTarget) break;
-
-              const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
-              if (
-                !link ||
-                !isOpenableHttpsUrl(link) ||
-                isFacebookUrl(link) ||
-                seenUrls.has(link.toLowerCase())
-              ) {
-                continue;
-              }
-
-              const title = cleanHtmlText(String(item.title || item.name || ""));
-              const desc = cleanHtmlText(
-                String(item.snippet || item.description || item.content || title)
-              ).slice(0, 600);
-
-              if (isFacebookUrl(`${title} ${desc}`)) continue;
-
-              const publishedRaw =
-                item.date || item.published_at || item.publishedAt || item.created_at || "";
-              let publishedIso = nowIso;
-              if (publishedRaw) {
-                const parsedDate = new Date(String(publishedRaw));
-                if (!Number.isNaN(parsedDate.getTime())) {
-                  publishedIso = parsedDate.toISOString();
-                }
-              }
-
-              if (task.useStrictDate && !isWithin72Hours(publishedIso)) continue;
-              if (!isValid72hBuyerWithContact(title, desc, link)) continue;
-
-              const inferredCountry = inferCountryFromText(
-                `${title} ${desc} ${link}`,
-                task.country.label
-              );
-
-              if (!matchesCountryFilter(inferredCountry, targetCountry)) continue;
-              if (!matchesNicheFilter(`${title} ${desc} ${task.skill}`, targetNiche)) continue;
-
-              seenUrls.add(link.toLowerCase());
-
-              const email = extractDirectEmail(`${title} ${desc}`);
-              const handleOrPhone = extractContactPhoneOrHandle(`${title} ${desc}`);
-              const externalContactUrl = extractExternalContactLink(`${title} ${desc}`, link);
-              if (isFacebookUrl(externalContactUrl)) continue;
-
-              const skillInfo = inferSkillDetails(`${title} ${desc} ${task.skill}`);
-              let hostname = task.country.label;
-              try {
-                hostname = new URL(link).hostname.replace(/^www\./i, "");
-              } catch {
-                hostname = "web";
-              }
-
-              const contactSummary = [
-                email ? `Email: ${email}` : "",
-                handleOrPhone ? `Phone/Handle: ${handleOrPhone}` : "",
-                `Post/Contact URL: ${externalContactUrl || link}`,
-              ]
-                .filter(Boolean)
-                .join(" | ");
-
-              leads.push({
-                title: title.slice(0, 220),
-                description: `${desc || title} — Contact: ${contactSummary}`.slice(0, 700),
-                lead_type: "Demand",
-                country: inferredCountry,
-                location: inferredCountry,
-                source: "Searlo Web Search",
-                platform: hostname,
-                source_url: link,
-                contact_url: externalContactUrl || link,
-                contact_email: email,
-                contact_name: hostname.slice(0, 100),
-                name: hostname.slice(0, 100),
-                skill: skillInfo.primarySkill,
-                skill_needed: skillInfo.primarySkill,
-                category: skillInfo.category,
-                niche: skillInfo.primarySkill,
-                tags: [
-                  ...skillInfo.tags,
-                  inferredCountry.toLowerCase().replace(/\s+/g, "-"),
-                  "demand",
-                  email ? "direct-email" : handleOrPhone ? "direct-handle" : "direct-link",
-                ],
-                status: "new",
-                published_at: publishedIso,
-                created_at: nowIso,
-              });
-            }
-          } catch (err: unknown) {
-            warnings.push(
-              `Searlo query failed [${task.country.label} / ${task.skill}]: ${
-                err instanceof Error ? err.message : String(err)
-              }`
-            );
+        try {
+          const searchUrl = new URL(SEARLO_SEARCH_URL);
+          searchUrl.searchParams.set("q", task.q);
+          searchUrl.searchParams.set("gl", task.country.gl);
+          searchUrl.searchParams.set("hl", "en");
+          searchUrl.searchParams.set("limit", "10");
+          if (task.useStrictDate) {
+            searchUrl.searchParams.set("dateRestrict", "d7");
           }
-        })
-      );
-    }
-  };
 
-  await runBatchPass(buildTasks(true));
+          const res = await fetch(searchUrl.toString(), {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+              "x-api-key": SEARLO_API_KEY,
+              "User-Agent": "OpportunityHubCollector/1.0",
+            },
+            signal: AbortSignal.timeout(8000),
+          });
 
-  if (leads.length === 0) {
-    await runBatchPass(buildTasks(false).slice(0, Math.min(8, maxQueries)));
+          const rawText = await res.text().catch(() => "");
+          if (!res.ok) {
+            warnings.push(
+              `Searlo HTTP ${res.status} [${task.channel} / ${task.country.label} / ${task.skill}]: ${rawText.slice(
+                0,
+                120
+              )}`
+            );
+            return;
+          }
+
+          let data: Record<string, unknown> = {};
+          try {
+            const parsed = JSON.parse(rawText);
+            if (parsed && typeof parsed === "object") {
+              data = parsed as Record<string, unknown>;
+            }
+          } catch {
+            warnings.push(
+              `Searlo invalid JSON [${task.channel} / ${task.skill}]: ${rawText.slice(0, 120)}`
+            );
+            return;
+          }
+
+          const rawItems: Array<Record<string, unknown>> = Array.isArray(data?.organic)
+            ? (data.organic as Array<Record<string, unknown>>)
+            : Array.isArray(data?.results)
+            ? (data.results as Array<Record<string, unknown>>)
+            : Array.isArray(data?.items)
+            ? (data.items as Array<Record<string, unknown>>)
+            : [];
+
+          rawHitsCount += rawItems.length;
+
+          for (const item of rawItems) {
+            if (leads.length >= maxTarget) break;
+
+            const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
+            if (
+              !link ||
+              !isOpenableHttpsUrl(link) ||
+              isFacebookUrl(link) ||
+              seenUrls.has(link.toLowerCase())
+            ) {
+              continue;
+            }
+
+            const title = cleanHtmlText(String(item.title || item.name || ""));
+            const desc = cleanHtmlText(
+              String(item.snippet || item.description || item.content || title)
+            ).slice(0, 600);
+
+            if (isFacebookUrl(`${title} ${desc}`)) continue;
+            if (!isValid72hBuyerWithContact(title, desc, link)) continue;
+
+            const publishedRaw =
+              item.date || item.published_at || item.publishedAt || item.created_at || "";
+            let publishedIso = nowIso;
+            if (publishedRaw) {
+              const parsedDate = new Date(String(publishedRaw));
+              if (!Number.isNaN(parsedDate.getTime())) {
+                publishedIso = parsedDate.toISOString();
+              }
+            }
+
+            if (task.useStrictDate && !isWithin72Hours(publishedIso)) continue;
+
+            const inferredCountry = inferCountryFromText(
+              `${title} ${desc} ${link}`,
+              task.country.label
+            );
+
+            if (!matchesCountryFilter(inferredCountry, targetCountry)) continue;
+            if (!matchesNicheFilter(`${title} ${desc} ${task.skill}`, targetNiche)) continue;
+
+            seenUrls.add(link.toLowerCase());
+
+            const email = extractDirectEmail(`${title} ${desc}`);
+            const handleOrPhone = extractContactPhoneOrHandle(`${title} ${desc}`);
+            const externalContactUrl = extractExternalContactLink(`${title} ${desc}`, link);
+            if (isFacebookUrl(externalContactUrl)) continue;
+
+            const skillInfo = inferSkillDetails(`${title} ${desc} ${task.skill}`);
+            let hostname = task.channel;
+            try {
+              hostname = new URL(link).hostname.replace(/^www\./i, "");
+            } catch {
+              hostname = task.channel;
+            }
+
+            const contactSummary = [
+              email ? `Email: ${email}` : "",
+              handleOrPhone ? `Phone/Handle: ${handleOrPhone}` : "",
+              `Post/Contact URL: ${externalContactUrl || link}`,
+            ]
+              .filter(Boolean)
+              .join(" | ");
+
+            leads.push({
+              title: title.slice(0, 220),
+              description: `${desc || title} — Client Contact: ${contactSummary}`.slice(0, 700),
+              lead_type: "Demand",
+              country: inferredCountry,
+              location: inferredCountry,
+              source: `Searlo (${hostname})`,
+              platform: hostname,
+              source_url: link,
+              contact_url: externalContactUrl || link,
+              contact_email: email,
+              contact_name: hostname.slice(0, 100),
+              name: hostname.slice(0, 100),
+              skill: skillInfo.primarySkill,
+              skill_needed: skillInfo.primarySkill,
+              category: skillInfo.category,
+              niche: skillInfo.primarySkill,
+              tags: [
+                ...skillInfo.tags,
+                inferredCountry.toLowerCase().replace(/\s+/g, "-"),
+                "demand",
+                "client-lead",
+                task.channel,
+              ],
+              status: "new",
+              published_at: publishedIso,
+              created_at: nowIso,
+            });
+          }
+        } catch (err: unknown) {
+          warnings.push(
+            `Searlo query failed [${task.channel} / ${task.country.label} / ${task.skill}]: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      })
+    );
   }
 
   return { leads, queriesExecuted, rawHitsCount };
-  }
+}
 async function safeFetchJson(
   url: string,
   init: RequestInit,
@@ -1358,7 +1401,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return shuffleArray(pool).slice(0, effectiveMaxSaas);
-          }
+}
 export function deduplicateLeads(
   leads: NormalizedLead[],
   existingKeys: Set<string> = new Set()
@@ -1594,7 +1637,7 @@ export async function collectAndStoreLeads(
       leads: [],
     };
   }
-       }
+                 }
 type ApiReqLike = {
   method?: string;
   body?: unknown;
@@ -1675,4 +1718,4 @@ export default async function handler(req: ApiReqLike, res: ApiResLike) {
       leads: [],
     });
   }
-      }
+    }
