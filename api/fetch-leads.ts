@@ -12,7 +12,7 @@ const SEARLO_API_KEY = readEnv("SEARLO_API_KEY");
 const SEARLO_DAILY_CAP = 100;
 const MAX_QUERIES_PER_CLICK = 8;
 const DAILY_QUERY_CEILING = 100;
-const COOLDOWN_MS = 30 * 1000;
+const COOLDOWN_MS = 15 * 1000;
 const DEMAND_MAX_AGE_HOURS = 168;
 const GENERAL_MAX_AGE_DAYS = 14;
 const MAX_FREE_LEADS_PER_BUCKET = 35;
@@ -66,7 +66,8 @@ const BLOCKED_DOMAINS = [
   "guru.com", "truelancer.com", "workana.com", "99designs.com", "bark.com",
   "thumbtack.com", "teacheron.com", "superprof.com", "preply.com", "wyzant.com",
   "urbanpro.com", "care.com", "mytutor.co.uk", "firsttutors.com", "italki.com",
-  "facebook.com", "fb.com", "indeed.com", "glassdoor.com", "linkedin.com/jobs",
+  "facebook.com", "fb.com", "m.facebook.com", "indeed.com", "glassdoor.com",
+  "linkedin.com/jobs", "pinterest.com", "tiktok.com", "instagram.com",
 ];
 
 export function isBlockedMarketplaceUrl(url: string): boolean {
@@ -97,9 +98,9 @@ export function extractVerifiedFreshIso(
     const n = Number(m[1]);
     const unit = m[2].toLowerCase();
     if (unit === "m" || unit.startsWith("min")) return n * 60 * 1000;
-    if (unit === "h" || unit === "hr" || unit.startsWith("hour")) return n * 3600 * 1000;
+    if (unit === "h" || unit.startsWith("hr") || unit.startsWith("hour")) return n * 3600 * 1000;
     if (unit === "d" || unit.startsWith("day")) return n * 86400 * 1000;
-    if (unit === "w" || unit === "wk" || unit.startsWith("week")) return n * 7 * 86400 * 1000;
+    if (unit === "w" || unit.startsWith("wk") || unit.startsWith("week")) return n * 7 * 86400 * 1000;
     if (unit === "mo" || unit.startsWith("month")) return n * 30 * 86400 * 1000;
     return n * 365 * 86400 * 1000;
   };
@@ -140,7 +141,7 @@ export function isFreshGeneralLead(publishedIso?: string | null): boolean {
   if (!publishedIso) return true;
   const ms = new Date(publishedIso).getTime();
   return Number.isNaN(ms) ? true : Date.now() - ms <= GENERAL_MAX_AGE_DAYS * 86400000;
-  }
+}
 export function unwrapDestinationUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   let cleaned = rawUrl.trim();
@@ -212,7 +213,7 @@ export function matchesTargetNicheTitle(title: string): boolean {
 
 export function isSellerOrAgencyPitch(title: string, description: string): boolean {
   const combined = `${title} ${description}`.toLowerCase();
-  return /\b(for\s+hire|i\s+am\s+(a|an)|i'?m\s+(a|an)|my\s+name\s+is|with\s+over\s+\d+\s+years|years['’]?\s+experience|available\s+for\s+(hire|tutoring|teaching|coaching|work|projects)|offering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)|looking\s+for\s+(more\s+|new\s+)?(students|clients|learners|pupils|kids\s+to\s+teach)|need\s+(more\s+|new\s+)?(students|clients|learners|pupils)|seeking\s+(more\s+|new\s+)?(students|clients|learners|pupils)|taking\s+(on\s+)?(new\s+|more\s+)?(students|clients|learners)|accepting\s+(new\s+|more\s+)?(students|clients|learners)|new\s+batch(es)?\s+(starting|open|available)|slots?\s+available|spots?\s+open|enroll\s+now|admission(s)?\s+(open|started)|free\s+(trial|demo)\s+(class|lesson|session)|book\s+(a|your)\s+(free\s+)?(consultation|call|session|taster|trial|demo)|free\s+(consultation|discovery\s+call|taster\s+session)|schedule\s+a\s+(no[- ]cost|free)\s+consultation|my\s+(services|portfolio|approach|story|book|blog|rates|packages|students|clients|classes|lessons|sessions)|our\s+(services|team|agency|academy|institute|center|centre|programmes|programs|clients|tutors|teachers)|we\s+(offer|provide|specialize|teach|help)|join\s+my\s+mailing\s+list|sign\s+up\s+(to|for)\s+(our|my)\s+newsletter|testimonials|client\s+feedback|google\s+rating|based\s+on\s+\d+\s+reviews|trading\s+name\s+of|registered\s+in\s+england|company\s+no\.?|all\s+rights\s+reserved|privacy\s+policy|cookie\s+policy|register\s+as\s+a\s+tutor|are\s+you\s+looking\s+for\s+(a|an)|looking\s+for\s+a\s+\w+\s+who\s+doesn['’]?t|i\s+help\s+(people|brands|clients|professionals)|when\s+you\s+work\s+with\s+me|want\s+to\s+work\s+with\s+me|get\s+in\s+touch\s+for\s+your\s+free|become\s+a\s+full[- ]?time\s+freelance|coaching\s+hours|platforms?\s+to\s+join|how\s+to\s+(get|find)\s+(students|clients)|teaching\s+tips|tutoring\s+tips|certif(ied|icate)\s+(quran\s+)?(teacher|tutor)|ijazah|qari|qaria|ustadh|ustadha|clients?\s+hunting|apna\s+name|apni\s+services|number\s+save|status\s+k\s+zariye|share\s+(your|apni)\s+services|drop\s+(your\s+)?(services|number|whatsapp)|send\s+(your\s+)?(cv|resume|services|number)|commission\s+basis)\b/i.test(
+  return /\b(for\s+hire|i\s+am\s+(a|an)|i'?m\s+(a|an)|my\s+name\s+is|with\s+over\s+\d+\s+years|years['’]?\s+experience|available\s+for\s+(hire|tutoring|teaching|coaching|work|projects)|offering\s+(online\s+)?(quran|arabic|tutoring|teaching|coaching|writing|translation)|looking\s+for\s+(more\s+|new\s+)?(students|clients|learners|pupils|kids\s+to\s+teach)|need\s+(more\s+|new\s+)?(students|clients|learners|pupils)|seeking\s+(more\s+|new\s+)?(students|clients|learners|pupils)|taking\s+(on\s+)?(new\s+|more\s+)?(students|clients|learners)|accepting\s+(new\s+|more\s+)?(students|clients|learners)|new\s+batch(es)?\s+(starting|open|available)|slots?\s+available|spots?\s+open|enroll\s+now|admission(s)?\s+(open|started)|free\s+(trial|demo)\s+(class|lesson|session)|book\s+(a|your)\s+(free\s+)?(consultation|call|session|taster|trial|demo)|free\s+(consultation|discovery\s+call|taster\s+session)|schedule\s+a\s+(no[- ]cost|free)\s+consultation|my\s+(services|portfolio|approach|story|book|blog|rates|packages|students|clients|classes|lessons|sessions)|our\s+(services|team|agency|academy|institute|center|centre|programmes|programs|clients|tutors|teachers)|we\s+(offer|provide|specialize|teach|help)|join\s+my\s+mailing\s+list|sign\s+up\s+(to|for)\s+(our|my)\s+newsletter|testimonials|client\s+feedback|google\s+rating|based\s+on\s+\d+\s+reviews|trading\s+name\s+of|registered\s+in\s+england|company\s+no\.?|all\s+rights\s+reserved|privacy\s+policy|cookie\s+policy|register\s+as\s+a\s+tutor|are\s+you\s+looking\s+for\s+(a|an)|looking\s+for\s+a\s+\w+\s+who\s+doesn['’]?t|i\s+help\s+(people|brands|clients|professionals)|when\s+you\s+work\s+with\s+me|want\s+to\s+work\s+with\s+me|get\s+in\s+touch\s+for\s+your\s+free|become\s+a\s+full[- ]?time\s+freelance|coaching\s+hours|platforms?\s+to\s+join|how\s+to\s+(get|find)\s+(students|clients)|teaching\s+tips|tutoring\s+tips|certif(ied|icate)\s+(quran\s+)?(teacher|tutor)|ijazah|qari|qaria|ustadh|ustadha|clients?\s+hunting|apna\s+name|apni\s+services|number\s+save|status\s+k\s+zariye|share\s+(your|apni)\s+services|drop\s+(your\s+)?(services|number|whatsapp)|send\s+(your\s+)?(cv|resume|services|number)|commission\s+basis|dm\s+for\s+details|inbox\s+me|join\s+our\s+telegram|whatsapp\s+group)\b/i.test(
     combined
   );
 }
@@ -295,7 +296,7 @@ export function isGoldDemandLead(
   );
   const hasDirectLink = /^https?:\/\//i.test(url) && !url.includes("google.com/search");
   return hasEmail || hasPhoneOrWhatsApp || hasContactCue || hasDirectLink;
-      }
+    }
 export function inferCountryFromText(text: string, fallback = "Global / Remote"): string {
   const lower = text.toLowerCase();
   if (/\b(kuwait|kuwaiti|salmiya|hawally|jahra|farwaniya|mangaf|fahaheel)\b|\+965\b/.test(lower)) return "Kuwait";
@@ -456,7 +457,7 @@ export function resolvePaidDemandBudget(params: {
     remainingToday,
     reason: allowedQueries > 0 ? "Ready" : "Query budget zero",
   };
-}
+  }
 function extractXmlBlocks(xml: string, tagName: string): string[] {
   const regex = new RegExp(`<${tagName}\\b[^>]*>[\\s\\S]*?<\\/${tagName}>`, "gi");
   return xml.match(regex) || [];
@@ -620,11 +621,12 @@ function detectPlatformFromUrl(url: string): string {
     if (host.includes("threads.net")) return "Threads";
     return host.replace(/^www\./, "");
   } catch {
+    
     return "Web";
   }
-    }
+}
 const MARKETPLACE_EXCLUSIONS =
-  '-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com -site:facebook.com -site:indeed.com -site:glassdoor.com -"looking for students" -"for hire" -"new batch" -"free trial"';
+  '-site:upwork.com -site:fiverr.com -site:freelancer.com -site:peopleperhour.com -site:guru.com -site:teacheron.com -site:superprof.com -site:preply.com -site:wyzant.com -site:bark.com -site:thumbtack.com -site:italki.com -site:facebook.com -site:fb.com -site:instagram.com -site:tiktok.com -site:indeed.com -site:glassdoor.com -"looking for students" -"for hire" -"new batch" -"free trial" -"ijazah" -"qari"';
 
 interface DemandSerpSlot {
   nicheLabel: string;
@@ -634,12 +636,12 @@ interface DemandSerpSlot {
 }
 
 const DEMAND_SERP_POOL: DemandSerpSlot[] = [
-  { nicheLabel: "Quran & Kids", countryLabel: "UAE", gl: "ae", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "age" OR "year old" OR "dubai" OR "uae" OR "+971") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Kids", countryLabel: "Kuwait", gl: "kw", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "age" OR "year old" OR "kuwait" OR "+965") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Kids", countryLabel: "Saudi Arabia", gl: "sa", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "age" OR "year old" OR "riyadh" OR "jeddah" OR "+966") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Kids", countryLabel: "Qatar", gl: "qa", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "age" OR "year old" OR "doha" OR "qatar" OR "+974") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Kids", countryLabel: "UK", gl: "gb", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "age" OR "year old" OR "london" OR "uk" OR "+44") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Quran & Kids", countryLabel: "US", gl: "us", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "age" OR "year old" OR "whatsapp" OR "phone") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Kids", countryLabel: "UAE", gl: "ae", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "year old" OR "dubai" OR "uae" OR "+971") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Kids", countryLabel: "Kuwait", gl: "kw", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "year old" OR "kuwait" OR "+965") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Kids", countryLabel: "Saudi Arabia", gl: "sa", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "year old" OR "riyadh" OR "jeddah" OR "+966") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Kids", countryLabel: "Qatar", gl: "qa", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "year old" OR "doha" OR "qatar" OR "+974") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Kids", countryLabel: "UK", gl: "gb", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "year old" OR "london" OR "uk" OR "+44") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Quran & Kids", countryLabel: "US", gl: "us", query: `("need quran teacher" OR "looking for quran teacher" OR "need a quran tutor" OR "looking for a quran tutor") ("my kid" OR "my son" OR "my daughter" OR "year old" OR "whatsapp" OR "email") ${MARKETPLACE_EXCLUSIONS}` },
   { nicheLabel: "Arabic & Tutoring", countryLabel: "UAE", gl: "ae", query: `("need arabic tutor" OR "looking for arabic tutor" OR "need math tutor" OR "need english tutor") ("my kid" OR "my son" OR "my daughter" OR "dubai" OR "uae" OR "+971") ${MARKETPLACE_EXCLUSIONS}` },
   { nicheLabel: "Arabic & Tutoring", countryLabel: "Kuwait", gl: "kw", query: `("need arabic tutor" OR "looking for arabic tutor" OR "need math tutor" OR "need english tutor") ("my kid" OR "my son" OR "my daughter" OR "kuwait" OR "+965") ${MARKETPLACE_EXCLUSIONS}` },
   { nicheLabel: "Arabic & Tutoring", countryLabel: "Saudi Arabia", gl: "sa", query: `("need arabic tutor" OR "looking for arabic tutor" OR "need math tutor" OR "need english tutor") ("my kid" OR "my son" OR "my daughter" OR "saudi" OR "+966") ${MARKETPLACE_EXCLUSIONS}` },
@@ -648,7 +650,7 @@ const DEMAND_SERP_POOL: DemandSerpSlot[] = [
   { nicheLabel: "Tutoring & Coaching", countryLabel: "Canada", gl: "ca", query: `("need math tutor" OR "need english tutor" OR "need french tutor" OR "need quran teacher") ("my kid" OR "my son" OR "my daughter" OR "canada") ${MARKETPLACE_EXCLUSIONS}` },
   { nicheLabel: "Writing & Translation", countryLabel: "Global / Remote", query: `("need a writer" OR "looking for a writer" OR "need copywriter" OR "need translator") ("email" OR "whatsapp" OR "dm" OR "contact") ${MARKETPLACE_EXCLUSIONS}` },
   { nicheLabel: "VA & WordPress", countryLabel: "Global / Remote", query: `("need virtual assistant" OR "looking for virtual assistant" OR "need wordpress" OR "need editor") ("email" OR "whatsapp" OR "dm" OR "contact") ${MARKETPLACE_EXCLUSIONS}` },
-  { nicheLabel: "Parent Quran Request", countryLabel: "Global / Remote", query: `("need quran teacher" OR "looking for quran teacher" OR "need female quran teacher") ("for my" OR "my kid" OR "my son" OR "my daughter" OR "age") ${MARKETPLACE_EXCLUSIONS}` },
+  { nicheLabel: "Parent Quran Request", countryLabel: "Global / Remote", query: `("need quran teacher" OR "looking for quran teacher" OR "need female quran teacher") ("for my" OR "my kid" OR "my son" OR "my daughter" OR "year old") ${MARKETPLACE_EXCLUSIONS}` },
   { nicheLabel: "Tutor & Coach Request", countryLabel: "Global / Remote", query: `("looking for a tutor" OR "need a tutor" OR "looking for a coach" OR "need a coach") ("for my" OR "for myself" OR "whatsapp" OR "contact") ${MARKETPLACE_EXCLUSIONS}` },
 ];
 
@@ -1002,4 +1004,4 @@ export default async function handler(req: any, res: any) {
       warnings,
     });
   }
-      }
+}
