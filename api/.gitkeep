@@ -17,12 +17,12 @@ const SEARLO_API_KEY =
 const SEARLO_SEARCH_URL =
   readEnv("SEARLO_SEARCH_URL") || "https://api.searlo.tech/api/v1/search/web";
 
-const DEMAND_MAX_AGE_DAYS = 7;
-const GENERAL_MAX_AGE_DAYS = 21;
-const MAX_DEMAND_LEADS = 35;
+const DEMAND_MAX_AGE_DAYS = 14;
+const GENERAL_MAX_AGE_DAYS = 30;
+const MAX_DEMAND_LEADS = 60;
 const MAX_SUPPLY_LEADS = 500;
 const MAX_SAAS_LEADS = 120;
-const MAX_DEMAND_SEARLO_QUERIES = 6;
+const MAX_DEMAND_SEARLO_QUERIES = 10;
 
 let cachedSupabase: SupabaseClient | null = null;
 
@@ -257,7 +257,7 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
   );
 }
 
-// DEMAND: High-signal buyer intent on Reddit, Quora & open web forums (blocks provider pitches, groups, agencies, FB & South Asia)
+// DEMAND: Broader natural buyer wording on open web forums while blocking provider pitches, agencies, FB & South Asia
 export function isValidDemandClientLead(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false) || isFacebookUrl(url)) {
     return false;
@@ -278,7 +278,7 @@ export function isValidDemandClientLead(title: string, description: string, url:
   }
 
   const hasBuyerPhrase =
-    /\b(any\s+recommendations?\s+for|anyone\s+know\s+a\s+good|where\s+can\s+i\s+find\s+(a|an)|does\s+anyone\s+have\s+(a|an)|looking\s+for\s+a\s+recommendation|need\s+a\s+(tutor|teacher|coach|writer|translator|editor|designer|va|virtual\s+assistant)\s+for|looking\s+for\s+someone\s+to\s+(teach|translate|write|edit|design|tutor|coach)|need\s+someone\s+to\s+(teach|translate|write|edit|design|tutor|coach)|need\s+help\s+(finding\s+(a|an)|with\s+my)|want\s+to\s+hire\s+(a|an)|looking\s+to\s+hire\s+(a|an))\b/i.test(
+    /\b(any\s+recommendations?\s+for|recommend\s+(a|an|any)|anyone\s+know\s+(a|an|any)|does\s+anyone\s+know|where\s+can\s+i\s+find\s+(a|an|any)|where\s+to\s+find\s+(a|an|any)|does\s+anyone\s+have\s+(a|an|any)|looking\s+for\s+(a|an|any|someone)|searching\s+for\s+(a|an|any|someone)|seeking\s+(a|an|any|someone)|in\s+search\s+of\s+(a|an|any)|need\s+(a|an|someone)|looking\s+for\s+someone\s+to\s+(teach|translate|write|edit|design|tutor|coach|help)|need\s+someone\s+to\s+(teach|translate|write|edit|design|tutor|coach|help)|need\s+help\s+(finding\s+(a|an)|with\s+my)|want\s+to\s+hire\s+(a|an)|looking\s+to\s+hire\s+(a|an)|hiring\s+(a|an)\s+(freelance|part-?time|private|personal|online))\b/i.test(
       combined
     );
 
@@ -503,13 +503,145 @@ export function passesStrictLeadFilters(params: {
   return true;
 }
 export async function fetchMultiSourceDemandLeads(
-  _targetCountry: string,
-  _targetNiche: string,
+  targetCountry: string,
+  targetNiche: string,
   warnings: string[]
 ): Promise<{ leads: NormalizedLead[]; queriesExecuted: number }> {
-  // Temporarily held while SaaS and Supply leads are verified first.
-  warnings.push("Demand collector paused while SaaS and Supply leads are being verified.");
-  return { leads: [], queriesExecuted: 0 };
+  const leads: NormalizedLead[] = [];
+  const seenUrls = new Set<string>();
+  const nowIso = new Date().toISOString();
+
+  if (!SEARLO_API_KEY) {
+    warnings.push("SEARLO_API_KEY missing; Demand collector skipped.");
+    return { leads: [], queriesExecuted: 0 };
+  }
+
+  const queryPool = shuffleArray([
+    `"looking for a" tutor OR teacher OR coach OR writer OR translator`,
+    `"need someone to" teach OR tutor OR translate OR write OR edit OR design`,
+    `"recommendations for" tutor OR teacher OR coach OR writer OR virtual assistant`,
+    `"anyone know a" tutor OR teacher OR coach OR translator OR designer`,
+    `"seeking a" tutor OR teacher OR coach OR freelance writer OR editor`,
+    `"looking for" quran OR tajweed OR arabic OR english tutor`,
+    `"need help finding" tutor OR coach OR writer OR virtual assistant`,
+    `"want to hire" freelance writer OR editor OR designer OR tutor`,
+    `"looking to hire" coach OR tutor OR translator OR developer`,
+    `"where to find a" tutor OR language teacher OR coach OR designer`,
+  ]);
+
+  const queriesToRun = queryPool.slice(0, MAX_DEMAND_SEARLO_QUERIES);
+  let queriesExecuted = 0;
+
+  for (const baseQuery of queriesToRun) {
+    if (leads.length >= MAX_DEMAND_LEADS) break;
+    queriesExecuted += 1;
+
+    const fullQuery =
+      targetCountry && targetCountry.toUpperCase() !== "ALL"
+        ? `${baseQuery} ${targetCountry}`
+        : baseQuery;
+
+    try {
+      const searchUrl = new URL(SEARLO_SEARCH_URL);
+      searchUrl.searchParams.set("q", fullQuery);
+      searchUrl.searchParams.set("num", "20");
+
+      const res = await fetch(searchUrl.toString(), {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "x-api-key": SEARLO_API_KEY,
+          "User-Agent": "OpportunityHubCollector/1.0",
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!res.ok) {
+        warnings.push(`Searlo demand search HTTP ${res.status}`);
+        continue;
+      }
+
+      const data = await res.json();
+      const rawItems: Array<Record<string, unknown>> = Array.isArray(data?.results)
+        ? data.results
+        : Array.isArray(data?.organic_results)
+        ? data.organic_results
+        : Array.isArray(data?.data)
+        ? data.data
+        : [];
+
+      for (const item of rawItems) {
+        if (leads.length >= MAX_DEMAND_LEADS) break;
+
+        const rawUrl = String(item.url || item.link || item.href || "");
+        const link = unwrapDestinationUrl(rawUrl);
+        if (!link || !isOpenableHttpsUrl(link) || seenUrls.has(link.toLowerCase())) continue;
+
+        const title = cleanHtmlText(String(item.title || item.name || ""));
+        const desc = cleanHtmlText(
+          String(item.snippet || item.description || item.content || title)
+        ).slice(0, 600);
+
+        const publishedRaw =
+          item.published_at || item.publishedAt || item.date || item.created_at || nowIso;
+        let publishedIso = nowIso;
+        if (publishedRaw) {
+          const parsed = new Date(String(publishedRaw));
+          if (!Number.isNaN(parsed.getTime())) publishedIso = parsed.toISOString();
+        }
+
+        const country = inferCountryFromText(`${title} ${desc} ${link}`, "Global / Remote");
+
+        if (
+          !passesStrictLeadFilters({
+            leadType: "Demand",
+            title,
+            description: desc,
+            url: link,
+            publishedIso,
+            country,
+            targetCountry,
+            targetNiche,
+          })
+        ) {
+          continue;
+        }
+
+        seenUrls.add(link.toLowerCase());
+        const skillInfo = inferSkillDetails(`${title} ${desc}`);
+        const hostname = new URL(link).hostname.replace(/^www\./i, "");
+
+        leads.push({
+          title: title.slice(0, 220),
+          description: desc || title,
+          lead_type: "Demand",
+          country,
+          location: country,
+          source: "Searlo Web Search",
+          platform: hostname,
+          source_url: link,
+          contact_url: link,
+          contact_email: extractDirectEmail(`${title} ${desc}`),
+          contact_name: hostname.slice(0, 100),
+          name: hostname.slice(0, 100),
+          skill: skillInfo.primarySkill,
+          skill_needed: skillInfo.primarySkill,
+          category: skillInfo.category,
+          niche: skillInfo.primarySkill,
+          tags: [...skillInfo.tags, "demand", "buyer-intent", "searlo"],
+          status: "new",
+          published_at: publishedIso,
+          created_at: nowIso,
+        });
+      }
+    } catch (err: unknown) {
+      warnings.push(
+        `Searlo demand query failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  return { leads, queriesExecuted };
 }
 export async function fetchMultiSourceSupplyJobs(
   targetCountry: string,
@@ -975,7 +1107,7 @@ export async function collectAndStoreLeads(
   const requestedType = (params.leadType || "ALL").trim().toUpperCase();
   const targetCountry = (params.country || "ALL").trim();
   const targetNiche = (params.niche || "ALL").trim();
-  const maxCombinedCeiling = MAX_SUPPLY_LEADS + MAX_SAAS_LEADS;
+  const maxCombinedCeiling = MAX_DEMAND_LEADS + MAX_SUPPLY_LEADS + MAX_SAAS_LEADS;
   const maxTotal = Math.min(
     Math.max(Number(params.limit) || maxCombinedCeiling, 1),
     maxCombinedCeiling
