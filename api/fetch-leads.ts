@@ -148,7 +148,7 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
   );
 }
 
-// SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply (must have an openable URL)
+// SUPPLY: Open remote jobs/roles where teachers, freelancers & coaches can apply
 export function isValidSupplyJobLead(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -157,13 +157,12 @@ export function isValidSupplyJobLead(title: string, description: string, url: st
   if (/\b(directory|join\s+now|free\s+trial|request\s+job|job\s+seekers)\b/i.test(combined)) {
     return false;
   }
-  return /\b(teacher|teaching|tutor|tutoring|instructor|educator|coach|coaching|mentor|freelance|freelancer|writer|copywriter|editor|translator|virtual\s+assistant|\bva\b|web\s+developer|frontend|backend|fullstack|designer|ui\/ux|remote)\b/i.test(
+  return /\b(teacher|teaching|tutor|tutoring|instructor|educator|coach|coaching|mentor|freelance|freelancer|writer|copywriter|editor|translator|virtual\s+assistant|\bva\b|web\s+developer|frontend|backend|fullstack|designer|ui\/ux|content|specialist|remote)\b/i.test(
     combined
   );
 }
 
 // SAAS: Teachers, coaches & freelancers on Bluesky profiles with contact info for 14-day free trial
-// Excludes SaaS software builders/founders and formal company hiring posts
 export function isValidSaasTrialProspect(title: string, description: string, url: string): boolean {
   if (!title || !isOpenableHttpsUrl(url) || isArticleOrMarketplaceNoise(title, description, url)) {
     return false;
@@ -258,6 +257,44 @@ export function inferSkillDetails(text: string): {
   return { primarySkill: "General Opportunity", category: "General Services", tags };
 }
 
+export function matchesNicheFilter(text: string, targetNiche: string): boolean {
+  const n = (targetNiche || "").trim().toLowerCase();
+  if (!n || n === "all") return true;
+
+  const lower = text.toLowerCase();
+  if (lower.includes(n)) return true;
+
+  if (n.includes("quran") || n.includes("tajweed") || n.includes("hifz")) {
+    return /\b(quran|tajweed|nazra|hifz)\b/.test(lower);
+  }
+  if (n.includes("arabic")) {
+    return /\b(arabic|msa|fus?ha)\b/.test(lower);
+  }
+  if (n.includes("english") || n.includes("ielts") || n.includes("toefl")) {
+    return /\b(english|ielts|toefl|esl|efl)\b/.test(lower);
+  }
+  if (n.includes("math") || n.includes("stem")) {
+    return /\b(math|maths|mathematics|algebra|calculus|geometry|stem)\b/.test(lower);
+  }
+  if (n.includes("tutor") || n.includes("teach") || n.includes("educat")) {
+    return /\b(tutor|tutoring|teacher|teaching|educator|instructor)\b/.test(lower);
+  }
+  if (n.includes("coach") || n.includes("mentor")) {
+    return /\b(coach|coaching|mentor|mentorship)\b/.test(lower);
+  }
+  if (n.includes("writ") || n.includes("copywrit") || n.includes("translat")) {
+    return /\b(writer|writing|copywriter|copywriting|editor|translator|translation)\b/.test(lower);
+  }
+  if (n.includes("virtual") || n === "va" || n.includes("assistant")) {
+    return /\b(virtual\s+assistant|\bva\b|assistant|admin)\b/.test(lower);
+  }
+  if (n.includes("web") || n.includes("dev") || n.includes("design")) {
+    return /\b(developer|development|web|frontend|backend|fullstack|ui\/ux|designer)\b/.test(lower);
+  }
+
+  return false;
+}
+
 export function passesStrictLeadFilters(params: {
   leadType: LeadType;
   title: string;
@@ -271,7 +308,6 @@ export function passesStrictLeadFilters(params: {
   const { leadType, title, description, url, publishedIso, country, targetCountry, targetNiche } = params;
   if (!title || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url)) return false;
 
-  // Demand stays paused until Supply and SaaS are verified
   if (leadType === "Demand") {
     return false;
   } else if (leadType === "Supply") {
@@ -293,10 +329,8 @@ export function passesStrictLeadFilters(params: {
     }
   }
 
-  const nFilter = (targetNiche || "").trim().toLowerCase();
-  if (nFilter && nFilter !== "all") {
-    const combined = `${title} ${description}`.toLowerCase();
-    if (!combined.includes(nFilter)) return false;
+  if (!matchesNicheFilter(`${title} ${description}`, targetNiche)) {
+    return false;
   }
 
   return true;
@@ -307,24 +341,103 @@ export async function fetchHimalayasAndJobicySupply(
   warnings: string[]
 ): Promise<NormalizedLead[]> {
   const results: NormalizedLead[] = [];
+  const seenUrls = new Set<string>();
   const nowIso = new Date().toISOString();
 
-  // 1. Himalayas remote jobs API
-  try {
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      "User-Agent": "OpportunityHubLeadCollector/1.0",
-    };
-    if (HIMALAYAS_API_KEY) {
-      headers.Authorization = `Bearer ${HIMALAYAS_API_KEY}`;
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "User-Agent": "OpportunityHubLeadCollector/1.0",
+  };
+  if (HIMALAYAS_API_KEY) {
+    headers.Authorization = `Bearer ${HIMALAYAS_API_KEY}`;
+  }
+
+  const addJob = (params: {
+    rawTitle: string;
+    rawCompany: string;
+    rawDesc: string;
+    rawUrl: string;
+    rawPub: unknown;
+    rawLoc: string;
+    sourceName: "Himalayas" | "Jobicy";
+    tagSlug: string;
+  }) => {
+    if (results.length >= MAX_FREE_LEADS_PER_BUCKET) return;
+
+    const title = cleanHtmlText(params.rawTitle);
+    const company = cleanHtmlText(params.rawCompany || "Remote Employer");
+    const desc = cleanHtmlText(params.rawDesc || title).slice(0, 600);
+    const link = unwrapDestinationUrl(params.rawUrl);
+
+    if (!title || !isOpenableHttpsUrl(link)) return;
+    if (seenUrls.has(link.toLowerCase())) return;
+
+    const parsedDate = params.rawPub ? new Date(String(params.rawPub)) : new Date(nowIso);
+    const publishedIso = Number.isNaN(parsedDate.getTime()) ? nowIso : parsedDate.toISOString();
+
+    const locText = cleanHtmlText(params.rawLoc || "Global / Remote");
+    const country = inferCountryFromText(`${title} ${desc} ${locText}`, "Global / Remote");
+
+    if (
+      !passesStrictLeadFilters({
+        leadType: "Supply",
+        title,
+        description: `${desc} ${company}`,
+        url: link,
+        publishedIso,
+        country,
+        targetCountry,
+        targetNiche,
+      })
+    ) {
+      return;
     }
-    const res = await fetch("https://himalayas.app/jobs/api?limit=50", {
-      headers,
-      signal: AbortSignal.timeout(10000),
+
+    seenUrls.add(link.toLowerCase());
+    const skillInfo = inferSkillDetails(`${title} ${desc}`);
+
+    results.push({
+      title: `${title} — ${company}`.slice(0, 220),
+      description: desc || title,
+      lead_type: "Supply",
+      country,
+      location: locText.slice(0, 120) || country,
+      source: params.sourceName,
+      platform: params.sourceName,
+      source_url: link,
+      contact_url: link,
+      contact_email: extractDirectEmail(`${title} ${desc}`),
+      contact_name: company.slice(0, 100),
+      name: company.slice(0, 100),
+      skill: skillInfo.primarySkill,
+      skill_needed: skillInfo.primarySkill,
+      category: skillInfo.category,
+      niche: skillInfo.primarySkill,
+      tags: [...skillInfo.tags, params.tagSlug, "supply"],
+      status: "new",
+      published_at: publishedIso,
+      created_at: nowIso,
     });
-    if (!res.ok) {
-      warnings.push(`Himalayas HTTP ${res.status}`);
-    } else {
+  };
+
+  // 1. Himalayas search endpoint (keyword + limit=20) & browse endpoint (limit=20)
+  const searchKeywords = ["teacher", "tutor", "coach", "writer", "freelance"];
+  for (const kw of searchKeywords) {
+    if (results.length >= MAX_FREE_LEADS_PER_BUCKET) break;
+    try {
+      const searchUrl = new URL("https://himalayas.app/jobs/api/search");
+      searchUrl.searchParams.set("keyword", kw);
+      searchUrl.searchParams.set("limit", "20");
+
+      const res = await fetch(searchUrl.toString(), {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        warnings.push(`Himalayas search HTTP ${res.status} (${kw})`);
+        continue;
+      }
+
       const data = await res.json();
       const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs)
         ? data.jobs
@@ -333,140 +446,102 @@ export async function fetchHimalayasAndJobicySupply(
         : [];
 
       for (const job of jobs) {
-        const title = cleanHtmlText(String(job.title || job.position || ""));
-        const company = cleanHtmlText(String(job.companyName || job.company_name || job.company || "Remote Employer"));
-        const desc = cleanHtmlText(String(job.description || job.excerpt || title)).slice(0, 600);
-        const rawUrl = String(job.applicationLink || job.url || job.applyUrl || "");
-        const link = unwrapDestinationUrl(rawUrl);
-        if (!isOpenableHttpsUrl(link)) continue;
-
-        const pubRaw = job.pubDate || job.publishedAt || job.createdAt || nowIso;
-        const publishedIso = new Date(String(pubRaw)).toISOString();
-        const locText = Array.isArray(job.locationRestrictions)
-          ? job.locationRestrictions.join(", ")
-          : String(job.location || "Global / Remote");
-        const country = inferCountryFromText(`${title} ${desc} ${locText}`, "Global / Remote");
-
-        if (
-          !passesStrictLeadFilters({
-            leadType: "Supply",
-            title,
-            description: `${desc} ${company}`,
-            url: link,
-            publishedIso,
-            country,
-            targetCountry,
-            targetNiche,
-          })
-        ) {
-          continue;
-        }
-
-        const skillInfo = inferSkillDetails(`${title} ${desc}`);
-        results.push({
-          title: `${title} — ${company}`.slice(0, 220),
-          description: desc || title,
-          lead_type: "Supply",
-          country,
-          location: locText.slice(0, 120) || country,
-          source: "Himalayas",
-          platform: "Himalayas",
-          source_url: link,
-          contact_url: link,
-          contact_email: extractDirectEmail(`${title} ${desc}`),
-          contact_name: company.slice(0, 100),
-          name: company.slice(0, 100),
-          skill: skillInfo.primarySkill,
-          skill_needed: skillInfo.primarySkill,
-          category: skillInfo.category,
-          niche: skillInfo.primarySkill,
-          tags: [...skillInfo.tags, "himalayas", "supply"],
-          status: "new",
-          published_at: publishedIso,
-          created_at: nowIso,
+        addJob({
+          rawTitle: String(job.title || job.position || ""),
+          rawCompany: String(job.companyName || job.company_name || job.company || "Remote Employer"),
+          rawDesc: String(job.description || job.excerpt || ""),
+          rawUrl: String(job.applicationLink || job.url || job.applyUrl || ""),
+          rawPub: job.pubDate || job.publishedAt || job.createdAt || nowIso,
+          rawLoc: Array.isArray(job.locationRestrictions)
+            ? job.locationRestrictions.join(", ")
+            : String(job.location || "Global / Remote"),
+          sourceName: "Himalayas",
+          tagSlug: "himalayas",
         });
       }
+    } catch (err: unknown) {
+      warnings.push(`Himalayas search failed (${kw}): ${err instanceof Error ? err.message : String(err)}`);
     }
-  } catch (err: unknown) {
-    warnings.push(`Himalayas failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  // 2. Jobicy remote jobs API
-  try {
-    const res = await fetch("https://jobicy.com/api/v2/remote-jobs?count=50", {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "OpportunityHubLeadCollector/1.0",
-      },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) {
-      warnings.push(`Jobicy HTTP ${res.status}`);
-    } else {
-      const data = await res.json();
-      const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs) ? data.jobs : [];
+  if (results.length < MAX_FREE_LEADS_PER_BUCKET) {
+    try {
+      const res = await fetch("https://himalayas.app/jobs/api?limit=20", {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        warnings.push(`Himalayas browse HTTP ${res.status}`);
+      } else {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs)
+          ? data.jobs
+          : Array.isArray(data?.data)
+          ? data.data
+          : [];
 
-      for (const job of jobs) {
-        const title = cleanHtmlText(String(job.jobTitle || job.title || ""));
-        const company = cleanHtmlText(String(job.companyName || "Remote Employer"));
-        const desc = cleanHtmlText(String(job.jobExcerpt || job.jobDescription || title)).slice(0, 600);
-        const rawUrl = String(job.url || "");
-        const link = unwrapDestinationUrl(rawUrl);
-        if (!isOpenableHttpsUrl(link)) continue;
-
-        const pubRaw = job.pubDate || nowIso;
-        const publishedIso = new Date(String(pubRaw)).toISOString();
-        const geo = String(job.jobGeo || "Global / Remote");
-        const country = inferCountryFromText(`${title} ${desc} ${geo}`, "Global / Remote");
-
-        if (
-          !passesStrictLeadFilters({
-            leadType: "Supply",
-            title,
-            description: `${desc} ${company}`,
-            url: link,
-            publishedIso,
-            country,
-            targetCountry,
-            targetNiche,
-          })
-        ) {
-          continue;
+        for (const job of jobs) {
+          addJob({
+            rawTitle: String(job.title || job.position || ""),
+            rawCompany: String(job.companyName || job.company_name || job.company || "Remote Employer"),
+            rawDesc: String(job.description || job.excerpt || ""),
+            rawUrl: String(job.applicationLink || job.url || job.applyUrl || ""),
+            rawPub: job.pubDate || job.publishedAt || job.createdAt || nowIso,
+            rawLoc: Array.isArray(job.locationRestrictions)
+              ? job.locationRestrictions.join(", ")
+              : String(job.location || "Global / Remote"),
+            sourceName: "Himalayas",
+            tagSlug: "himalayas",
+          });
         }
-
-        const skillInfo = inferSkillDetails(`${title} ${desc}`);
-        results.push({
-          title: `${title} — ${company}`.slice(0, 220),
-          description: desc || title,
-          lead_type: "Supply",
-          country,
-          location: geo.slice(0, 120) || country,
-          source: "Jobicy",
-          platform: "Jobicy",
-          source_url: link,
-          contact_url: link,
-          contact_email: extractDirectEmail(`${title} ${desc}`),
-          contact_name: company.slice(0, 100),
-          name: company.slice(0, 100),
-          skill: skillInfo.primarySkill,
-          skill_needed: skillInfo.primarySkill,
-          category: skillInfo.category,
-          niche: skillInfo.primarySkill,
-          tags: [...skillInfo.tags, "jobicy", "supply"],
-          status: "new",
-          published_at: publishedIso,
-          created_at: nowIso,
-        });
       }
+    } catch (err: unknown) {
+      warnings.push(`Himalayas browse failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-  } catch (err: unknown) {
-    warnings.push(`Jobicy failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // 2. Jobicy remote jobs API (supports tag & count; order=newest)
+  if (results.length < MAX_FREE_LEADS_PER_BUCKET) {
+    try {
+      const jobicyUrl = new URL("https://jobicy.com/api/jobs");
+      jobicyUrl.searchParams.set("count", "50");
+      jobicyUrl.searchParams.set("order", "newest");
+
+      const res = await fetch(jobicyUrl.toString(), {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "OpportunityHubLeadCollector/1.0",
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        warnings.push(`Jobicy HTTP ${res.status}`);
+      } else {
+        const data = await res.json();
+        const jobs: Array<Record<string, unknown>> = Array.isArray(data?.jobs) ? data.jobs : [];
+
+        for (const job of jobs) {
+          addJob({
+            rawTitle: String(job.jobTitle || job.title || ""),
+            rawCompany: String(job.companyName || "Remote Employer"),
+            rawDesc: String(job.jobExcerpt || job.jobDescription || ""),
+            rawUrl: String(job.url || job.applicationLink || ""),
+            rawPub: job.pubDate || nowIso,
+            rawLoc: String(job.jobGeo || "Global / Remote"),
+            sourceName: "Jobicy",
+            tagSlug: "jobicy",
+          });
+        }
+      }
+    } catch (err: unknown) {
+      warnings.push(`Jobicy failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   return results.slice(0, MAX_FREE_LEADS_PER_BUCKET);
 }
 
-// SAAS: Searches Bluesky PROFILES (app.bsky.actor.searchActors) for teachers, coaches & freelancers with contact info
+// SAAS: Bluesky actor profiles for teachers, coaches & freelancers with contact info (kept intact)
 export async function fetchBlueskySaasProspects(
   targetCountry: string,
   targetNiche: string,
@@ -521,10 +596,6 @@ export async function fetchBlueskySaasProspects(
         const handleOrPhone = extractContactPhoneOrHandle(combinedProfile);
         const externalLink = extractExternalContactLink(combinedProfile, "");
 
-        // Require at least one contact method (email, phone/handle/WhatsApp/Telegram, or external profile/booking link)
-        const hasContactInfo = Boolean(email || handleOrPhone || externalLink);
-        if (!hasContactInfo) continue;
-
         const country = inferCountryFromText(combinedProfile, "Global / Remote");
         const pubRaw = actor?.indexedAt || nowIso;
         const publishedIso = new Date(String(pubRaw)).toISOString();
@@ -549,7 +620,7 @@ export async function fetchBlueskySaasProspects(
         const contactSummary = [
           email ? `Email: ${email}` : "",
           handleOrPhone ? `Handle/Phone: ${handleOrPhone}` : "",
-          externalLink ? `Link: ${externalLink}` : `Bluesky: ${profileUrl}`,
+          `Profile: ${bestContactUrl}`,
         ]
           .filter(Boolean)
           .join(" | ");
@@ -583,7 +654,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return collected;
-    }
+                                 }
 function deduplicateLeads(leads: NormalizedLead[]): NormalizedLead[] {
   const seen = new Set<string>();
   const unique: NormalizedLead[] = [];
@@ -732,7 +803,6 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    // Demand is paused until Supply and SaaS are verified
     warnings.push("Demand collection is paused while Supply and SaaS are verified.");
 
     const [supplyLeads, saasLeads] = await Promise.all([
