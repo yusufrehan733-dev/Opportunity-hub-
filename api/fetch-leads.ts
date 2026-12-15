@@ -98,7 +98,7 @@ export interface NormalizedLead {
   status: string;
   published_at: string;
   created_at: string;
-}
+  }
 export function isOpenableHttpsUrl(rawUrl: string): boolean {
   if (!rawUrl || typeof rawUrl !== "string") return false;
   const trimmed = rawUrl.trim();
@@ -306,7 +306,7 @@ export function extractExternalContactLink(text: string, fallback: string): stri
     }
   }
   return fallback;
-             }
+}
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
   if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false)) return true;
   const combined = `${title} ${description}`.toLowerCase();
@@ -699,6 +699,220 @@ function resolveSkills(targetNiche: string): string[] {
     }
   }
   return [raw];
+    }
+export async function fetchMixedCountrySkillDemand(params: {
+  country?: string;
+  niche?: string;
+  limit?: number;
+  maxQueries?: number;
+  warnings?: string[];
+}): Promise<{
+  leads: NormalizedLead[];
+  queriesExecuted: number;
+  rawHitsCount: number;
+}> {
+  const warnings = params.warnings || [];
+  const targetCountry = (params.country || "ALL").trim();
+  const targetNiche = (params.niche || "ALL").trim();
+  const maxTarget = Math.min(Math.max(Number(params.limit) || MAX_DEMAND_LEADS, 1), MAX_DEMAND_LEADS);
+  const maxQueries = Math.min(
+    Math.max(Number(params.maxQueries) || MAX_DEMAND_QUERIES, 1),
+    40
+  );
+
+  const leads: NormalizedLead[] = [];
+  const seenUrls = new Set<string>();
+  const nowIso = new Date().toISOString();
+  let queriesExecuted = 0;
+  let rawHitsCount = 0;
+
+  if (!SEARLO_API_KEY) {
+    warnings.push("SEARLO_API_KEY missing; Demand collector skipped.");
+    return { leads: [], queriesExecuted: 0, rawHitsCount: 0 };
+  }
+
+  const countries = resolveCountries(targetCountry);
+  const skills = resolveSkills(targetNiche);
+
+  const queryTasks: Array<{ q: string; country: CountryTarget; skill: string }> = [];
+  for (const c of countries) {
+    for (const skill of skills) {
+      queryTasks.push({
+        country: c,
+        skill,
+        q: `("${skill} needed" OR "looking for a ${skill}" OR "need a ${skill}") (${c.queryTerm}) ("email" OR "whatsapp" OR "contact" OR "dm" OR "@") -site:facebook.com -site:fb.com -site:m.facebook.com -site:mbasic.facebook.com`,
+      });
+    }
+  }
+
+  const selectedTasks = shuffleArray(queryTasks).slice(0, maxQueries);
+
+  for (let i = 0; i < selectedTasks.length; i += 4) {
+    if (leads.length >= maxTarget) break;
+    const batch = selectedTasks.slice(i, i + 4);
+
+    await Promise.allSettled(
+      batch.map(async (task) => {
+        if (leads.length >= maxTarget) return;
+        queriesExecuted += 1;
+
+        try {
+          const searchUrl = new URL(SEARLO_SEARCH_URL);
+          searchUrl.searchParams.set("q", task.q);
+          searchUrl.searchParams.set("gl", task.country.gl);
+          searchUrl.searchParams.set("hl", "en");
+          searchUrl.searchParams.set("limit", "10");
+          searchUrl.searchParams.set("dateRestrict", "d3");
+
+          const res = await fetch(searchUrl.toString(), {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+              "x-api-key": SEARLO_API_KEY,
+              "User-Agent": "OpportunityHubCollector/1.0",
+            },
+            signal: AbortSignal.timeout(8000),
+          });
+
+          const rawText = await res.text().catch(() => "");
+          if (!res.ok) {
+            warnings.push(
+              `Searlo HTTP ${res.status} [${task.country.label} / ${task.skill}]: ${rawText.slice(
+                0,
+                120
+              )}`
+            );
+            return;
+          }
+
+          let data: Record<string, unknown> = {};
+          try {
+            const parsed = JSON.parse(rawText);
+            if (parsed && typeof parsed === "object") {
+              data = parsed as Record<string, unknown>;
+            }
+          } catch {
+            warnings.push(
+              `Searlo invalid JSON [${task.country.label} / ${task.skill}]: ${rawText.slice(0, 120)}`
+            );
+            return;
+          }
+
+          const rawItems: Array<Record<string, unknown>> = Array.isArray(data?.organic)
+            ? (data.organic as Array<Record<string, unknown>>)
+            : Array.isArray(data?.results)
+            ? (data.results as Array<Record<string, unknown>>)
+            : Array.isArray(data?.items)
+            ? (data.items as Array<Record<string, unknown>>)
+            : [];
+
+          rawHitsCount += rawItems.length;
+
+          for (const item of rawItems) {
+            if (leads.length >= maxTarget) break;
+
+            const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
+            if (
+              !link ||
+              !isOpenableHttpsUrl(link) ||
+              isFacebookUrl(link) ||
+              seenUrls.has(link.toLowerCase())
+            ) {
+              continue;
+            }
+
+            const title = cleanHtmlText(String(item.title || item.name || ""));
+            const desc = cleanHtmlText(
+              String(item.snippet || item.description || item.content || title)
+            ).slice(0, 600);
+
+            if (isFacebookUrl(`${title} ${desc}`)) continue;
+
+            const publishedRaw =
+              item.date || item.published_at || item.publishedAt || item.created_at || "";
+            let publishedIso = nowIso;
+            if (publishedRaw) {
+              const parsedDate = new Date(String(publishedRaw));
+              if (!Number.isNaN(parsedDate.getTime())) {
+                publishedIso = parsedDate.toISOString();
+              }
+            }
+
+            if (!isWithin72Hours(publishedIso)) continue;
+            if (!isValid72hBuyerWithContact(title, desc, link)) continue;
+
+            const inferredCountry = inferCountryFromText(
+              `${title} ${desc} ${link}`,
+              task.country.label
+            );
+
+            if (!matchesCountryFilter(inferredCountry, targetCountry)) continue;
+            if (!matchesNicheFilter(`${title} ${desc} ${task.skill}`, targetNiche)) continue;
+
+            seenUrls.add(link.toLowerCase());
+
+            const email = extractDirectEmail(`${title} ${desc}`);
+            const handleOrPhone = extractContactPhoneOrHandle(`${title} ${desc}`);
+            const externalContactUrl = extractExternalContactLink(`${title} ${desc}`, link);
+            if (isFacebookUrl(externalContactUrl)) continue;
+
+            const skillInfo = inferSkillDetails(`${title} ${desc} ${task.skill}`);
+            let hostname = task.country.label;
+            try {
+              hostname = new URL(link).hostname.replace(/^www\./i, "");
+            } catch {
+              hostname = "web";
+            }
+
+            const contactSummary = [
+              email ? `Email: ${email}` : "",
+              handleOrPhone ? `Phone/Handle: ${handleOrPhone}` : "",
+              `Post/Contact URL: ${externalContactUrl || link}`,
+            ]
+              .filter(Boolean)
+              .join(" | ");
+
+            leads.push({
+              title: title.slice(0, 220),
+              description: `${desc || title} — Contact: ${contactSummary}`.slice(0, 700),
+              lead_type: "Demand",
+              country: inferredCountry,
+              location: inferredCountry,
+              source: "Searlo Web Search (72h)",
+              platform: hostname,
+              source_url: link,
+              contact_url: externalContactUrl || link,
+              contact_email: email,
+              contact_name: hostname.slice(0, 100),
+              name: hostname.slice(0, 100),
+              skill: skillInfo.primarySkill,
+              skill_needed: skillInfo.primarySkill,
+              category: skillInfo.category,
+              niche: skillInfo.primarySkill,
+              tags: [
+                ...skillInfo.tags,
+                inferredCountry.toLowerCase().replace(/\s+/g, "-"),
+                "demand",
+                "72h-fresh",
+                email ? "direct-email" : handleOrPhone ? "direct-handle" : "direct-link",
+              ],
+              status: "new",
+              published_at: publishedIso,
+              created_at: nowIso,
+            });
+          }
+        } catch (err: unknown) {
+          warnings.push(
+            `Searlo query failed [${task.country.label} / ${task.skill}]: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      })
+    );
+  }
+
+  return { leads, queriesExecuted, rawHitsCount };
 }
 async function safeFetchJson(
   url: string,
@@ -1035,7 +1249,10 @@ export async function fetchBlueskySaasProspects(
 
       const data = (await safeFetchJson(
         url.toString(),
-        { headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" }, signal: AbortSignal.timeout(4500) },
+        {
+          headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
+          signal: AbortSignal.timeout(4500),
+        },
         `Bluesky (${q})`,
         warnings
       )) as Record<string, unknown> | null;
@@ -1124,7 +1341,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return shuffleArray(pool).slice(0, effectiveMaxSaas);
-                                }
+  }
 export function deduplicateLeads(
   leads: NormalizedLead[],
   existingKeys: Set<string> = new Set()
@@ -1360,4 +1577,76 @@ export async function collectAndStoreLeads(
       leads: [],
     };
   }
-      }
+       }
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { collectAndStoreLeads } from "./fetchLeads";
+
+function parseBody(req: VercelRequest): Record<string, unknown> {
+  if (!req.body) return {};
+  if (typeof req.body === "string") {
+    try {
+      const parsed = JSON.parse(req.body);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+
+  if (req.method !== "GET" && req.method !== "POST") {
+    return res.status(405).json({
+      ok: false,
+      error: `Method ${req.method} not allowed`,
+      insertedCount: 0,
+      fetchedCount: 0,
+      demandCount: 0,
+      supplyCount: 0,
+      saasCount: 0,
+      queriesExecuted: 0,
+      rawHitsCount: 0,
+      warnings: [`Unsupported HTTP method: ${req.method}`],
+      leads: [],
+    });
+  }
+
+  try {
+    const body = req.method === "POST" ? parseBody(req) : {};
+    const query = req.query || {};
+
+    const leadType = String(
+      body.leadType ?? body.lead_type ?? query.leadType ?? query.lead_type ?? "ALL"
+    );
+    const country = String(body.country ?? query.country ?? "ALL");
+    const niche = String(body.niche ?? query.niche ?? "ALL");
+    const rawLimit = body.limit ?? query.limit;
+    const parsedLimit =
+      rawLimit !== undefined && rawLimit !== "" ? Number(rawLimit) : undefined;
+
+    const result = await collectAndStoreLeads({
+      leadType,
+      country,
+      niche,
+      limit: Number.isFinite(parsedLimit as number) ? parsedLimit : undefined,
+    });
+
+    return res.status(200).json(result);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return res.status(200).json({
+      ok: false,
+      insertedCount: 0,
+      fetchedCount: 0,
+      demandCount: 0,
+      supplyCount: 0,
+      saasCount: 0,
+      queriesExecuted: 0,
+      rawHitsCount: 0,
+      warnings: [`Route handler caught error: ${message}`],
+      leads: [],
+    });
+  }
+}
