@@ -100,7 +100,7 @@ export interface NormalizedLead {
   status: string;
   published_at: string;
   created_at: string;
-}
+    }
 export function isOpenableHttpsUrl(rawUrl: string): boolean {
   if (!rawUrl || typeof rawUrl !== "string") return false;
   const trimmed = rawUrl.trim();
@@ -349,7 +349,7 @@ export function extractExternalContactLink(text: string, fallback: string): stri
     }
   }
   return fallback;
-}
+                                          }
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
   if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false, false)) return true;
   const combined = `${title} ${description}`.toLowerCase();
@@ -361,7 +361,6 @@ export function isArticleOrMarketplaceNoise(title: string, description: string, 
 export function isAgencyOrDirectoryNoise(title: string, description: string, url: string): boolean {
   const combined = `${title} ${description} ${url}`.toLowerCase();
 
-  // Reject freelancer.com / marketplace clones and SEO directory lists
   if (
     /\b(freelancer\.com|upwork|fiverr|peopleperhour|toptal|guru\.com|bark\.com|thumbtack|clutch\.co|goodfirms|hire\s+the\s+best|top\s+\d+\s+freelance|browse\s+freelance|find\s+and\s+hire\s+top|post\s+a\s+project\s+for\s+free|bids?\s+from\s+freelancers)\b/i.test(
       combined
@@ -370,7 +369,6 @@ export function isAgencyOrDirectoryNoise(title: string, description: string, url
     return true;
   }
 
-  // Reject agencies, studios, staffing firms, and B2B service vendors
   if (
     /\b(digital\s+agency|marketing\s+agency|web\s+agency|design\s+agency|creative\s+agency|staffing\s+agency|recruitment\s+agency|talent\s+agency|outsourcing\s+company|software\s+house|consultancy\s+firm|we\s+are\s+a\s+(team|agency|studio|company)|our\s+agency|our\s+team\s+of\s+(developers|designers|writers|tutors)|book\s+a\s+discovery\s+call|schedule\s+a\s+demo|get\s+a\s+free\s+quote)\b/i.test(
       combined
@@ -420,10 +418,9 @@ export function isValid72hBuyerWithContact(
     return false;
   }
 
-  // Require real individual buyer / [Hiring] intent
   const hasIndividualBuyerIntent =
     /\[\s*hiring\s*\]/i.test(title) ||
-    /\b(i\s+need|i'm\s+looking\s+for|im\s+looking\s+for|looking\s+for\s+(a|an|someone)|need\s+(a|an|someone|help\s+with|tutor|teacher|writer|coach|designer|developer)|we\s+need\s+(a|an)|want\s+to\s+hire|looking\s+to\s+hire|anyone\s+(know|have|recommend)|recommend\s+(a|an|good)|seeking\s+(a|an|freelance|freelancer)|in\s+search\s+of\s+(a|an)|need\s+help\s+finding)\b/i.test(
+    /\b(i\s+need|i'm\s+looking\s+for|im\s+looking\s+for|looking\s+for\s+(a|an|someone|freelance|freelancer|tutor|teacher|writer|editor|designer|developer|coach)|need\s+(a|an|someone|help\s+with|tutor|teacher|writer|coach|designer|developer)|we\s+need\s+(a|an)|want\s+to\s+hire|looking\s+to\s+hire|anyone\s+(know|have|recommend)|recommend\s+(a|an|good)|seeking\s+(a|an|freelance|freelancer)|in\s+search\s+of\s+(a|an)|need\s+help\s+finding)\b/i.test(
       combined
     );
 
@@ -794,7 +791,7 @@ function resolveSkills(targetNiche: string): string[] {
     }
   }
   return [raw];
-}
+        }
 async function fetchBlueskyIndividualDemand(params: {
   targetCountry: string;
   targetNiche: string;
@@ -806,32 +803,34 @@ async function fetchBlueskyIndividualDemand(params: {
   const seenUrls = new Set<string>();
   const nowIso = new Date().toISOString();
 
-  const buyerPhrases = shuffleArray([
-    "looking for a tutor",
+  // Keep queries concise (2-3 words) and do NOT pass cursor on unauthenticated searchPosts
+  const buyerQueries = shuffleArray([
+    "looking for tutor",
     "need a tutor",
-    "looking for a freelance writer",
-    "looking for a video editor",
-    "looking for a web developer",
-    "looking for a graphic designer",
-    "anyone recommend a tutor",
-    "need a copywriter",
-    "looking for a virtual assistant",
-    ...params.skills.slice(0, 4).map((s) => `looking for a ${s}`),
-  ]).slice(0, 8);
+    "looking for writer",
+    "need video editor",
+    "looking for developer",
+    "need a designer",
+    "anyone recommend",
+    "want to hire",
+    "seeking a",
+    "need copywriter",
+    ...params.skills.slice(0, 3).map((s) => `need ${s}`),
+  ]).slice(0, 6);
 
-  for (const q of buyerPhrases) {
+  for (const q of buyerQueries) {
     if (leads.length >= params.maxTarget) break;
 
     const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts");
     url.searchParams.set("q", q);
     url.searchParams.set("sort", "latest");
-    url.searchParams.set("limit", "40");
+    url.searchParams.set("limit", "100");
 
     const data = (await safeFetchJson(
       url.toString(),
       {
         headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(5500),
       },
       `Bluesky Demand (${q})`,
       params.warnings
@@ -913,7 +912,7 @@ async function fetchBlueskyIndividualDemand(params: {
   return leads;
 }
 
-async function fetchRedditIndividualHiringDemand(params: {
+async function fetchHackerNewsBuyerDemand(params: {
   targetCountry: string;
   targetNiche: string;
   maxTarget: number;
@@ -922,94 +921,80 @@ async function fetchRedditIndividualHiringDemand(params: {
   const leads: NormalizedLead[] = [];
   const seenUrls = new Set<string>();
   const nowIso = new Date().toISOString();
+  const minTimestampSec = Math.floor((Date.now() - BUYER_WINDOW_HOURS * 3600 * 1000) / 1000);
 
-  const subreddits = shuffleArray([
-    "forhire",
-    "HireaWriter",
-    "DesignJobs",
-    "slavelabour",
-    "freelance_forhire",
-    "Tutoring",
-  ]).slice(0, 4);
+  const queries = ["looking for", "hiring", "freelancer", "need a"];
 
-  for (const sub of subreddits) {
+  for (const q of queries) {
     if (leads.length >= params.maxTarget) break;
 
-    const url = `https://www.reddit.com/r/${sub}/new.json?limit=50`;
+    const url = new URL("https://hn.algolia.com/api/v1/search_by_date");
+    url.searchParams.set("query", q);
+    url.searchParams.set("tags", "(story,comment)");
+    url.searchParams.set("numericFilters", `created_at_i>${minTimestampSec}`);
+    url.searchParams.set("hitsPerPage", "50");
+
     const data = (await safeFetchJson(
-      url,
+      url.toString(),
       {
-        headers: {
-          Accept: "application/json",
-          "User-Agent": "OpportunityHubCollector/1.0 (by /u/opportunityhub)",
-        },
-        signal: AbortSignal.timeout(5500),
+        headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
+        signal: AbortSignal.timeout(5000),
       },
-      `Reddit r/${sub}`,
+      `HackerNews (${q})`,
       params.warnings
     )) as Record<string, unknown> | null;
 
-    const listingData = (data?.data || {}) as Record<string, unknown>;
-    const children: Array<Record<string, unknown>> = Array.isArray(listingData?.children)
-      ? (listingData.children as Array<Record<string, unknown>>)
+    const hits: Array<Record<string, unknown>> = Array.isArray(data?.hits)
+      ? (data.hits as Array<Record<string, unknown>>)
       : [];
 
-    for (const child of children) {
+    for (const hit of hits) {
       if (leads.length >= params.maxTarget) break;
 
-      const post = (child?.data || {}) as Record<string, unknown>;
-      const rawTitle = cleanHtmlText(String(post?.title || ""));
-      const rawBody = cleanHtmlText(String(post?.selftext || "")).slice(0, 600);
-      const permalink = String(post?.permalink || "").trim();
-      const author = String(post?.author || "redditor").trim();
-      const createdUtc = Number(post?.created_utc || 0);
+      const objectId = String(hit?.objectID || "").trim();
+      const author = String(hit?.author || "hn_user").trim();
+      const rawTitle = cleanHtmlText(String(hit?.title || hit?.story_title || ""));
+      const rawComment = cleanHtmlText(String(hit?.comment_text || hit?.story_text || "")).slice(
+        0,
+        600
+      );
+      const createdAt = String(hit?.created_at || nowIso);
 
-      if (!rawTitle || !permalink) continue;
+      if (!objectId || (!rawTitle && !rawComment)) continue;
 
-      // Only keep client hiring posts, strictly skip [For Hire] seller posts
-      if (/\[\s*for\s+hire\s*\]/i.test(rawTitle)) continue;
-      if (
-        !/\[\s*hiring\s*\]/i.test(rawTitle) &&
-        !/\b(looking\s+for|need\s+(a|an)|want\s+to\s+hire|seeking)\b/i.test(rawTitle)
-      ) {
-        continue;
-      }
+      const itemUrl = `https://news.ycombinator.com/item?id=${objectId}`;
+      if (seenUrls.has(itemUrl.toLowerCase())) continue;
 
-      const postUrl = `https://www.reddit.com${permalink}`;
-      if (seenUrls.has(postUrl.toLowerCase())) continue;
+      const title = rawTitle || `${author}: ${rawComment.slice(0, 100)}`;
+      const body = rawComment || rawTitle;
 
-      const publishedIso =
-        createdUtc > 0 ? new Date(createdUtc * 1000).toISOString() : nowIso;
-      if (!isWithin72Hours(publishedIso)) continue;
+      if (!isValid72hBuyerWithContact(title, body, itemUrl)) continue;
 
-      if (!isValid72hBuyerWithContact(rawTitle, rawBody, postUrl)) continue;
-
-      const inferredCountry = inferCountryFromText(`${rawTitle} ${rawBody}`, "Global / Remote");
+      const inferredCountry = inferCountryFromText(`${title} ${body}`, "Global / Remote");
       if (!matchesCountryFilter(inferredCountry, params.targetCountry)) continue;
-      if (!matchesNicheFilter(`${rawTitle} ${rawBody} ${sub}`, params.targetNiche)) continue;
+      if (!matchesNicheFilter(`${title} ${body}`, params.targetNiche)) continue;
 
-      seenUrls.add(postUrl.toLowerCase());
+      seenUrls.add(itemUrl.toLowerCase());
 
-      const email = extractDirectEmail(`${rawTitle} ${rawBody}`);
-      const externalContactUrl = extractExternalContactLink(rawBody, postUrl);
-      const skillInfo = inferSkillDetails(`${rawTitle} ${rawBody} ${sub}`);
+      const email = extractDirectEmail(`${title} ${body}`);
+      const externalContactUrl = extractExternalContactLink(body, itemUrl);
+      const skillInfo = inferSkillDetails(`${title} ${body}`);
+      const parsedDate = new Date(createdAt);
+      const publishedIso = Number.isNaN(parsedDate.getTime()) ? nowIso : parsedDate.toISOString();
 
       leads.push({
-        title: rawTitle.slice(0, 220),
-        description: `${rawBody || rawTitle} — Reddit Client (u/${author}): ${postUrl}`.slice(
-          0,
-          700
-        ),
+        title: title.slice(0, 220),
+        description: `${body} — HN User (${author}): ${itemUrl}`.slice(0, 700),
         lead_type: "Demand",
         country: inferredCountry,
         location: inferredCountry,
-        source: `Reddit r/${sub} (72h)`,
-        platform: "reddit.com",
-        source_url: postUrl,
-        contact_url: externalContactUrl || postUrl,
+        source: "Hacker News (72h)",
+        platform: "news.ycombinator.com",
+        source_url: itemUrl,
+        contact_url: externalContactUrl || itemUrl,
         contact_email: email,
-        contact_name: `u/${author}`.slice(0, 100),
-        name: `u/${author}`.slice(0, 100),
+        contact_name: author.slice(0, 100),
+        name: author.slice(0, 100),
         skill: skillInfo.primarySkill,
         skill_needed: skillInfo.primarySkill,
         category: skillInfo.category,
@@ -1019,7 +1004,7 @@ async function fetchRedditIndividualHiringDemand(params: {
           inferredCountry.toLowerCase().replace(/\s+/g, "-"),
           "demand",
           "individual-post",
-          "reddit-hiring",
+          "hackernews",
           "72h-fresh",
         ],
         status: "new",
@@ -1049,37 +1034,37 @@ export async function fetchMixedCountrySkillDemand(params: {
   const maxTarget = Math.min(Math.max(Number(params.limit) || MAX_DEMAND_LEADS, 1), MAX_DEMAND_LEADS);
   const maxQueries = Math.min(
     Math.max(Number(params.maxQueries) || MAX_DEMAND_QUERIES, 1),
-    30
+    24
   );
 
   const countries = resolveCountries(targetCountry);
   const skills = resolveSkills(targetNiche);
 
-  // Run live individual client feeds (Bluesky posts + Reddit [Hiring]) in parallel with Searlo
-  const [bskyDemand, redditDemand] = await Promise.all([
+  // Run Bluesky + Hacker News live APIs in parallel with Searlo (which queries indexed Reddit [Hiring] & open web posts)
+  const [bskyDemand, hnDemand] = await Promise.all([
     fetchBlueskyIndividualDemand({
       targetCountry,
       targetNiche,
       skills,
-      maxTarget: Math.min(80, maxTarget),
+      maxTarget: Math.min(100, maxTarget),
       warnings,
     }),
-    fetchRedditIndividualHiringDemand({
+    fetchHackerNewsBuyerDemand({
       targetCountry,
       targetNiche,
-      maxTarget: Math.min(80, maxTarget),
+      maxTarget: Math.min(60, maxTarget),
       warnings,
     }),
   ]);
 
-  const leads: NormalizedLead[] = [...bskyDemand, ...redditDemand];
+  const leads: NormalizedLead[] = [...bskyDemand, ...hnDemand];
   const seenUrls = new Set<string>(leads.map((l) => l.source_url.toLowerCase()));
   const nowIso = new Date().toISOString();
   let queriesExecuted = 0;
-  let rawHitsCount = bskyDemand.length + redditDemand.length;
+  let rawHitsCount = bskyDemand.length + hnDemand.length;
 
   if (!SEARLO_API_KEY) {
-    warnings.push("SEARLO_API_KEY missing; web search Demand skipped (Bluesky/Reddit still ran).");
+    warnings.push("SEARLO_API_KEY missing; web search Demand skipped (Bluesky/HN still ran).");
     return { leads: leads.slice(0, maxTarget), queriesExecuted: 0, rawHitsCount };
   }
 
@@ -1087,25 +1072,28 @@ export async function fetchMixedCountrySkillDemand(params: {
     q: string;
     country: CountryTarget;
     skill: string;
-    channel: "individual" | "linkedin";
+    channel: "reddit-hiring" | "individual" | "linkedin";
   }> = [];
-
-  const excludeMarketplaces =
-    "-site:freelancer.com -site:upwork.com -site:fiverr.com -site:peopleperhour.com -site:toptal.com -site:bark.com -site:clutch.co -site:facebook.com -site:fb.com -site:tiktok.com";
 
   for (const c of countries) {
     for (const skill of skills) {
       queryTasks.push({
         country: c,
         skill,
+        channel: "reddit-hiring",
+        q: `site:reddit.com "[Hiring]" "${skill}"`,
+      });
+      queryTasks.push({
+        country: c,
+        skill,
         channel: "individual",
-        q: `("i need a ${skill}" OR "looking for a ${skill}" OR "anyone recommend" "${skill}") (${c.queryTerm}) ${excludeMarketplaces}`,
+        q: `"looking for a ${skill}" ${c.label}`,
       });
       queryTasks.push({
         country: c,
         skill,
         channel: "linkedin",
-        q: `site:linkedin.com/posts ("looking for a ${skill}" OR "need a ${skill}" OR "hiring a ${skill}") ${c.label}`,
+        q: `site:linkedin.com "looking for a ${skill}" ${c.label}`,
       });
     }
   }
@@ -1127,7 +1115,7 @@ export async function fetchMixedCountrySkillDemand(params: {
           searchUrl.searchParams.set("gl", task.country.gl);
           searchUrl.searchParams.set("hl", "en");
           searchUrl.searchParams.set("limit", "10");
-          searchUrl.searchParams.set("dateRestrict", "d3");
+          searchUrl.searchParams.set("dateRestrict", "d7");
 
           const res = await fetch(searchUrl.toString(), {
             method: "GET",
@@ -1280,7 +1268,7 @@ export async function fetchMixedCountrySkillDemand(params: {
   }
 
   return { leads: shuffleArray(leads).slice(0, maxTarget), queriesExecuted, rawHitsCount };
-    }
+                                     }
 async function safeFetchJson(
   url: string,
   init: RequestInit,
@@ -1949,9 +1937,7 @@ export async function collectAndStoreLeads(
       warnings,
       leads: [],
     };
-  }
-                        }
-type ApiReqLike = {
+    type ApiReqLike = {
   method?: string;
   body?: unknown;
   query?: Record<string, unknown>;
@@ -2031,4 +2017,6 @@ export default async function handler(req: ApiReqLike, res: ApiResLike) {
       leads: [],
     });
   }
-                      }
+        }
+  }
+        }
