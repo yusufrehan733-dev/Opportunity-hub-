@@ -30,6 +30,7 @@ const MAX_SUPPLY_LEADS = 30;
 const MAX_SAAS_LEADS = 20;
 const MAX_DEMAND_QUERIES = 16;
 const MAX_DEMAND_AGE_HOURS = 72;
+const MAX_RECENT_SNIPPET_DAYS = 14;
 const MAX_FB_SCAN_LIMIT = 200;
 
 export interface CountryConfig {
@@ -90,19 +91,18 @@ export const SKILL_QUERY_SETS: Record<string, string[]> = {
 };
 
 export const REDDIT_DEMAND_QUERIES: string[] = [
-  'site:reddit.com "looking for" ("Arabic tutor" OR "Arabic teacher" OR "Quran tutor" OR "physics tutor" OR "chemistry tutor")',
-  'site:reddit.com "need a" ("math tutor" OR "biology tutor" OR "history tutor" OR "psychology tutor")',
-  'site:reddit.com "looking for" ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor")',
-  'site:reddit.com "anyone recommend" ("online tutor" OR "private tutor" OR "language tutor")',
+  'site:reddit.com ("looking for a tutor" OR "need a tutor" OR "looking for a teacher" OR "need a teacher") ("Arabic" OR "Quran" OR "math" OR "physics" OR "chemistry")',
+  'site:reddit.com ("looking for" OR "need a") ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor")',
+  'site:reddit.com "anyone recommend" ("online tutor" OR "private tutor" OR "Arabic tutor" OR "math tutor")',
 ];
 
 export const QUORA_DEMAND_QUERIES: string[] = [
-  'site:quora.com "looking for" ("Arabic tutor" OR "Quran tutor" OR "math tutor" OR "physics tutor")',
-  'site:quora.com "need a" ("online tutor" OR "private tutor" OR "freelance writer" OR "virtual assistant")',
+  'site:quora.com ("looking for a tutor" OR "need a tutor") ("Arabic" OR "Quran" OR "math" OR "physics")',
+  'site:quora.com ("looking for" OR "need a") ("freelance writer" OR "copywriter" OR "virtual assistant")',
 ];
 
 export const FACEBOOK_DEMAND_QUERIES: string[] = [
-  'site:facebook.com "looking for a tutor" OR "need a tutor" ("Arabic" OR "Quran" OR "math" OR "physics" OR "chemistry") -Pakistan -India -Bangladesh',
+  'site:facebook.com ("looking for a tutor" OR "need a tutor") ("Arabic" OR "Quran" OR "math" OR "physics" OR "chemistry") -Pakistan -India -Bangladesh',
   'site:facebook.com "looking for" ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor" OR "graphic designer") -Pakistan -India -Bangladesh',
 ];
 export const BLOCKED_DOMAINS_OR_HOSTS = new Set<string>([
@@ -139,7 +139,7 @@ export const CLASSIFIED_AGENCY_SPAM_REGEX =
   /\b(offered\s+by|contact\s+advertiser|post\s+free\s+ads?|classifieds?|visa|passports?|immigration|embassy|agency|agencies|consultancy|consulting\s+firm|find\s+a\s+tutor|online\s+\w+\s+tutors?\s+in\b|how\s+\w+\s+works|our\s+tutors?|vetted\s+tutors?|private\s+tutors?\s+in\b|flexible\s+and\s+affordable|cookie\s+preferences|necessary\s+cookies)\b/i;
 
 export const SELLER_PROMO_REGEX =
-  /\b(i\s+(am|'m)\s+(a\s+|an\s+)?(certified\s+|experienced\s+|native\s+)?(teacher|tutor|writer|copywriter|editor|designer|developer|marketer|va|instructor|coach)|i\s+teach\b|i\s+tutor\b|i\s+offer\b|offering\s+(online\s+)?(classes|lessons|tutoring|services|sessions)|book\s+a\s+(trial|lesson|session|call)|my\s+rates|per\s+hour\s+rate|hourly\s+rate|dm\s+me\s+(for|if|to)|message\s+me\s+(for|if|to)|available\s+for\s+(hire|work|tutoring|lessons)|native\s+\w+\s+speaker\s+here|let\s+me\s+know\s+if\s+you\s+(want|need)\s+(to\s+learn|help|a\s+tutor)|whatsapp\s+me|inbox\s+me)\b/i;
+  /\b(i\s+(am|'m)\s+(a\s+|an\s+)?(certified\s+|experienced\s+|native\s+)?(teacher|tutor|writer|copywriter|editor|designer|developer|marketer|va|instructor|coach)|i\s+teach\b|i\s+tutor\b|i\s+offer\b|offering\s+(online\s+)?(classes|lessons|tutoring|services|sessions)|book\s+a\s+(trial|lesson|session|call)|my\s+rates|per\s+hour\s+rate|hourly\s+rate|dm\s+me\s+(for|if|to)|message\s+me\s+(for|if|to)|available\s+for\s+(hire|work|tutoring|lessons)|native\s+\w+\s+speaker\s+here|let\s+me\s+know\s+if\s+you\s+(want|need)\s+(to\s+learn|help|a\s+tutor)|whatsapp\s+me|inbox\s+me|spots?\s+open|becoming\s+a\s+tutor|where\s+are\s+students\s+looking)\b/i;
 
 export const ACADEMY_SCHOOL_REGEX =
   /\b(academy|institute|school\s+of|madrasa|learning\s+center|training\s+center|enroll\s+now|admission\s+open|course\s+catalog|syllabus|tuition\s+center)\b/i;
@@ -151,7 +151,7 @@ export const UNPAID_LOW_VALUE_REGEX =
   /\b(unpaid|volunteer|internship|rev[\s-]?share|revenue\s+share|exposure\s+only|for\s+free)\b/i;
 
 export const STALE_RELATIVE_DATE_REGEX =
-  /\b(\d+\s*(y|yr|yrs|year|years|mo|mos|month|months|wk|wks|week|weeks)\s+ago)\b/i;
+  /\b(\d+\s*(y|yr|yrs|year|years|mo|mos|month|months)\s+ago|\d+\s*(mo|mos|y|yr|yrs))\b/i;
 
 export const PURE_ENGINEERING_NOISE_REGEX =
   /\b(kubernetes|k8s|docker|terraform|ci\/cd|devops|microservices|webpack|vite|babel|compiler|kernel|rust\s+crate|golang|c\+\+|sql\s+engine|postgres|redis|kafka|graphql|sdk|cli\s+tool|api\s+gateway|observability|telemetry|debug\s+profiler|git\s+hook|npm\s+package|github\s+action)\b/i;
@@ -324,14 +324,26 @@ export function isWithin72Hours(isoDateStr?: string | null): boolean {
 export function hasOldSnippetDate(text?: string | null): boolean {
   if (!text) return false;
   if (STALE_RELATIVE_DATE_REGEX.test(text)) return true;
+
+  const weekMatch = text.match(/\b(\d+)\s*w\b/i);
+  if (weekMatch) {
+    const weeks = Number(weekMatch[1]);
+    if (Number.isFinite(weeks) && weeks * 7 > MAX_RECENT_SNIPPET_DAYS) {
+      return true;
+    }
+  }
+
   const dateMatches = text.match(
     /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b/gi
   );
   if (!dateMatches) return false;
+
+  const maxAgeMs = MAX_RECENT_SNIPPET_DAYS * 24 * 60 * 60 * 1000;
   for (const m of dateMatches) {
     const parsed = new Date(m);
-    if (!Number.isNaN(parsed.getTime()) && !isWithin72Hours(parsed.toISOString())) {
-      return true;
+    if (!Number.isNaN(parsed.getTime())) {
+      const ageMs = Date.now() - parsed.getTime();
+      if (ageMs > maxAgeMs) return true;
     }
   }
   return false;
@@ -390,6 +402,7 @@ export interface QualifyDemandParams {
   targetCountry?: string;
   targetNiche?: string;
   skillHint?: string;
+  hasExplicitDate?: boolean;
 }
 
 export function resolveCountries(rawCountry?: string | null): CountryConfig[] {
@@ -537,24 +550,28 @@ export function matchesCountryFilter(detectedCountry?: string | null, rawCountry
 
 export function scoreBuyerIntent(combinedText?: string | null): number {
   const lower = String(combinedText || "").toLowerCase();
-  let score = 0;
-  const hasAsk =
-    /\b(looking\s+for|need\s+(a|an|some)|seeking|want\s+to\s+(hire|find|learn)|hiring|anyone\s+recommend|recommendations?\s+for|help\s+me\s+find|where\s+can\s+i\s+find)\b/.test(
+  const hasDirectHireOrTutorAsk =
+    /\b((looking\s+for|need|seeking|want\s+to\s+hire|hiring|anyone\s+recommend|recommendations?\s+for|help\s+me\s+find|where\s+can\s+i\s+find)\s+(a|an|some|my|our)?\s*(tutor|tutors|teacher|teachers|instructor|coach|writer|copywriter|editor|designer|virtual\s+assistant|va))\b/.test(
+      lower
+    ) ||
+    /\b(looking\s+for\s+(a\s+)?(math|physics|chemistry|biology|arabic|quran|islamic|sharia|history|geography|psychology|economics)\s+(tutor|teacher|class|help))\b/.test(
       lower
     );
-  const hasContext =
+
+  if (!hasDirectHireOrTutorAsk) return 0;
+
+  let score = 50;
+  if (
     /\b(my\s+(son|daughter|child|kid|kids)|for\s+my\s+(son|daughter|child|kid)|for\s+myself|i\s+am\s+looking|i'm\s+looking|we\s+need|our\s+team|need\s+help\s+with)\b/.test(
       lower
-    );
-  if (!hasAsk && !hasContext) return 0;
-  if (hasAsk) score += 40;
-  if (hasContext) score += 25;
-  if (/\b(tutor|teacher|instructor|coach|writer|copywriter|editor|designer|developer|assistant|translator)\b/.test(lower))
-    score += 15;
+    )
+  ) {
+    score += 20;
+  }
   if (/\b(online|remote|zoom|google\s+meet|1[\s-]?on[\s-]?1|one[\s-]?on[\s-]?one|private)\b/.test(lower))
-    score += 10;
+    score += 15;
   if (/\b(budget|pay|paid|rate|hourly|monthly|asap|urgent|this\s+week|starting\s+soon)\b/.test(lower))
-    score += 10;
+    score += 15;
   return Math.min(score, 100);
 }
 
@@ -562,7 +579,8 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
   const combinedText = `${params.title} ${params.description} ${params.skillHint || ""}`.trim();
   const bodyText = `${params.title} ${params.description}`.trim();
   if (!bodyText || bodyText.length < 18) return null;
-  if (!isWithin72Hours(params.publishedIso) || hasOldSnippetDate(bodyText)) return null;
+  if (hasOldSnippetDate(bodyText)) return null;
+  if (params.hasExplicitDate && !isWithin72Hours(params.publishedIso)) return null;
   if (
     isGoogleGotoRedirect(params.sourceUrl) ||
     isGoogleGotoRedirect(params.contactUrl) ||
@@ -582,7 +600,7 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
     return null;
   }
   if (params.targetNiche && !matchesNicheFilter(combinedText, params.targetNiche)) return null;
-  if (scoreBuyerIntent(bodyText) < 40) return null;
+  if (scoreBuyerIntent(bodyText) < 50) return null;
 
   const detectedCountry = inferCountryFromText(bodyText, params.fallbackCountry || "Global / Remote");
   if (params.targetCountry && !matchesCountryFilter(detectedCountry, params.targetCountry)) return null;
@@ -613,10 +631,10 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
     niche: skillInfo.category,
     tags: Array.from(new Set([...skillInfo.tags, "demand", "buyer"])),
     status: "New",
-    published_at: params.publishedIso,
+    published_at: params.publishedIso || params.nowIso,
     created_at: params.nowIso,
   };
-     }
+  }
 export interface DemandFetchParams {
   country?: string;
   niche?: string;
@@ -789,8 +807,8 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
             if (hasOldSnippetDate(`${title} ${desc}`)) continue;
 
             const parsedIso = parseFlexibleDate(item.date || item.published_at || item.created_at);
+            const hasExplicitDate = Boolean(parsedIso);
             const publishedIso = parsedIso || nowIso;
-            if (!isWithin72Hours(publishedIso)) continue;
 
             const hostname = safeHostname(link, "web");
             const candidate = await qualifyAndBuildDemandLead({
@@ -808,6 +826,7 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
               targetCountry: isSpecificCountry ? "ALL" : targetCountry,
               targetNiche,
               skillHint: `${task.skill} ${task.phrase}`,
+              hasExplicitDate,
             });
             if (candidate) {
               seenUrls.add(link.toLowerCase());
@@ -1004,7 +1023,7 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
   ]);
 
   return shuffleArray(leads).slice(0, maxTarget);
-  }
+}
 export interface SaasFetchParams {
   niche?: string;
   limit?: number;
@@ -1028,9 +1047,6 @@ let cachedBskySession: { accessJwt: string; expiresAt: number } | null = null;
 
 async function getBlueskySessionToken(warnings: string[]): Promise<string | null> {
   if (!BSKY_IDENTIFIER || !BSKY_APP_PASSWORD) {
-    warnings.push(
-      "BSKY_IDENTIFIER or BSKY_APP_PASSWORD missing; Bluesky search requires auth to avoid 403."
-    );
     return null;
   }
   if (cachedBskySession && Date.now() < cachedBskySession.expiresAt) {
@@ -1087,95 +1103,156 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
   ];
 
   const token = await getBlueskySessionToken(warnings);
-  if (!token) {
-    return leads;
+
+  if (token) {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+    };
+
+    for (let i = 0; i < bskyQueries.length; i += 3) {
+      if (leads.length >= maxTarget) break;
+      await Promise.allSettled(
+        bskyQueries.slice(i, i + 3).map(async (q) => {
+          if (leads.length >= maxTarget) return;
+          try {
+            const url = new URL("https://api.bsky.app/xrpc/app.bsky.feed.searchPosts");
+            url.searchParams.set("q", q);
+            url.searchParams.set("limit", "25");
+            url.searchParams.set("sort", "latest");
+
+            const res = await fetch(url.toString(), {
+              method: "GET",
+              headers,
+              signal: AbortSignal.timeout(5500),
+            });
+            const rawText = await res.text().catch(() => "");
+            if (!res.ok) {
+              warnings.push(`Bluesky SaaS HTTP ${res.status} [${q}]: ${rawText.slice(0, 100)}`);
+              return;
+            }
+
+            let data: { posts?: Record<string, unknown>[] } = {};
+            try {
+              data = (JSON.parse(rawText || "{}") as { posts?: Record<string, unknown>[] }) || {};
+            } catch {
+              warnings.push(`Bluesky SaaS invalid JSON [${q}]`);
+              return;
+            }
+
+            const posts = Array.isArray(data?.posts) ? data.posts : [];
+            for (const post of posts) {
+              if (leads.length >= maxTarget) break;
+              const record = (post?.record as Record<string, unknown> | undefined) || {};
+              const author = (post?.author as Record<string, unknown> | undefined) || {};
+              const rawTextBody = cleanHtmlText(String(record.text || ""));
+              if (!rawTextBody || rawTextBody.length < 20) continue;
+              if (EXCLUDED_SOUTH_ASIA_REGEX.test(rawTextBody)) continue;
+              if (!matchesNicheAndAudienceFilter(rawTextBody, targetNiche)) continue;
+
+              const handle = String(author.handle || "bsky.user");
+              const rkey = String(post?.uri || "").split("/").pop() || "";
+              const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
+              if (!postUrl || seenUrls.has(postUrl.toLowerCase())) continue;
+
+              const skillInfo = inferSkillDetails(rawTextBody);
+              seenUrls.add(postUrl.toLowerCase());
+
+              leads.push({
+                id: generateUuid(),
+                title: rawTextBody.slice(0, 140),
+                description: rawTextBody.slice(0, 500),
+                lead_type: "SaaS",
+                country: "Global / Remote",
+                location: "Global / Remote",
+                source: "Bluesky",
+                platform: "bsky.app",
+                source_url: postUrl,
+                contact_url: postUrl,
+                contact_email: extractDirectEmail(rawTextBody),
+                contact_name: String(author.displayName || handle),
+                name: String(author.displayName || handle),
+                skill: skillInfo.primarySkill,
+                skill_needed: skillInfo.primarySkill,
+                category: skillInfo.category,
+                niche: skillInfo.category,
+                tags: Array.from(new Set([...skillInfo.tags, "saas", "bluesky"])),
+                status: "New",
+                published_at: parseFlexibleDate(record.createdAt || post?.indexedAt) || nowIso,
+                created_at: nowIso,
+              });
+            }
+          } catch (err) {
+            warnings.push(
+              `Bluesky SaaS error [${q}]: ${err instanceof Error ? err.message : String(err)}`
+            );
+          }
+        })
+      );
+    }
+    if (leads.length > 0) return leads.slice(0, maxTarget);
   }
 
-  const endpointHost = "https://api.bsky.app";
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    Authorization: `Bearer ${token}`,
-  };
-
-  for (let i = 0; i < bskyQueries.length; i += 3) {
+  warnings.push(
+    "Using public Bluesky actor discovery fallback for SaaS leads."
+  );
+  for (const q of ["tutor", "teacher", "coach", "freelancer"]) {
     if (leads.length >= maxTarget) break;
-    await Promise.allSettled(
-      bskyQueries.slice(i, i + 3).map(async (q) => {
-        if (leads.length >= maxTarget) return;
-        try {
-          const url = new URL(`${endpointHost}/xrpc/app.bsky.feed.searchPosts`);
-          url.searchParams.set("q", q);
-          url.searchParams.set("limit", "25");
-          url.searchParams.set("sort", "latest");
+    try {
+      const actorUrl = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
+      actorUrl.searchParams.set("q", q);
+      actorUrl.searchParams.set("limit", "15");
 
-          const res = await fetch(url.toString(), {
-            method: "GET",
-            headers,
-            signal: AbortSignal.timeout(5500),
-          });
-          const rawText = await res.text().catch(() => "");
-          if (!res.ok) {
-            warnings.push(`Bluesky SaaS HTTP ${res.status} [${q}]: ${rawText.slice(0, 100)}`);
-            return;
-          }
+      const res = await fetch(actorUrl.toString(), {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(5500),
+      });
+      if (!res.ok) continue;
+      const rawText = await res.text().catch(() => "");
+      const parsed = JSON.parse(rawText || "{}") as { actors?: Record<string, unknown>[] };
+      for (const actor of parsed.actors || []) {
+        if (leads.length >= maxTarget) break;
+        const handle = String(actor.handle || "");
+        const displayName = String(actor.displayName || handle);
+        const bio = cleanHtmlText(String(actor.description || ""));
+        const combinedProfileText = `${displayName} ${handle} ${bio}`.trim();
+        if (!handle || combinedProfileText.length < 15) continue;
+        if (EXCLUDED_SOUTH_ASIA_REGEX.test(combinedProfileText)) continue;
+        if (!matchesNicheAndAudienceFilter(combinedProfileText, targetNiche)) continue;
 
-          let data: { posts?: Record<string, unknown>[] } = {};
-          try {
-            data = (JSON.parse(rawText || "{}") as { posts?: Record<string, unknown>[] }) || {};
-          } catch {
-            warnings.push(`Bluesky SaaS invalid JSON [${q}]`);
-            return;
-          }
+        const profileUrl = `https://bsky.app/profile/${handle}`;
+        if (seenUrls.has(profileUrl.toLowerCase())) continue;
+        const skillInfo = inferSkillDetails(combinedProfileText);
+        seenUrls.add(profileUrl.toLowerCase());
 
-          const posts = Array.isArray(data?.posts) ? data.posts : [];
-          for (const post of posts) {
-            if (leads.length >= maxTarget) break;
-            const record = (post?.record as Record<string, unknown> | undefined) || {};
-            const author = (post?.author as Record<string, unknown> | undefined) || {};
-            const rawTextBody = cleanHtmlText(String(record.text || ""));
-            if (!rawTextBody || rawTextBody.length < 20) continue;
-            if (EXCLUDED_SOUTH_ASIA_REGEX.test(rawTextBody)) continue;
-            if (!matchesNicheAndAudienceFilter(rawTextBody, targetNiche)) continue;
-
-            const handle = String(author.handle || "bsky.user");
-            const rkey = String(post?.uri || "").split("/").pop() || "";
-            const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
-            if (!postUrl || seenUrls.has(postUrl.toLowerCase())) continue;
-
-            const skillInfo = inferSkillDetails(rawTextBody);
-            seenUrls.add(postUrl.toLowerCase());
-
-            leads.push({
-              id: generateUuid(),
-              title: rawTextBody.slice(0, 140),
-              description: rawTextBody.slice(0, 500),
-              lead_type: "SaaS",
-              country: "Global / Remote",
-              location: "Global / Remote",
-              source: "Bluesky",
-              platform: "bsky.app",
-              source_url: postUrl,
-              contact_url: postUrl,
-              contact_email: extractDirectEmail(rawTextBody),
-              contact_name: String(author.displayName || handle),
-              name: String(author.displayName || handle),
-              skill: skillInfo.primarySkill,
-              skill_needed: skillInfo.primarySkill,
-              category: skillInfo.category,
-              niche: skillInfo.category,
-              tags: Array.from(new Set([...skillInfo.tags, "saas", "bluesky"])),
-              status: "New",
-              published_at: parseFlexibleDate(record.createdAt || post?.indexedAt) || nowIso,
-              created_at: nowIso,
-            });
-          }
-        } catch (err) {
-          warnings.push(
-            `Bluesky SaaS error [${q}]: ${err instanceof Error ? err.message : String(err)}`
-          );
-        }
-      })
-    );
+        leads.push({
+          id: generateUuid(),
+          title: `${displayName} — ${skillInfo.primarySkill}`.slice(0, 140),
+          description: (bio || `${displayName} (${handle}) on Bluesky`).slice(0, 500),
+          lead_type: "SaaS",
+          country: "Global / Remote",
+          location: "Global / Remote",
+          source: "Bluesky",
+          platform: "bsky.app",
+          source_url: profileUrl,
+          contact_url: profileUrl,
+          contact_email: extractDirectEmail(bio),
+          contact_name: displayName || handle,
+          name: displayName || handle,
+          skill: skillInfo.primarySkill,
+          skill_needed: skillInfo.primarySkill,
+          category: skillInfo.category,
+          niche: skillInfo.category,
+          tags: Array.from(new Set([...skillInfo.tags, "saas", "bluesky-creator"])),
+          status: "New",
+          published_at: nowIso,
+          created_at: nowIso,
+        });
+      }
+    } catch {
+      // Continue with remaining queries
+    }
   }
 
   return leads.slice(0, maxTarget);
@@ -1302,4 +1379,4 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       warnings,
     });
   }
-            }
+    }
