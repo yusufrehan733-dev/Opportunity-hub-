@@ -1,39 +1,4 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { VercelRequest, VercelResponse } from "@vercel/node";
-
-export type LeadType = "Demand" | "Supply" | "SaaS";
-
-export interface NormalizedLead {
-  id?: string;
-  title: string;
-  description: string;
-  lead_type: LeadType;
-  country: string;
-  location: string;
-  source: string;
-  platform: string;
-  source_url: string;
-  contact_url: string;
-  contact_email?: string | null;
-  contact_name?: string | null;
-  name?: string | null;
-  skill: string;
-  skill_needed: string;
-  category: string;
-  niche: string;
-  tags: string[];
-  status: string;
-  published_at: string;
-  created_at: string;
-}
-
-export interface CountryTarget {
-  code: string;
-  label: string;
-  gl: string;
-  queryTerm: string;
-  aliases: string[];
-}
+import { createClient } from "@supabase/supabase-js";
 
 export const MAX_DEMAND_LEADS = 120;
 export const MAX_SUPPLY_LEADS = 120;
@@ -48,7 +13,7 @@ export const SEARLO_SEARCH_URL = (
 export const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 export const OPENAI_API_KEY = (process.env.OPENAI_API_KEY || "").trim();
 
-export const SUPPORTED_COUNTRIES: Record<string, CountryTarget> = {
+export const SUPPORTED_COUNTRIES = {
   US: {
     code: "US",
     label: "United States",
@@ -107,7 +72,7 @@ export const SUPPORTED_COUNTRIES: Record<string, CountryTarget> = {
   },
 };
 
-export const SKILL_QUERY_SETS: Record<string, string[]> = {
+export const SKILL_QUERY_SETS = {
   arabic: [
     "Arabic teacher",
     "Arabic tutor",
@@ -165,7 +130,7 @@ export const SKILL_QUERY_SETS: Record<string, string[]> = {
   ],
 };
 
-const SUBJECT_SPECIFIC_BUYER_PHRASES: Record<string, string[]> = {
+const SUBJECT_SPECIFIC_BUYER_PHRASES = {
   arabic: [
     "looking for an Arabic teacher",
     "need an Arabic tutor",
@@ -252,7 +217,7 @@ const SUBJECT_SPECIFIC_BUYER_PHRASES: Record<string, string[]> = {
   ],
 };
 
-const REDDIT_DEMAND_QUERIES: string[] = [
+const REDDIT_DEMAND_QUERIES = [
   `site:reddit.com ("looking for" OR "need") ("Arabic teacher" OR "Arabic tutor")`,
   `site:reddit.com ("looking for" OR "need") ("physics tutor" OR "chemistry tutor" OR "biology tutor")`,
   `site:reddit.com ("looking for" OR "need") ("history tutor" OR "geography tutor")`,
@@ -326,7 +291,7 @@ const JOB_POST_REGEX =
 const UNPAID_LOW_VALUE_REGEX =
   /\b(unpaid|volunteer|volunteering|pro\s+bono|free\s+lesson|free\s+class|free\s+tutor|exposure\s+only|rev[\s-]?share|revenue\s+share)\b/i;
 
-export function shuffleArray<T>(items: T[]): T[] {
+export function shuffleArray(items) {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -335,7 +300,7 @@ export function shuffleArray<T>(items: T[]): T[] {
   return arr;
 }
 
-export function resolveCountries(targetCountry?: string): CountryTarget[] {
+export function resolveCountries(targetCountry) {
   const raw = (targetCountry || "ALL").trim().toUpperCase();
   if (!raw || raw === "ALL" || raw === "ANY" || raw === "GLOBAL") {
     return Object.values(SUPPORTED_COUNTRIES);
@@ -351,7 +316,7 @@ export function resolveCountries(targetCountry?: string): CountryTarget[] {
   return matched ? [matched] : Object.values(SUPPORTED_COUNTRIES);
 }
 
-export function resolveSkills(targetNiche?: string): string[] {
+export function resolveSkills(targetNiche) {
   const raw = (targetNiche || "ALL").trim().toLowerCase();
   if (!raw || raw === "all" || raw === "any") {
     return Object.values(SKILL_QUERY_SETS).flat();
@@ -359,14 +324,16 @@ export function resolveSkills(targetNiche?: string): string[] {
   if (SKILL_QUERY_SETS[raw]) {
     return SKILL_QUERY_SETS[raw];
   }
-  const matchedKey = Object.keys(SKILL_QUERY_SETS).find((k) => k.includes(raw) || raw.includes(k));
+  const matchedKey = Object.keys(SKILL_QUERY_SETS).find(
+    (k) => k.includes(raw) || raw.includes(k)
+  );
   if (matchedKey) {
     return SKILL_QUERY_SETS[matchedKey];
   }
   return [targetNiche.trim()];
 }
 
-export function pickBuyerPhrasesForSkill(skill: string): string[] {
+export function pickBuyerPhrasesForSkill(skill) {
   const lower = (skill || "").toLowerCase();
 
   if (/\barabic\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.arabic;
@@ -390,15 +357,14 @@ export function pickBuyerPhrasesForSkill(skill: string): string[] {
   return SUBJECT_SPECIFIC_BUYER_PHRASES.freelance;
 }
 
-export function isWithin72Hours(isoDateStr?: string): boolean {
+export function isWithin72Hours(isoDateStr) {
   if (!isoDateStr) return true;
   const parsed = new Date(isoDateStr);
   if (Number.isNaN(parsed.getTime())) return true;
   const ageHours = (Date.now() - parsed.getTime()) / (1000 * 60 * 60);
   return ageHours <= MAX_DEMAND_AGE_HOURS;
-}
-
-export function inferCountryFromText(text: string, fallback: string = "Global / Remote"): string {
+  }
+export function inferCountryFromText(text, fallback = "Global / Remote") {
   const lower = (text || "").toLowerCase();
 
   for (const c of Object.values(SUPPORTED_COUNTRIES)) {
@@ -423,7 +389,7 @@ export function inferCountryFromText(text: string, fallback: string = "Global / 
   return fallback;
 }
 
-export function matchesCountryFilter(leadCountry: string, targetCountry: string): boolean {
+export function matchesCountryFilter(leadCountry, targetCountry) {
   const filter = (targetCountry || "ALL").trim();
   if (!filter || filter.toUpperCase() === "ALL" || filter.toUpperCase() === "ANY") {
     return true;
@@ -439,7 +405,7 @@ export function matchesCountryFilter(leadCountry: string, targetCountry: string)
   return false;
 }
 
-export function isFacebookUrl(urlStr: string): boolean {
+export function isFacebookUrl(urlStr) {
   const raw = (urlStr || "").trim().toLowerCase();
   if (!raw) return false;
   return (
@@ -450,7 +416,7 @@ export function isFacebookUrl(urlStr: string): boolean {
   );
 }
 
-export function isBlockedHost(urlStr: string): boolean {
+export function isBlockedHost(urlStr) {
   const raw = (urlStr || "").trim();
   if (!raw) return true;
   try {
@@ -464,7 +430,7 @@ export function isBlockedHost(urlStr: string): boolean {
   }
 }
 
-export function isOpenableHttpsUrl(urlStr: string): boolean {
+export function isOpenableHttpsUrl(urlStr) {
   const raw = (urlStr || "").trim();
   if (!raw) return false;
   try {
@@ -477,7 +443,7 @@ export function isOpenableHttpsUrl(urlStr: string): boolean {
   }
 }
 
-export function unwrapDestinationUrl(rawUrl: string): string {
+export function unwrapDestinationUrl(rawUrl) {
   const trimmed = (rawUrl || "").trim();
   if (!trimmed) return "";
   try {
@@ -495,7 +461,7 @@ export function unwrapDestinationUrl(rawUrl: string): string {
   }
 }
 
-export function cleanHtmlText(input: string): string {
+export function cleanHtmlText(input) {
   return (input || "")
     .replace(/<[^>]+>/g, " ")
     .replace(/&amp;/gi, "&")
@@ -508,7 +474,7 @@ export function cleanHtmlText(input: string): string {
     .trim();
 }
 
-export function extractDirectEmail(text: string): string | null {
+export function extractDirectEmail(text) {
   const match = (text || "").match(
     /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/
   );
@@ -525,7 +491,7 @@ export function extractDirectEmail(text: string): string | null {
   return email;
 }
 
-export function extractExternalContactLink(text: string, fallbackUrl: string): string {
+export function extractExternalContactLink(text, fallbackUrl) {
   const urlMatches = (text || "").match(/https?:\/\/[^\s<>)"']+/gi) || [];
   for (const raw of urlMatches) {
     const cleaned = raw.replace(/[.,;!?]+$/, "");
@@ -536,7 +502,7 @@ export function extractExternalContactLink(text: string, fallbackUrl: string): s
   return fallbackUrl;
 }
 
-export function generateUuid(): string {
+export function generateUuid() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
@@ -547,7 +513,7 @@ export function generateUuid(): string {
   });
 }
 
-export function getSupabaseClient(): SupabaseClient | null {
+export function getSupabaseClient() {
   const url = (
     process.env.SUPABASE_URL ||
     process.env.NEXT_PUBLIC_SUPABASE_URL ||
@@ -571,13 +537,8 @@ export function getSupabaseClient(): SupabaseClient | null {
   } catch {
     return null;
   }
-}
-
-export function inferSkillDetails(text: string): {
-  primarySkill: string;
-  category: string;
-  tags: string[];
-} {
+    }
+export function inferSkillDetails(text) {
   const lower = (text || "").toLowerCase();
 
   if (/\b(quran|tajweed|tafseer|tafsir|hadith|hifz|qari|islamic\s+studies)\b/.test(lower)) {
@@ -644,13 +605,13 @@ export function inferSkillDetails(text: string): {
   return { primarySkill: "Tutoring / Freelance", category: "General", tags: ["general", "remote"] };
 }
 
-export function matchesNicheFilter(text: string, targetNiche: string): boolean {
+export function matchesNicheFilter(text, targetNiche) {
   const niche = (targetNiche || "ALL").trim().toLowerCase();
   if (!niche || niche === "all" || niche === "any") return true;
 
   const lower = (text || "").toLowerCase();
 
-  const aliasGroups: Record<string, RegExp> = {
+  const aliasGroups = {
     arabic: /\b(arabic|tajweed|quran|nahw|sarf|fusha)\b/i,
     quran: /\b(quran|tajweed|tafseer|tafsir|hadith|hifz|qari)\b/i,
     science: /\b(physics|chemistry|biology|biochem|stem|science)\b/i,
@@ -681,7 +642,7 @@ export function matchesNicheFilter(text: string, targetNiche: string): boolean {
   return lower.includes(niche);
 }
 
-export function scoreBuyerIntent(combinedText: string): number {
+export function scoreBuyerIntent(combinedText) {
   const lower = (combinedText || "").toLowerCase();
   let score = 0;
 
@@ -714,23 +675,8 @@ export function scoreBuyerIntent(combinedText: string): number {
   }
 
   return Math.min(score, 100);
-}
-export async function qualifyAndBuildDemandLead(params: {
-  title: string;
-  description: string;
-  sourceUrl: string;
-  contactUrl: string;
-  contactEmail?: string | null;
-  contactName?: string | null;
-  sourceName: string;
-  platformName: string;
-  publishedIso: string;
-  nowIso: string;
-  fallbackCountry?: string;
-  targetCountry?: string;
-  targetNiche?: string;
-  skillHint?: string;
-}): Promise<NormalizedLead | null> {
+            }
+export async function qualifyAndBuildDemandLead(params) {
   const combinedText = `${params.title} ${params.description} ${params.skillHint || ""}`.trim();
   const bodyText = `${params.title} ${params.description}`.trim();
 
@@ -803,15 +749,9 @@ export async function qualifyAndBuildDemandLead(params: {
   };
 }
 
-export async function fetchBlueskyIndividualDemand(params: {
-  targetCountry: string;
-  targetNiche: string;
-  skills: string[];
-  maxTarget: number;
-  warnings: string[];
-}): Promise<NormalizedLead[]> {
-  const leads: NormalizedLead[] = [];
-  const seenUrls = new Set<string>();
+export async function fetchBlueskyIndividualDemand(params) {
+  const leads = [];
+  const seenUrls = new Set();
   const nowIso = new Date().toISOString();
 
   const bskyQueries = [
@@ -843,15 +783,7 @@ export async function fetchBlueskyIndividualDemand(params: {
         continue;
       }
 
-      const data = (await res.json()) as {
-        posts?: Array<{
-          uri?: string;
-          cid?: string;
-          author?: { handle?: string; displayName?: string };
-          record?: { text?: string; createdAt?: string };
-        }>;
-      };
-
+      const data = await res.json();
       const posts = Array.isArray(data?.posts) ? data.posts : [];
       for (const post of posts) {
         if (leads.length >= params.maxTarget) break;
@@ -878,7 +810,6 @@ export async function fetchBlueskyIndividualDemand(params: {
           contactEmail: extractDirectEmail(text),
           contactName: post.author?.displayName || handle,
           sourceName: "Bluesky",
-          platform: "bluesky.app",
           platformName: "bluesky.app",
           publishedIso: createdAt,
           nowIso,
@@ -886,14 +817,14 @@ export async function fetchBlueskyIndividualDemand(params: {
           targetCountry: params.targetCountry,
           targetNiche: params.targetNiche,
           skillHint: q,
-        } as any);
+        });
 
         if (candidate) {
           seenUrls.add(postUrl.toLowerCase());
           leads.push(candidate);
         }
       }
-    } catch (err: unknown) {
+    } catch (err) {
       params.warnings.push(
         `Bluesky error [${q}]: ${err instanceof Error ? err.message : String(err)}`
       );
@@ -901,19 +832,8 @@ export async function fetchBlueskyIndividualDemand(params: {
   }
 
   return leads;
-}
-
-export async function fetchMixedCountrySkillDemand(params: {
-  country?: string;
-  niche?: string;
-  limit?: number;
-  maxQueries?: number;
-  warnings?: string[];
-}): Promise<{
-  leads: NormalizedLead[];
-  queriesExecuted: number;
-  rawHitsCount: number;
-}> {
+  }
+export async function fetchMixedCountrySkillDemand(params) {
   const warnings = params.warnings || [];
   const targetCountry = (params.country || "ALL").trim();
   const targetNiche = (params.niche || "ALL").trim();
@@ -936,8 +856,8 @@ export async function fetchMixedCountrySkillDemand(params: {
     warnings,
   });
 
-  const leads: NormalizedLead[] = [...bskyDemand];
-  const seenUrls = new Set<string>(leads.map((l) => l.source_url.toLowerCase()));
+  const leads = [...bskyDemand];
+  const seenUrls = new Set(leads.map((l) => l.source_url.toLowerCase()));
   const nowIso = new Date().toISOString();
   let queriesExecuted = 0;
   let rawHitsCount = bskyDemand.length;
@@ -947,295 +867,7 @@ export async function fetchMixedCountrySkillDemand(params: {
     return { leads: leads.slice(0, maxTarget), queriesExecuted: 0, rawHitsCount };
   }
 
-  const queryTasks: Array<{
-    q: string;
-    country: CountryTarget;
-    skill: string;
-    phrase: string;
-  }> = [];
-
-  // 1. Guaranteed priority coverage (1 global query per subject group)
-  const guaranteedCategories = Object.keys(SKILL_QUERY_SETS);
-  for (const cat of guaranteedCategories) {
-    const groupSkills = SKILL_QUERY_SETS[cat];
-    if (!groupSkills || groupSkills.length === 0) continue;
-    const pickedSkill = groupSkills[Math.floor(Math.random() * groupSkills.length)];
-    const phrasePool = pickBuyerPhrasesForSkill(pickedSkill);
-    const selectedPhrase = phrasePool[Math.floor(Math.random() * phrasePool.length)];
-    const countryObj = isSpecificCountry
-      ? countries[0] || SUPPORTED_COUNTRIES.US
-      : countries[Math.floor(Math.random() * countries.length)] || SUPPORTED_COUNTRIES.US;
-
-    queryTasks.push({
-      country: countryObj,
-      skill: pickedSkill,
-      phrase: selectedPhrase,
-      q: `"${selectedPhrase}" "${pickedSkill}"`,
-    });
-  }
-
-  // 2. Targeted country + local/in-person queries (only a few slots)
-  const localPhrases = ["need a home tutor", "looking for a private teacher", "need tutor in"];
-  for (const c of shuffleArray(countries).slice(0, 4)) {
-    const skill = skills[Math.floor(Math.random() * skills.length)] || "Arabic teacher";
-    const phrase = localPhrases[Math.floor(Math.random() * localPhrases.length)];
-    queryTasks.push({
-      country: c,
-      skill,
-      phrase,
-      q: `"${phrase}" ${skill} ${c.queryTerm}`,
-    });
-  }
-
-  // 3. Reddit direct buyer queries
-  for (const rq of shuffleArray(REDDIT_DEMAND_QUERIES).slice(0, 4)) {
-    queryTasks.push({
-      country: countries[0] || SUPPORTED_COUNTRIES.US,
-      skill: "tutoring",
-      phrase: rq,
-      q: rq,
-    });
-  }
-
-  const selectedTasks = queryTasks.slice(0, maxQueries);
-
-  for (let i = 0; i < selectedTasks.length; i += 4) {
-    if (leads.length >= maxTarget) break;
-    const batch = selectedTasks.slice(i, i + 4);
-
-    await Promise.allSettled(
-      batch.map(async (task) => {
-        if (leads.length >= maxTarget) return;
-        queriesExecuted += 1;
-
-        try {
-          const searchUrl = new URL(SEARLO_SEARCH_URL);
-          searchUrl.searchParams.set("q", task.q);
-          searchUrl.searchParams.set("gl", task.country.gl);
-          searchUrl.searchParams.set("hl", "en");
-          searchUrl.searchParams.set("limit", "10");
-          searchUrl.searchParams.set("dateRestrict", "d7");
-
-          const res = await fetch(searchUrl.toString(), {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-              "x-api-key": SEARLO_API_KEY,
-              "User-Agent": "OpportunityHubCollector/1.0",
-            },
-            signal: AbortSignal.timeout(6500),
-          });
-
-          const rawText = await res.text().catch(() => "");
-          if (!res.ok) {
-            warnings.push(
-              `Searlo HTTP ${res.status} [${task.country.label} / ${task.skill}]: ${rawText.slice(0, 120)}`
-            );
-            return;
-          }
-
-          let data: Record<string, unknown> = {};
-          try {
-            const parsed = JSON.parse(rawText);
-            if (parsed && typeof parsed === "object") {
-              data = parsed as Record<string, unknown>;
-            }
-          } catch {
-            warnings.push(`Searlo invalid JSON [${task.skill}]: ${rawText.slice(0, 120)}`);
-            return;
-          }
-
-          const rawItems: Array<Record<string, unknown>> = Array.isArray(data?.organic)
-            ? (data.organic as Array<Record<string, unknown>>)
-            : Array.isArray(data?.results)
-            ? (data.results as Array<Record<string, unknown>>)
-            : Array.isArray(data?.items)
-            ? (data.items as Array<Record<string, unknown>>)
-            : [];
-
-          rawHitsCount += rawItems.length;
-
-          for (const item of rawItems) {
-            if (leads.length >= maxTarget) break;
-
-            const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
-            if (
-              !link ||
-              !isOpenableHttpsUrl(link) ||
-              isFacebookUrl(link) ||
-              /tiktok\.com/i.test(link) ||
-              seenUrls.has(link.toLowerCase())
-            ) {
-              continue;
-            }
-
-            const title = cleanHtmlText(String(item.title || item.name || ""));
-            const desc = cleanHtmlText(
-              String(item.snippet || item.description || item.content || title)
-            ).slice(0, 600);
-
-            const publishedRaw =
-              item.date || item.published_at || item.publishedAt || item.created_at || "";
-            let publishedIso = nowIso;
-            if (publishedRaw) {
-              const parsedDate = new Date(String(publishedRaw));
-              if (!Number.isNaN(parsedDate.getTime())) {
-                publishedIso = parsedDate.toISOString();
-              }
-            }
-
-            if (!isWithin72Hours(publishedIso)) continue;
-
-            const externalContactUrl = extractExternalContactLink(`${title} ${desc}`, link);
-            if (isFacebookUrl(externalContactUrl) || /tiktok\.com/i.test(externalContactUrl)) {
-              continue;
-            }
-
-            let hostname = "web";
-            try {
-              hostname = new URL(link).hostname.replace(/^www\./i, "");
-            } catch {
-              hostname = "web";
-            }
-
-            const candidate = await qualifyAndBuildDemandLead({
-              title,
-              description: desc,
-              sourceUrl: link,
-              contactUrl: externalContactUrl || link,
-              contactEmail: extractDirectEmail(`${title} ${desc}`),
-              contactName: hostname,
-              sourceName: `Searlo (${hostname})`,
-              platformName: hostname,
-              publishedIso,
-              nowIso,
-              fallbackCountry: isSpecificCountry ? task.country.label : "Global / Remote",
-              targetCountry: isSpecificCountry ? "ALL" : targetCountry,
-              targetNiche,
-              skillHint: `${task.skill} ${task.phrase}`,
-            });
-
-            if (candidate) {
-              seenUrls.add(link.toLowerCase());
-              leads.push(candidate);
-            }
-          }
-        } catch (err: unknown) {
-          warnings.push(
-            `Searlo query failed [${task.country.label} / ${task.skill}]: ${
-              err instanceof Error ? err.message : String(err)
-            }`
-          );
-        }
-      })
-    );
-  }
-
-  return { leads: shuffleArray(leads).slice(0, maxTarget), queriesExecuted, rawHitsCount };
-}
-
-          title?: string;
-          url?: string;
-          author?: string;
-          created_at?: string;
-        }>;
-      };
-
-      for (const hit of data.hits || []) {
-        if (leads.length >= maxTarget) break;
-        const title = cleanHtmlText(String(hit.title || ""));
-        const url = String(
-          hit.url || (hit.objectID ? `https://news.ycombinator.com/item?id=${hit.objectID}` : "")
-        );
-        if (!title || !url || !isOpenableHttpsUrl(url)) continue;
-        if (!matchesNicheFilter(title, targetNiche)) continue;
-
-        const skillInfo = inferSkillDetails(title);
-        leads.push({
-          id: generateUuid(),
-          title: title.slice(0, 140),
-          description: `Show HN launch: ${title}`.slice(0, 500),
-          lead_type: "SaaS",
-          country: "Global / Remote",
-          location: "Global / Remote",
-          source: "Hacker News",
-          platform: "news.ycombinator.com",
-          source_url: url,
-          contact_url: url,
-          contact_email: null,
-          contact_name: hit.author || "Founder",
-          name: hit.author || "Founder",
-          skill: skillInfo.primarySkill,
-          skill_needed: skillInfo.primarySkill,
-          category: "SaaS / Tools",
-          niche: "SaaS / Tools",
-          tags: Array.from(new Set([...skillInfo.tags, "saas", "show-hn"])),
-          status: "New",
-          published_at: hit.created_at || nowIso,
-          created_at: nowIso,
-        });
-      }
-    } else {
-      warnings.push(`HN Algolia HTTP ${res.status}`);
-    }
-  } catch (err: unknown) {
-    warnings.push(
-      `HN Algolia error: ${err instanceof Error ? err.message : String(err)}`
-    );
-  }
-
-  return leads.slice(0, maxTarget);
-}
-export async function fetchMixedCountrySkillDemand(params: {
-  country?: string;
-  niche?: string;
-  limit?: number;
-  maxQueries?: number;
-  warnings?: string[];
-}): Promise<{
-  leads: NormalizedLead[];
-  queriesExecuted: number;
-  rawHitsCount: number;
-}> {
-  const warnings = params.warnings || [];
-  const targetCountry = (params.country || "ALL").trim();
-  const targetNiche = (params.niche || "ALL").trim();
-  const maxTarget = Math.min(Math.max(Number(params.limit) || MAX_DEMAND_LEADS, 1), MAX_DEMAND_LEADS);
-  const maxQueries = Math.min(
-    Math.max(Number(params.maxQueries) || MAX_DEMAND_QUERIES, 1),
-    24
-  );
-
-  const countries = resolveCountries(targetCountry);
-  const skills = resolveSkills(targetNiche);
-  const isSpecificCountry =
-    targetCountry.toUpperCase() !== "ALL" && targetCountry.toUpperCase() !== "ANY";
-
-  const bskyDemand = await fetchBlueskyIndividualDemand({
-    targetCountry,
-    targetNiche,
-    skills,
-    maxTarget: Math.min(100, maxTarget),
-    warnings,
-  });
-
-  const leads: NormalizedLead[] = [...bskyDemand];
-  const seenUrls = new Set<string>(leads.map((l) => l.source_url.toLowerCase()));
-  const nowIso = new Date().toISOString();
-  let queriesExecuted = 0;
-  let rawHitsCount = bskyDemand.length;
-
-  if (!SEARLO_API_KEY) {
-    warnings.push("SEARLO_API_KEY missing; web search Demand skipped (Bluesky still ran).");
-    return { leads: leads.slice(0, maxTarget), queriesExecuted: 0, rawHitsCount };
-  }
-
-  const queryTasks: Array<{
-    q: string;
-    country: CountryTarget;
-    skill: string;
-    phrase: string;
-  }> = [];
+  const queryTasks = [];
 
   for (const cat of Object.keys(SKILL_QUERY_SETS)) {
     const groupSkills = SKILL_QUERY_SETS[cat];
@@ -1276,7 +908,8 @@ export async function fetchMixedCountrySkillDemand(params: {
     });
   }
 
-  const selectedTasks = queryTasks.slice(0, maxQueries);  for (let i = 0; i < selectedTasks.length; i += 4) {
+  const selectedTasks = queryTasks.slice(0, maxQueries);
+    for (let i = 0; i < selectedTasks.length; i += 4) {
     if (leads.length >= maxTarget) break;
     const batch = selectedTasks.slice(i, i + 4);
 
@@ -1311,23 +944,23 @@ export async function fetchMixedCountrySkillDemand(params: {
             return;
           }
 
-          let data: Record<string, unknown> = {};
+          let data = {};
           try {
             const parsed = JSON.parse(rawText);
             if (parsed && typeof parsed === "object") {
-              data = parsed as Record<string, unknown>;
+              data = parsed;
             }
           } catch {
             warnings.push(`Searlo invalid JSON [${task.skill}]: ${rawText.slice(0, 120)}`);
             return;
           }
 
-          const rawItems: Array<Record<string, unknown>> = Array.isArray(data?.organic)
-            ? (data.organic as Array<Record<string, unknown>>)
+          const rawItems = Array.isArray(data?.organic)
+            ? data.organic
             : Array.isArray(data?.results)
-            ? (data.results as Array<Record<string, unknown>>)
+            ? data.results
             : Array.isArray(data?.items)
-            ? (data.items as Array<Record<string, unknown>>)
+            ? data.items
             : [];
 
           rawHitsCount += rawItems.length;
@@ -1397,7 +1030,7 @@ export async function fetchMixedCountrySkillDemand(params: {
               leads.push(candidate);
             }
           }
-        } catch (err: unknown) {
+        } catch (err) {
           warnings.push(
             `Searlo query failed [${task.country.label} / ${task.skill}]: ${
               err instanceof Error ? err.message : String(err)
@@ -1409,19 +1042,14 @@ export async function fetchMixedCountrySkillDemand(params: {
   }
 
   return { leads: shuffleArray(leads).slice(0, maxTarget), queriesExecuted, rawHitsCount };
-  }
-export async function fetchSupplyLeads(params: {
-  country?: string;
-  niche?: string;
-  limit?: number;
-  warnings?: string[];
-}): Promise<NormalizedLead[]> {
+                    }
+export async function fetchSupplyLeads(params) {
   const warnings = params.warnings || [];
   const targetNiche = (params.niche || "ALL").trim();
   const maxTarget = Math.min(Math.max(Number(params.limit) || MAX_SUPPLY_LEADS, 1), MAX_SUPPLY_LEADS);
   const nowIso = new Date().toISOString();
-  const leads: NormalizedLead[] = [];
-  const seenUrls = new Set<string>();
+  const leads = [];
+  const seenUrls = new Set();
 
   try {
     const res = await fetch("https://remoteok.com/api", {
@@ -1434,7 +1062,7 @@ export async function fetchSupplyLeads(params: {
     });
 
     if (res.ok) {
-      const json = (await res.json()) as Array<Record<string, unknown>>;
+      const json = await res.json();
       const items = Array.isArray(json) ? json.slice(1) : [];
 
       for (const item of items) {
@@ -1487,7 +1115,7 @@ export async function fetchSupplyLeads(params: {
     } else {
       warnings.push(`RemoteOK HTTP ${res.status}`);
     }
-  } catch (err: unknown) {
+  } catch (err) {
     warnings.push(
       `RemoteOK fetch failed: ${err instanceof Error ? err.message : String(err)}`
     );
@@ -1496,16 +1124,12 @@ export async function fetchSupplyLeads(params: {
   return leads.slice(0, maxTarget);
 }
 
-export async function fetchSaasLeads(params: {
-  niche?: string;
-  limit?: number;
-  warnings?: string[];
-}): Promise<NormalizedLead[]> {
+export async function fetchSaasLeads(params) {
   const warnings = params.warnings || [];
   const targetNiche = (params.niche || "ALL").trim();
   const maxTarget = Math.min(Math.max(Number(params.limit) || MAX_SAAS_LEADS, 1), MAX_SAAS_LEADS);
   const nowIso = new Date().toISOString();
-  const leads: NormalizedLead[] = [];
+  const leads = [];
 
   try {
     const res = await fetch(
@@ -1518,15 +1142,7 @@ export async function fetchSaasLeads(params: {
     );
 
     if (res.ok) {
-      const data = (await res.json()) as {
-        hits?: Array<{
-          objectID?: string;
-          title?: string;
-          url?: string;
-          author?: string;
-          created_at?: string;
-        }>;
-      };
+      const data = await res.json();
 
       for (const hit of data.hits || []) {
         if (leads.length >= maxTarget) break;
@@ -1565,18 +1181,15 @@ export async function fetchSaasLeads(params: {
     } else {
       warnings.push(`HN Algolia HTTP ${res.status}`);
     }
-  } catch (err: unknown) {
+  } catch (err) {
     warnings.push(
       `HN Algolia error: ${err instanceof Error ? err.message : String(err)}`
     );
   }
 
   return leads.slice(0, maxTarget);
-                    }
-export async function syncLeadsToSupabase(
-  leads: NormalizedLead[],
-  warnings: string[]
-): Promise<{ upsertedCount: number }> {
+          }
+export async function syncLeadsToSupabase(leads, warnings) {
   if (!leads.length) return { upsertedCount: 0 };
 
   const supabase = getSupabaseClient();
@@ -1596,7 +1209,7 @@ export async function syncLeadsToSupabase(
     }
 
     return { upsertedCount: leads.length };
-  } catch (err: unknown) {
+  } catch (err) {
     warnings.push(
       `Supabase sync failed: ${err instanceof Error ? err.message : String(err)}`
     );
@@ -1604,7 +1217,7 @@ export async function syncLeadsToSupabase(
   }
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
@@ -1613,11 +1226,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).end();
   }
 
-  const warnings: string[] = [];
+  const warnings = [];
   const queryParams =
     req.method === "POST" && req.body && typeof req.body === "object"
-      ? { ...(req.query || {}), ...(req.body as Record<string, unknown>) }
-      : (req.query || {});
+      ? { ...(req.query || {}), ...req.body }
+      : req.query || {};
 
   const rawType = String(queryParams.leadType || queryParams.type || "ALL")
     .trim()
@@ -1628,9 +1241,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const maxQueriesParam = Number(queryParams.maxQueries || 0) || undefined;
 
   try {
-    let demandLeads: NormalizedLead[] = [];
-    let supplyLeads: NormalizedLead[] = [];
-    let saasLeads: NormalizedLead[] = [];
+    let demandLeads = [];
+    let supplyLeads = [];
+    let saasLeads = [];
     let queriesExecuted = 0;
     let rawHitsCount = 0;
 
@@ -1682,12 +1295,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       warnings,
       leads: combinedLeads,
     });
-  } catch (err: unknown) {
+  } catch (err) {
     return res.status(500).json({
       ok: false,
       error: err instanceof Error ? err.message : String(err),
       warnings,
     });
   }
-    }
-  
+}
