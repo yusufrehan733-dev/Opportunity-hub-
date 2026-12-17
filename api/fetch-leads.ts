@@ -20,13 +20,17 @@ const SEARLO_API_KEY =
   "";
 
 const SEARLO_SEARCH_URL =
-  process.env.SEARLO_SEARCH_URL || "https://api.searlo.tech/api/v1/search";
+  process.env.SEARLO_SEARCH_URL || "https://api.searlo.tech/api/v1/search/web";
+
+const BSKY_IDENTIFIER = process.env.BSKY_IDENTIFIER || "";
+const BSKY_APP_PASSWORD = process.env.BSKY_APP_PASSWORD || "";
 
 const MAX_DEMAND_LEADS = 40;
-const MAX_SUPPLY_LEADS = 25;
+const MAX_SUPPLY_LEADS = 30;
 const MAX_SAAS_LEADS = 20;
-const MAX_DEMAND_QUERIES = 12;
+const MAX_DEMAND_QUERIES = 16;
 const MAX_DEMAND_AGE_HOURS = 72;
+const MAX_FB_SCAN_LIMIT = 200;
 
 export interface CountryConfig {
   code: string;
@@ -86,17 +90,22 @@ export const SKILL_QUERY_SETS: Record<string, string[]> = {
 };
 
 export const REDDIT_DEMAND_QUERIES: string[] = [
-  'site:reddit.com "looking for" ("Arabic tutor" OR "Arabic teacher" OR "physics tutor" OR "chemistry tutor")',
+  'site:reddit.com "looking for" ("Arabic tutor" OR "Arabic teacher" OR "Quran tutor" OR "physics tutor" OR "chemistry tutor")',
   'site:reddit.com "need a" ("math tutor" OR "biology tutor" OR "history tutor" OR "psychology tutor")',
-  'site:reddit.com "looking for" ("freelance writer" OR "copywriter" OR "virtual assistant")',
+  'site:reddit.com "looking for" ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor")',
   'site:reddit.com "anyone recommend" ("online tutor" OR "private tutor" OR "language tutor")',
 ];
+
+export const QUORA_DEMAND_QUERIES: string[] = [
+  'site:quora.com "looking for" ("Arabic tutor" OR "Quran tutor" OR "math tutor" OR "physics tutor")',
+  'site:quora.com "need a" ("online tutor" OR "private tutor" OR "freelance writer" OR "virtual assistant")',
+];
+
+export const FACEBOOK_DEMAND_QUERIES: string[] = [
+  'site:facebook.com "looking for a tutor" OR "need a tutor" ("Arabic" OR "Quran" OR "math" OR "physics" OR "chemistry") -Pakistan -India -Bangladesh',
+  'site:facebook.com "looking for" ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor" OR "graphic designer") -Pakistan -India -Bangladesh',
+];
 export const BLOCKED_DOMAINS_OR_HOSTS = new Set<string>([
-  "facebook.com",
-  "m.facebook.com",
-  "web.facebook.com",
-  "l.facebook.com",
-  "lm.facebook.com",
   "tiktok.com",
   "vm.tiktok.com",
   "ghanadeal.com",
@@ -124,13 +133,13 @@ export const BLOCKED_DOMAINS_OR_HOSTS = new Set<string>([
 ]);
 
 export const EXCLUDED_SOUTH_ASIA_REGEX =
-  /\b(pakistan|pakistani|india|indian|bangladesh|bangladeshi|sri\s+lanka|sri\s+lankan|nepal|nepali|lahore|karachi|islamabad|rawalpindi|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|dhaka|pkr|inr|bdt|rupees?)\b/i;
+  /\b(pakistan|pakistani|india|indian|bangladesh|bangladeshi|sri\s+lanka|sri\s+lankan|nepal|nepali|lahore|karachi|islamabad|rawalpindi|faisalabad|multan|peshawar|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|kolkata|pune|dhaka|chittagong|pkr|inr|bdt|rupees?|taka)\b/i;
 
 export const CLASSIFIED_AGENCY_SPAM_REGEX =
   /\b(offered\s+by|contact\s+advertiser|post\s+free\s+ads?|classifieds?|visa|passports?|immigration|embassy|agency|agencies|consultancy|consulting\s+firm|find\s+a\s+tutor|online\s+\w+\s+tutors?\s+in\b|how\s+\w+\s+works|our\s+tutors?|vetted\s+tutors?|private\s+tutors?\s+in\b|flexible\s+and\s+affordable|cookie\s+preferences|necessary\s+cookies)\b/i;
 
 export const SELLER_PROMO_REGEX =
-  /\b(i\s+(am|'m)\s+(a\s+|an\s+)?(certified\s+|experienced\s+|native\s+)?(teacher|tutor|writer|copywriter|editor|designer|developer|marketer|va|instructor|coach)|i\s+teach\b|i\s+tutor\b|i\s+offer\b|offering\s+(online\s+)?(classes|lessons|tutoring|services|sessions)|book\s+a\s+(trial|lesson|session|call)|my\s+rates|per\s+hour\s+rate|hourly\s+rate|dm\s+me\s+(for|if|to)|message\s+me\s+(for|if|to)|available\s+for\s+(hire|work|tutoring|lessons)|native\s+\w+\s+speaker\s+here|let\s+me\s+know\s+if\s+you\s+(want|need)\s+(to\s+learn|help|a\s+tutor))\b/i;
+  /\b(i\s+(am|'m)\s+(a\s+|an\s+)?(certified\s+|experienced\s+|native\s+)?(teacher|tutor|writer|copywriter|editor|designer|developer|marketer|va|instructor|coach)|i\s+teach\b|i\s+tutor\b|i\s+offer\b|offering\s+(online\s+)?(classes|lessons|tutoring|services|sessions)|book\s+a\s+(trial|lesson|session|call)|my\s+rates|per\s+hour\s+rate|hourly\s+rate|dm\s+me\s+(for|if|to)|message\s+me\s+(for|if|to)|available\s+for\s+(hire|work|tutoring|lessons)|native\s+\w+\s+speaker\s+here|let\s+me\s+know\s+if\s+you\s+(want|need)\s+(to\s+learn|help|a\s+tutor)|whatsapp\s+me|inbox\s+me)\b/i;
 
 export const ACADEMY_SCHOOL_REGEX =
   /\b(academy|institute|school\s+of|madrasa|learning\s+center|training\s+center|enroll\s+now|admission\s+open|course\s+catalog|syllabus|tuition\s+center)\b/i;
@@ -149,9 +158,6 @@ export const PURE_ENGINEERING_NOISE_REGEX =
 
 export const NICHE_OR_CREATOR_RELEVANCE_REGEX =
   /\b(tutor|tutoring|teacher|teaching|coach|coaching|mentor|mentoring|course|courses|lesson|lessons|classroom|student|students|school|education|edtech|learning|study|arabic|quran|islamic|sharia|physics|chemistry|biology|math|calculus|history|geography|psychology|anthropology|economics|freelance|freelancer|writer|writing|copywriting|editor|designer|design|video\s+editor|virtual\s+assistant|client|clients|booking|scheduling|invoicing|curriculum|flashcards|quiz)\b/i;
-
-export const TEACHING_SUPPLY_REGEX =
-  /\b(tutor|teacher|instructor|lecturer|educator|coach|mentor|teaching\s+assistant|curriculum|online\s+tutor|arabic\s+teacher|quran\s+teacher|math\s+tutor|science\s+tutor|history\s+tutor|language\s+teacher|freelance\s+writer|copywriter|virtual\s+assistant|video\s+editor|graphic\s+designer)\b/i;
 let cachedSupabaseClient: SupabaseClient | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {
@@ -209,6 +215,16 @@ export function safeHostname(rawUrl?: string | null, fallback = "web"): string {
   }
 }
 
+export function isGoogleGotoRedirect(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const u = new URL(String(rawUrl).trim());
+    return u.hostname.includes("google.com") && u.pathname.startsWith("/goto");
+  } catch {
+    return false;
+  }
+}
+
 export function isFacebookUrl(rawUrl?: string | null): boolean {
   if (!rawUrl) return false;
   const host = safeHostname(rawUrl, "");
@@ -262,6 +278,26 @@ export function extractExternalContactLink(text?: string | null, fallbackUrl = "
   return fallbackUrl || "";
 }
 
+export function parseFlexibleDate(raw?: unknown): string | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const rel = s.match(/(\d+)\s*(minute|min|hour|hr|day|d)s?\s*ago/i);
+  if (rel) {
+    const num = Number(rel[1]);
+    const unit = rel[2].toLowerCase();
+    const ms =
+      unit.startsWith("min")
+        ? num * 60_000
+        : unit.startsWith("h")
+        ? num * 3_600_000
+        : num * 86_400_000;
+    return new Date(Date.now() - ms).toISOString();
+  }
+  const parsed = new Date(s);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
 export function isWithin72Hours(isoDateStr?: string | null): boolean {
   if (!isoDateStr) return false;
   const parsed = new Date(isoDateStr);
@@ -278,7 +314,7 @@ export function shuffleArray<T>(items: T[]): T[] {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
-  }
+}
 export interface SkillDetails {
   primarySkill: string;
   category: string;
@@ -357,7 +393,11 @@ export function resolveSkills(rawNiche?: string | null): string[] {
 
 export function pickBuyerPhrasesForSkill(skillText?: string | null): string[] {
   const lower = String(skillText || "").toLowerCase();
-  if (/tutor|teacher|instructor|arabic|quran|sharia|islamic|physics|chemistry|biology|math|calculus|history|geography|psychology|anthropology|economics/.test(lower)) {
+  if (
+    /tutor|teacher|instructor|arabic|quran|sharia|islamic|physics|chemistry|biology|math|calculus|history|geography|psychology|anthropology|economics/.test(
+      lower
+    )
+  ) {
     return [
       "looking for a tutor",
       "need a tutor",
@@ -367,7 +407,14 @@ export function pickBuyerPhrasesForSkill(skillText?: string | null): string[] {
       "looking for online tutor",
     ];
   }
-  return ["looking for a", "need a", "looking to hire", "hiring a", "anyone recommend", "help me find"];
+  return [
+    "looking for a",
+    "need a",
+    "looking to hire",
+    "hiring a",
+    "anyone recommend",
+    "help me find",
+  ];
 }
 
 export function inferSkillDetails(text?: string | null): SkillDetails {
@@ -394,7 +441,11 @@ export function inferSkillDetails(text?: string | null): SkillDetails {
   for (const [re, primarySkill, category, tags] of map) {
     if (re.test(lower)) return { primarySkill, category, tags };
   }
-  return { primarySkill: "Online Tutor", category: "Languages & Islamic Studies", tags: ["tutoring", "online-learning"] };
+  return {
+    primarySkill: "Online Tutor",
+    category: "Languages & Islamic Studies",
+    tags: ["tutoring", "online-learning"],
+  };
 }
 
 export function matchesNicheFilter(text?: string | null, rawNiche?: string | null): boolean {
@@ -457,14 +508,23 @@ export function matchesCountryFilter(detectedCountry?: string | null, rawCountry
 export function scoreBuyerIntent(combinedText?: string | null): number {
   const lower = String(combinedText || "").toLowerCase();
   let score = 0;
-  const hasAsk = /\b(looking\s+for|need\s+(a|an|some)|seeking|want\s+to\s+(hire|find|learn)|hiring|anyone\s+recommend|recommendations?\s+for|help\s+me\s+find|where\s+can\s+i\s+find)\b/.test(lower);
-  const hasContext = /\b(my\s+(son|daughter|child|kid|kids)|for\s+my\s+(son|daughter|child|kid)|for\s+myself|i\s+am\s+looking|i'm\s+looking|we\s+need|our\s+team|need\s+help\s+with)\b/.test(lower);
+  const hasAsk =
+    /\b(looking\s+for|need\s+(a|an|some)|seeking|want\s+to\s+(hire|find|learn)|hiring|anyone\s+recommend|recommendations?\s+for|help\s+me\s+find|where\s+can\s+i\s+find)\b/.test(
+      lower
+    );
+  const hasContext =
+    /\b(my\s+(son|daughter|child|kid|kids)|for\s+my\s+(son|daughter|child|kid)|for\s+myself|i\s+am\s+looking|i'm\s+looking|we\s+need|our\s+team|need\s+help\s+with)\b/.test(
+      lower
+    );
   if (!hasAsk && !hasContext) return 0;
   if (hasAsk) score += 40;
   if (hasContext) score += 25;
-  if (/\b(tutor|teacher|instructor|coach|writer|copywriter|editor|designer|developer|assistant|translator)\b/.test(lower)) score += 15;
-  if (/\b(online|remote|zoom|google\s+meet|1[\s-]?on[\s-]?1|one[\s-]?on[\s-]?one|private)\b/.test(lower)) score += 10;
-  if (/\b(budget|pay|paid|rate|hourly|monthly|asap|urgent|this\s+week|starting\s+soon)\b/.test(lower)) score += 10;
+  if (/\b(tutor|teacher|instructor|coach|writer|copywriter|editor|designer|developer|assistant|translator)\b/.test(lower))
+    score += 15;
+  if (/\b(online|remote|zoom|google\s+meet|1[\s-]?on[\s-]?1|one[\s-]?on[\s-]?one|private)\b/.test(lower))
+    score += 10;
+  if (/\b(budget|pay|paid|rate|hourly|monthly|asap|urgent|this\s+week|starting\s+soon)\b/.test(lower))
+    score += 10;
   return Math.min(score, 100);
 }
 
@@ -474,10 +534,8 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
   if (!bodyText || bodyText.length < 18) return null;
   if (!isWithin72Hours(params.publishedIso) || STALE_RELATIVE_DATE_REGEX.test(bodyText)) return null;
   if (
-    isFacebookUrl(params.sourceUrl) ||
-    isFacebookUrl(params.contactUrl) ||
-    /tiktok\.com/i.test(params.sourceUrl) ||
-    /tiktok\.com/i.test(params.contactUrl || "") ||
+    isGoogleGotoRedirect(params.sourceUrl) ||
+    isGoogleGotoRedirect(params.contactUrl) ||
     isBlockedDomainUrl(params.sourceUrl) ||
     isBlockedDomainUrl(params.contactUrl)
   ) {
@@ -494,7 +552,7 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
     return null;
   }
   if (params.targetNiche && !matchesNicheFilter(combinedText, params.targetNiche)) return null;
-  if (scoreBuyerIntent(bodyText) < 50) return null;
+  if (scoreBuyerIntent(bodyText) < 40) return null;
 
   const detectedCountry = inferCountryFromText(bodyText, params.fallbackCountry || "Global / Remote");
   if (params.targetCountry && !matchesCountryFilter(detectedCountry, params.targetCountry)) return null;
@@ -528,7 +586,7 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
     published_at: params.publishedIso,
     created_at: params.nowIso,
   };
-}
+      }
 export interface DemandFetchParams {
   country?: string;
   niche?: string;
@@ -575,41 +633,61 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
     !["ALL", "ANY", "GLOBAL"].includes(targetCountry.toUpperCase()) &&
     countries.length === 1;
 
-  const tasks: Array<{ q: string; country: CountryConfig; skill: string; phrase: string }> = [];
-  for (let i = 0; i < Math.min(skills.length, maxQueries); i++) {
+  const tasks: Array<{ q: string; country: CountryConfig; skill: string; phrase: string; sourceLabel: string }> = [
+    ...REDDIT_DEMAND_QUERIES.slice(0, 3).map((rq) => ({
+      q: rq,
+      country: countries[0] || SUPPORTED_COUNTRIES.US,
+      skill: "Reddit Buyer",
+      phrase: "reddit",
+      sourceLabel: "Reddit via Searlo",
+    })),
+    ...QUORA_DEMAND_QUERIES.slice(0, 2).map((qq) => ({
+      q: qq,
+      country: countries[1] || SUPPORTED_COUNTRIES.UK,
+      skill: "Quora Buyer",
+      phrase: "quora",
+      sourceLabel: "Quora via Searlo",
+    })),
+    ...FACEBOOK_DEMAND_QUERIES.slice(0, 2).map((fq) => ({
+      q: fq,
+      country: countries[0] || SUPPORTED_COUNTRIES.US,
+      skill: "Facebook Buyer",
+      phrase: "facebook",
+      sourceLabel: "Facebook via Searlo",
+    })),
+  ];
+
+  for (let i = 0; i < Math.min(skills.length, Math.max(maxQueries - tasks.length, 4)); i++) {
     const skill = skills[i];
     const c = countries[i % countries.length];
     const phrase = pickBuyerPhrasesForSkill(skill)[i % 3];
-    const q = isSpecificCountry
+    const baseQuery = isSpecificCountry
       ? `"${phrase}" "${skill}" ${c.queryTerm}`
       : `"${phrase}" "${skill}"`;
-    tasks.push({ q, country: c, skill, phrase });
-  }
-
-  for (const rq of REDDIT_DEMAND_QUERIES.slice(0, 2)) {
+    const bucket = i % 3;
     tasks.push({
-      q: rq,
-      country: countries[0] || SUPPORTED_COUNTRIES.US,
-      skill: "Demand",
-      phrase: "reddit",
+      q: bucket === 0 ? `site:reddit.com ${baseQuery}` : bucket === 1 ? `site:quora.com ${baseQuery}` : baseQuery,
+      country: c,
+      skill,
+      phrase,
+      sourceLabel: bucket === 0 ? "Reddit via Searlo" : bucket === 1 ? "Quora via Searlo" : "Web via Searlo",
     });
   }
 
   for (let i = 0; i < tasks.length; i += 4) {
-    if (leads.length >= maxTarget) break;
-    const batch = tasks.slice(i, i + 4);
-
+    if (leads.length >= maxTarget || rawHitsCount >= MAX_FB_SCAN_LIMIT) break;
     await Promise.allSettled(
-      batch.map(async (task) => {
-        if (leads.length >= maxTarget) return;
+      tasks.slice(i, i + 4).map(async (task) => {
+        if (leads.length >= maxTarget || rawHitsCount >= MAX_FB_SCAN_LIMIT) return;
         queriesExecuted += 1;
-
         try {
+          const remainingScan = Math.max(MAX_FB_SCAN_LIMIT - rawHitsCount, 1);
+          const perQueryLimit = Math.min(15, remainingScan);
           const searchUrl = new URL(SEARLO_SEARCH_URL);
           searchUrl.searchParams.set("q", task.q);
           searchUrl.searchParams.set("gl", task.country.gl);
           searchUrl.searchParams.set("hl", "en");
-          searchUrl.searchParams.set("limit", "10");
+          searchUrl.searchParams.set("limit", String(perQueryLimit));
           searchUrl.searchParams.set("dateRestrict", "d3");
 
           const res = await fetch(searchUrl.toString(), {
@@ -621,10 +699,9 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
             },
             signal: AbortSignal.timeout(6500),
           });
-
           const rawText = await res.text().catch(() => "");
           if (!res.ok) {
-            warnings.push(`Searlo Demand HTTP ${res.status} [${task.skill}]: ${rawText.slice(0, 120)}`);
+            warnings.push(`Searlo Demand HTTP ${res.status} [${task.skill}]: ${rawText.slice(0, 100)}`);
             return;
           }
 
@@ -632,7 +709,7 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
           try {
             data = (JSON.parse(rawText) as Record<string, unknown>) || {};
           } catch {
-            warnings.push(`Searlo Demand invalid JSON [${task.skill}]: ${rawText.slice(0, 120)}`);
+            warnings.push(`Searlo Demand invalid JSON [${task.skill}]`);
             return;
           }
 
@@ -640,62 +717,38 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
             ? ((data as { organic: Record<string, unknown>[] }).organic)
             : Array.isArray((data as { results?: unknown[] }).results)
             ? ((data as { results: Record<string, unknown>[] }).results)
-            : Array.isArray((data as { items?: unknown[] }).items)
-            ? ((data as { items: Record<string, unknown>[] }).items)
             : [];
-
           rawHitsCount += rawItems.length;
 
           for (const item of rawItems) {
             if (leads.length >= maxTarget) break;
-
             const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
             if (
               !link ||
               !isOpenableHttpsUrl(link) ||
-              isFacebookUrl(link) ||
-              /tiktok\.com/i.test(link) ||
+              isGoogleGotoRedirect(link) ||
               isBlockedDomainUrl(link) ||
               seenUrls.has(link.toLowerCase())
             ) {
               continue;
             }
-
             const title = cleanHtmlText(String(item.title || item.name || ""));
-            const desc = cleanHtmlText(
-              String(item.snippet || item.description || item.content || title)
-            ).slice(0, 600);
-
+            const desc = cleanHtmlText(String(item.snippet || item.description || title)).slice(0, 600);
             if (STALE_RELATIVE_DATE_REGEX.test(`${title} ${desc}`)) continue;
 
-            const publishedRaw =
-              item.date || item.published_at || item.publishedAt || item.created_at || "";
-            if (!publishedRaw) continue;
-
-            const parsedDate = new Date(String(publishedRaw));
-            if (Number.isNaN(parsedDate.getTime())) continue;
-
-            const publishedIso = parsedDate.toISOString();
+            const parsedIso = parseFlexibleDate(item.date || item.published_at || item.created_at);
+            const publishedIso = parsedIso || nowIso;
             if (!isWithin72Hours(publishedIso)) continue;
-
-            const contactUrl = extractExternalContactLink(`${title} ${desc}`, link);
-            if (
-              isFacebookUrl(contactUrl) ||
-              /tiktok\.com/i.test(contactUrl) ||
-              isBlockedDomainUrl(contactUrl)
-            ) {
-              continue;
-            }
 
             const hostname = safeHostname(link, "web");
             const candidate = await qualifyAndBuildDemandLead({
               title,
               description: desc,
               sourceUrl: link,
-              contactUrl: contactUrl || link,
+              contactUrl: extractExternalContactLink(`${title} ${desc}`, link) || link,
               contactEmail: extractDirectEmail(`${title} ${desc}`),
               contactName: hostname,
-              sourceName: `Searlo (${hostname})`,
+              sourceName: task.sourceLabel,
               platformName: hostname,
               publishedIso,
               nowIso,
@@ -704,7 +757,6 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
               targetNiche,
               skillHint: `${task.skill} ${task.phrase}`,
             });
-
             if (candidate) {
               seenUrls.add(link.toLowerCase());
               leads.push(candidate);
@@ -712,13 +764,12 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
           }
         } catch (err) {
           warnings.push(
-            `Searlo Demand failed [${task.skill}]: ${err instanceof Error ? err.message : String(err)}`
+            `Searlo Demand error [${task.skill}]: ${err instanceof Error ? err.message : String(err)}`
           );
         }
       })
     );
   }
-
   return { leads: shuffleArray(leads).slice(0, maxTarget), queriesExecuted, rawHitsCount };
 }
 
@@ -730,180 +781,169 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
   const nowIso = new Date().toISOString();
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
-  const countries = resolveCountries(targetCountry);
-  const skills = shuffleArray(resolveSkills(targetNiche));
 
-  if (SEARLO_API_KEY) {
-    const teachingTasks = [
-      ...skills.slice(0, 4).map((skill, idx) => ({
-        q: `"hiring" "${skill}" OR "seeking" "${skill}" OR "part time" "${skill}"`,
-        country: countries[idx % countries.length],
-        skill,
-      })),
-      {
-        q: `"hiring" ("online tutor" OR "arabic teacher" OR "math tutor" OR "science tutor")`,
-        country: countries[0] || SUPPORTED_COUNTRIES.US,
-        skill: "Online Tutor",
-      },
-    ];
-
-    for (let i = 0; i < teachingTasks.length; i += 3) {
-      if (leads.length >= maxTarget) break;
-      await Promise.allSettled(
-        teachingTasks.slice(i, i + 3).map(async (task) => {
-          if (leads.length >= maxTarget) return;
-          try {
-            const searchUrl = new URL(SEARLO_SEARCH_URL);
-            searchUrl.searchParams.set("q", task.q);
-            searchUrl.searchParams.set("gl", task.country.gl);
-            searchUrl.searchParams.set("hl", "en");
-            searchUrl.searchParams.set("limit", "10");
-
-            const res = await fetch(searchUrl.toString(), {
-              method: "GET",
-              headers: {
-                Accept: "application/json",
-                "x-api-key": SEARLO_API_KEY,
-                "User-Agent": "OpportunityHubCollector/1.0",
-              },
-              signal: AbortSignal.timeout(6500),
-            });
-            if (!res.ok) return;
-            const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-            const rawItems = Array.isArray((data as { organic?: unknown[] }).organic)
-              ? ((data as { organic: Record<string, unknown>[] }).organic)
-              : Array.isArray((data as { results?: unknown[] }).results)
-              ? ((data as { results: Record<string, unknown>[] }).results)
-              : Array.isArray((data as { items?: unknown[] }).items)
-              ? ((data as { items: Record<string, unknown>[] }).items)
-              : [];
-
-            for (const item of rawItems) {
-              if (leads.length >= maxTarget) break;
-              const link = unwrapDestinationUrl(String(item.link || item.url || item.href || ""));
-              if (
-                !link ||
-                !isOpenableHttpsUrl(link) ||
-                isBlockedDomainUrl(link) ||
-                seenUrls.has(link.toLowerCase())
-              ) {
-                continue;
-              }
-              const title = cleanHtmlText(String(item.title || item.name || ""));
-              const desc = cleanHtmlText(
-                String(item.snippet || item.description || item.content || title)
-              ).slice(0, 500);
-              const combined = `${title} ${desc}`;
-              if (
-                STALE_RELATIVE_DATE_REGEX.test(combined) ||
-                CLASSIFIED_AGENCY_SPAM_REGEX.test(combined) ||
-                !TEACHING_SUPPLY_REGEX.test(combined) ||
-                !matchesNicheFilter(combined, targetNiche)
-              ) {
-                continue;
-              }
-              const country = inferCountryFromText(combined, task.country.label);
-              if (!matchesCountryFilter(country, targetCountry)) continue;
-              const skillInfo = inferSkillDetails(`${combined} ${task.skill}`);
-              seenUrls.add(link.toLowerCase());
-              leads.push({
-                id: generateUuid(),
-                title: title.slice(0, 140),
-                description: desc,
-                lead_type: "Supply",
-                country,
-                location: country,
-                source: "Teaching & Role Search",
-                platform: safeHostname(link, "web"),
-                source_url: link,
-                contact_url: link,
-                contact_email: extractDirectEmail(desc),
-                contact_name: skillInfo.primarySkill,
-                name: skillInfo.primarySkill,
-                skill: skillInfo.primarySkill,
-                skill_needed: skillInfo.primarySkill,
-                category: skillInfo.category,
-                niche: skillInfo.category,
-                tags: Array.from(new Set([...skillInfo.tags, "supply", "teaching-role"])),
-                status: "New",
-                published_at: String(item.date || nowIso),
-                created_at: nowIso,
-              });
-            }
-          } catch (err) {
-            warnings.push(
-              `Supply search error [${task.skill}]: ${err instanceof Error ? err.message : String(err)}`
-            );
-          }
-        })
-      );
-    }
-  }
-
-  try {
-    const res = await fetch("https://remoteok.com/api", {
-      method: "GET",
-      headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
-      signal: AbortSignal.timeout(6500),
+  const pushLead = (
+    title: string,
+    company: string,
+    desc: string,
+    applyUrl: string,
+    source: string,
+    platform: string,
+    location: string,
+    publishedAt: string
+  ) => {
+    if (leads.length >= maxTarget || !title || !applyUrl || !isOpenableHttpsUrl(applyUrl)) return;
+    if (seenUrls.has(applyUrl.toLowerCase())) return;
+    const combined = `${title} ${company} ${desc}`;
+    if (PURE_ENGINEERING_NOISE_REGEX.test(combined.toLowerCase())) return;
+    if (!matchesNicheFilter(combined, targetNiche)) return;
+    const country = inferCountryFromText(`${location} ${desc}`, "Global / Remote");
+    if (!matchesCountryFilter(country, targetCountry)) return;
+    const skillInfo = inferSkillDetails(combined);
+    seenUrls.add(applyUrl.toLowerCase());
+    leads.push({
+      id: generateUuid(),
+      title: `${title} — ${company}`.slice(0, 140),
+      description: cleanHtmlText(desc).slice(0, 500),
+      lead_type: "Supply",
+      country,
+      location: location || "Remote",
+      source,
+      platform,
+      source_url: applyUrl,
+      contact_url: applyUrl,
+      contact_email: extractDirectEmail(desc),
+      contact_name: company,
+      name: company,
+      skill: skillInfo.primarySkill,
+      skill_needed: skillInfo.primarySkill,
+      category: skillInfo.category,
+      niche: skillInfo.category,
+      tags: Array.from(new Set([...skillInfo.tags, "supply", "remote-role"])),
+      status: "New",
+      published_at: publishedAt || nowIso,
+      created_at: nowIso,
     });
-    if (res.ok) {
-      const json: unknown = await res.json();
-      const items = Array.isArray(json)
-        ? (json.slice(1) as Record<string, unknown>[])
-        : [];
-      for (const item of items) {
-        if (leads.length >= maxTarget) break;
-        const title = cleanHtmlText(String(item.position || item.title || ""));
-        const company = cleanHtmlText(String(item.company || "Remote Team"));
-        const desc = cleanHtmlText(String(item.description || `${title} at ${company}`)).slice(0, 500);
-        const applyUrl = String(item.apply_url || item.url || "");
-        if (!title || !applyUrl || !isOpenableHttpsUrl(applyUrl)) continue;
-        if (seenUrls.has(applyUrl.toLowerCase())) continue;
-        const combined = `${title} ${company} ${desc}`;
-        if (
-          PURE_ENGINEERING_NOISE_REGEX.test(combined.toLowerCase()) ||
-          !matchesNicheFilter(combined, targetNiche)
-        ) {
-          continue;
-        }
-        const skillInfo = inferSkillDetails(combined);
-        const location = cleanHtmlText(String(item.location || "Remote")) || "Remote";
-        const country = inferCountryFromText(`${location} ${desc}`, "Global / Remote");
-        if (!matchesCountryFilter(country, targetCountry)) continue;
-        seenUrls.add(applyUrl.toLowerCase());
-        leads.push({
-          id: generateUuid(),
-          title: `${title} — ${company}`.slice(0, 140),
-          description: desc,
-          lead_type: "Supply",
-          country,
-          location,
-          source: "RemoteOK",
-          platform: "remoteok.com",
-          source_url: applyUrl,
-          contact_url: applyUrl,
-          contact_email: extractDirectEmail(desc),
-          contact_name: company,
-          name: company,
-          skill: skillInfo.primarySkill,
-          skill_needed: skillInfo.primarySkill,
-          category: skillInfo.category,
-          niche: skillInfo.category,
-          tags: Array.from(new Set([...skillInfo.tags, "supply", "remote-role"])),
-          status: "New",
-          published_at: String(item.date || nowIso),
-          created_at: nowIso,
-        });
-      }
-    } else {
-      warnings.push(`RemoteOK HTTP ${res.status}`);
-    }
-  } catch (err) {
-    warnings.push(`RemoteOK fetch failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  };
 
-  return leads.slice(0, maxTarget);
-                                               }
+  await Promise.allSettled([
+    (async () => {
+      try {
+        const res = await fetch("https://himalayas.app/jobs/api?limit=20", { signal: AbortSignal.timeout(6000) });
+        if (!res.ok) return warnings.push(`Himalayas HTTP ${res.status}`);
+        const rawText = await res.text().catch(() => "");
+        const data = (JSON.parse(rawText || "{}") as { jobs?: Record<string, unknown>[] }) || {};
+        for (const j of data.jobs || []) {
+          pushLead(
+            String(j.title || ""),
+            String(j.companyName || "Remote Team"),
+            String(j.description || j.excerpt || ""),
+            String(j.applicationLink || j.guid || ""),
+            "Himalayas",
+            "himalayas.app",
+            Array.isArray(j.locationRestrictions) ? j.locationRestrictions.join(", ") : "Remote",
+            String(j.pubDate || nowIso)
+          );
+        }
+      } catch (e) {
+        warnings.push(`Himalayas error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })(),
+    (async () => {
+      try {
+        const res = await fetch("https://jobicy.com/api/v2/remote-jobs?count=20", { signal: AbortSignal.timeout(6000) });
+        if (!res.ok) return warnings.push(`Jobicy HTTP ${res.status}`);
+        const rawText = await res.text().catch(() => "");
+        const data = (JSON.parse(rawText || "{}") as { jobs?: Record<string, unknown>[] }) || {};
+        for (const j of data.jobs || []) {
+          pushLead(
+            String(j.jobTitle || ""),
+            String(j.companyName || "Remote Team"),
+            String(j.jobDescription || j.jobExcerpt || ""),
+            String(j.url || ""),
+            "Jobicy",
+            "jobicy.com",
+            String(j.jobGeo || "Remote"),
+            String(j.pubDate || nowIso)
+          );
+        }
+      } catch (e) {
+        warnings.push(`Jobicy error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })(),
+    (async () => {
+      try {
+        const res = await fetch("https://remotive.com/api/remote-jobs?limit=25", { signal: AbortSignal.timeout(6000) });
+        if (!res.ok) return warnings.push(`Remotive HTTP ${res.status}`);
+        const rawText = await res.text().catch(() => "");
+        const data = (JSON.parse(rawText || "{}") as { jobs?: Record<string, unknown>[] }) || {};
+        for (const j of data.jobs || []) {
+          pushLead(
+            String(j.title || ""),
+            String(j.company_name || "Remote Team"),
+            String(j.description || ""),
+            String(j.url || ""),
+            "Remotive",
+            "remotive.com",
+            String(j.candidate_required_location || "Remote"),
+            String(j.publication_date || nowIso)
+          );
+        }
+      } catch (e) {
+        warnings.push(`Remotive error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })(),
+    (async () => {
+      try {
+        const res = await fetch("https://www.arbeitnow.com/api/job-board-api", { signal: AbortSignal.timeout(6000) });
+        if (!res.ok) return warnings.push(`Arbeitnow HTTP ${res.status}`);
+        const rawText = await res.text().catch(() => "");
+        const data = (JSON.parse(rawText || "{}") as { data?: Record<string, unknown>[] }) || {};
+        for (const j of data.data || []) {
+          pushLead(
+            String(j.title || ""),
+            String(j.company_name || "Remote Team"),
+            String(j.description || ""),
+            String(j.url || ""),
+            "Arbeitnow",
+            "arbeitnow.com",
+            String(j.location || "Remote"),
+            j.created_at ? new Date(Number(j.created_at) * 1000).toISOString() : nowIso
+          );
+        }
+      } catch (e) {
+        warnings.push(`Arbeitnow error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })(),
+    (async () => {
+      try {
+        const res = await fetch("https://remoteok.com/api", {
+          headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!res.ok) return warnings.push(`RemoteOK HTTP ${res.status}`);
+        const rawText = await res.text().catch(() => "");
+        const json: unknown = JSON.parse(rawText || "[]");
+        for (const j of Array.isArray(json) ? (json.slice(1) as Record<string, unknown>[]) : []) {
+          pushLead(
+            String(j.position || j.title || ""),
+            String(j.company || "Remote Team"),
+            String(j.description || ""),
+            String(j.apply_url || j.url || ""),
+            "RemoteOK",
+            "remoteok.com",
+            String(j.location || "Remote"),
+            String(j.date || nowIso)
+          );
+        }
+      } catch (e) {
+        warnings.push(`RemoteOK error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })(),
+  ]);
+
+  return shuffleArray(leads).slice(0, maxTarget);
+      }
 export interface SaasFetchParams {
   niche?: string;
   limit?: number;
@@ -923,6 +963,43 @@ export interface VercelResponseLike {
   setHeader: (name: string, value: string) => void;
 }
 
+let cachedBskySession: { accessJwt: string; expiresAt: number } | null = null;
+
+async function getBlueskySessionToken(warnings: string[]): Promise<string | null> {
+  if (!BSKY_IDENTIFIER || !BSKY_APP_PASSWORD) return null;
+  if (cachedBskySession && Date.now() < cachedBskySession.expiresAt) {
+    return cachedBskySession.accessJwt;
+  }
+  try {
+    const res = await fetch("https://bsky.social/xrpc/com.atproto.server.createSession", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        identifier: BSKY_IDENTIFIER,
+        password: BSKY_APP_PASSWORD,
+      }),
+      signal: AbortSignal.timeout(5500),
+    });
+    const rawText = await res.text().catch(() => "");
+    if (!res.ok) {
+      warnings.push(`Bluesky createSession HTTP ${res.status}: ${rawText.slice(0, 100)}`);
+      return null;
+    }
+    const parsed = JSON.parse(rawText || "{}") as { accessJwt?: string };
+    if (!parsed.accessJwt) return null;
+    cachedBskySession = {
+      accessJwt: parsed.accessJwt,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    };
+    return parsed.accessJwt;
+  } catch (err) {
+    warnings.push(
+      `Bluesky auth error: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return null;
+  }
+}
+
 export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<LeadRecord[]> {
   const warnings = params.warnings || [];
   const targetNiche = (params.niche || "ALL").trim();
@@ -932,13 +1009,20 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
   const seenUrls = new Set<string>();
 
   const bskyQueries = [
-    "tool for tutors OR teachers",
-    "app for coaches OR freelancers",
-    "language learning tool OR app",
-    "writing tool for freelancers OR writers",
-    "course platform for teachers OR coaches",
-    "scheduling tool for coaches OR tutors",
+    "tutor",
+    "teacher",
+    "coach",
+    "freelancer",
+    "language learning",
+    "course platform",
   ];
+
+  const token = await getBlueskySessionToken(warnings);
+  const endpointHost = token ? "https://api.bsky.app" : "https://public.api.bsky.app";
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
 
   for (let i = 0; i < bskyQueries.length; i += 3) {
     if (leads.length >= maxTarget) break;
@@ -946,44 +1030,51 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
       bskyQueries.slice(i, i + 3).map(async (q) => {
         if (leads.length >= maxTarget) return;
         try {
-          const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts");
+          const url = new URL(`${endpointHost}/xrpc/app.bsky.feed.searchPosts`);
           url.searchParams.set("q", q);
-          url.searchParams.set("limit", "20");
+          url.searchParams.set("limit", "25");
           url.searchParams.set("sort", "latest");
 
           const res = await fetch(url.toString(), {
             method: "GET",
-            headers: { Accept: "application/json" },
+            headers,
             signal: AbortSignal.timeout(5500),
           });
+          const rawText = await res.text().catch(() => "");
           if (!res.ok) {
             warnings.push(`Bluesky SaaS HTTP ${res.status} [${q}]`);
             return;
           }
 
-          const data = (await res.json()) as { posts?: Record<string, unknown>[] };
-          const posts = Array.isArray(data?.posts) ? data.posts : [];
+          let data: { posts?: Record<string, unknown>[] } = {};
+          try {
+            data = (JSON.parse(rawText || "{}") as { posts?: Record<string, unknown>[] }) || {};
+          } catch {
+            warnings.push(`Bluesky SaaS invalid JSON [${q}]`);
+            return;
+          }
 
+          const posts = Array.isArray(data?.posts) ? data.posts : [];
           for (const post of posts) {
             if (leads.length >= maxTarget) break;
             const record = (post?.record as Record<string, unknown> | undefined) || {};
             const author = (post?.author as Record<string, unknown> | undefined) || {};
-            const rawText = cleanHtmlText(String(record.text || ""));
-            if (!rawText || rawText.length < 20) continue;
-            if (!matchesNicheAndAudienceFilter(rawText, targetNiche)) continue;
+            const rawTextBody = cleanHtmlText(String(record.text || ""));
+            if (!rawTextBody || rawTextBody.length < 20) continue;
+            if (!matchesNicheAndAudienceFilter(rawTextBody, targetNiche)) continue;
 
             const handle = String(author.handle || "bsky.user");
             const rkey = String(post?.uri || "").split("/").pop() || "";
             const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
             if (!postUrl || seenUrls.has(postUrl.toLowerCase())) continue;
 
-            const skillInfo = inferSkillDetails(rawText);
+            const skillInfo = inferSkillDetails(rawTextBody);
             seenUrls.add(postUrl.toLowerCase());
 
             leads.push({
               id: generateUuid(),
-              title: rawText.slice(0, 140),
-              description: rawText.slice(0, 500),
+              title: rawTextBody.slice(0, 140),
+              description: rawTextBody.slice(0, 500),
               lead_type: "SaaS",
               country: "Global / Remote",
               location: "Global / Remote",
@@ -991,7 +1082,7 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
               platform: "bsky.app",
               source_url: postUrl,
               contact_url: postUrl,
-              contact_email: extractDirectEmail(rawText),
+              contact_email: extractDirectEmail(rawTextBody),
               contact_name: String(author.displayName || handle),
               name: String(author.displayName || handle),
               skill: skillInfo.primarySkill,
@@ -1000,7 +1091,7 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
               niche: skillInfo.category,
               tags: Array.from(new Set([...skillInfo.tags, "saas", "bluesky"])),
               status: "New",
-              published_at: String(record.createdAt || post?.indexedAt || nowIso),
+              published_at: parseFlexibleDate(record.createdAt || post?.indexedAt) || nowIso,
               created_at: nowIso,
             });
           }
@@ -1137,4 +1228,4 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       warnings,
     });
   }
-                                             }
+  }
