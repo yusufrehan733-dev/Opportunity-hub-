@@ -1,252 +1,115 @@
 import { createClient } from "@supabase/supabase-js";
 
-export const MAX_DEMAND_LEADS = 120;
-export const MAX_SUPPLY_LEADS = 120;
-export const MAX_SAAS_LEADS = 100;
-export const MAX_DEMAND_QUERIES = 22;
-export const MAX_DEMAND_AGE_HOURS = 72;
+const SUPABASE_URL =
+  process.env.SUPABASE_URL ||
+  process.env.VITE_SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  "";
 
-export const SEARLO_API_KEY = (process.env.SEARLO_API_KEY || "").trim();
-export const SEARLO_SEARCH_URL = (
-  process.env.SEARLO_SEARCH_URL || "https://api.searlo.tech/api/v1/search"
-).trim();
-export const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
-export const OPENAI_API_KEY = (process.env.OPENAI_API_KEY || "").trim();
+const SUPABASE_SERVICE_ROLE_KEY =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  "";
+
+const SEARLO_API_KEY =
+  process.env.SEARLO_API_KEY ||
+  process.env.SERP_API_KEY ||
+  process.env.SEARLO_KEY ||
+  "";
+
+const SEARLO_SEARCH_URL =
+  process.env.SEARLO_SEARCH_URL || "https://api.searlo.tech/api/v1/search";
+
+const MAX_DEMAND_LEADS = 40;
+const MAX_SUPPLY_LEADS = 25;
+const MAX_SAAS_LEADS = 20;
+const MAX_DEMAND_QUERIES = 12;
+const MAX_DEMAND_AGE_HOURS = 72;
 
 export const SUPPORTED_COUNTRIES = {
-  US: {
-    code: "US",
-    label: "United States",
-    gl: "us",
-    queryTerm: '(USA OR "United States" OR "New York" OR California OR Texas)',
-    aliases: ["us", "usa", "united states", "america", "new york", "california", "texas", "florida"],
-  },
-  UK: {
-    code: "UK",
-    label: "United Kingdom",
-    gl: "uk",
-    queryTerm: '(UK OR "United Kingdom" OR London OR Manchester OR Birmingham)',
-    aliases: ["uk", "united kingdom", "britain", "england", "london", "manchester", "birmingham"],
-  },
-  CA: {
-    code: "CA",
-    label: "Canada",
-    gl: "ca",
-    queryTerm: "(Canada OR Toronto OR Vancouver OR Mississauga OR Calgary)",
-    aliases: ["ca", "canada", "toronto", "vancouver", "mississauga", "calgary", "ontario"],
-  },
-  UAE: {
-    code: "UAE",
-    label: "UAE",
-    gl: "ae",
-    queryTerm: '(UAE OR Dubai OR "Abu Dhabi" OR Sharjah)',
-    aliases: ["uae", "united arab emirates", "dubai", "abu dhabi", "sharjah", "ajman"],
-  },
-  SA: {
-    code: "SA",
-    label: "Saudi Arabia",
-    gl: "sa",
-    queryTerm: '("Saudi Arabia" OR KSA OR Riyadh OR Jeddah OR Dammam)',
-    aliases: ["sa", "ksa", "saudi", "saudi arabia", "riyadh", "jeddah", "dammam", "makkah", "madinah"],
-  },
-  QA: {
-    code: "QA",
-    label: "Qatar",
-    gl: "qa",
-    queryTerm: "(Qatar OR Doha)",
-    aliases: ["qa", "qatar", "doha"],
-  },
-  KW: {
-    code: "KW",
-    label: "Kuwait",
-    gl: "kw",
-    queryTerm: '(Kuwait OR "Kuwait City")',
-    aliases: ["kw", "kuwait"],
-  },
-  AU: {
-    code: "AU",
-    label: "Australia",
-    gl: "au",
-    queryTerm: "(Australia OR Sydney OR Melbourne OR Brisbane)",
-    aliases: ["au", "australia", "sydney", "melbourne", "brisbane", "perth"],
-  },
+  US: { code: "US", label: "United States", gl: "us", queryTerm: "USA" },
+  UK: { code: "UK", label: "United Kingdom", gl: "uk", queryTerm: "UK" },
+  CA: { code: "CA", label: "Canada", gl: "ca", queryTerm: "Canada" },
+  AU: { code: "AU", label: "Australia", gl: "au", queryTerm: "Australia" },
+  DE: { code: "DE", label: "Germany", gl: "de", queryTerm: "Germany" },
+  AE: { code: "AE", label: "United Arab Emirates", gl: "ae", queryTerm: "UAE" },
+  SA: { code: "SA", label: "Saudi Arabia", gl: "sa", queryTerm: "Saudi Arabia" },
+  QA: { code: "QA", label: "Qatar", gl: "qa", queryTerm: "Qatar" },
+  KW: { code: "KW", label: "Kuwait", gl: "kw", queryTerm: "Kuwait" },
+  SG: { code: "SG", label: "Singapore", gl: "sg", queryTerm: "Singapore" },
+  NZ: { code: "NZ", label: "New Zealand", gl: "nz", queryTerm: "New Zealand" },
+  NL: { code: "NL", label: "Netherlands", gl: "nl", queryTerm: "Netherlands" },
+  FR: { code: "FR", label: "France", gl: "fr", queryTerm: "France" },
+  SE: { code: "SE", label: "Sweden", gl: "se", queryTerm: "Sweden" },
+  NO: { code: "NO", label: "Norway", gl: "no", queryTerm: "Norway" },
+  CH: { code: "CH", label: "Switzerland", gl: "ch", queryTerm: "Switzerland" },
 };
 
 export const SKILL_QUERY_SETS = {
-  arabic: [
+  "Languages & Islamic Studies": [
     "Arabic teacher",
     "Arabic tutor",
-    "Arabic speaking class",
-    "Arabic language classes",
-    "Arabic writing",
-    "Arabic translation",
-  ],
-  quran: ["Quran teacher", "Tajweed tutor", "Tafseer teacher", "Hadith teacher", "Hifz teacher"],
-  sciences: [
-    "Physics tutor",
-    "Physics teacher",
-    "Chemistry tutor",
-    "Chemistry teacher",
-    "Biology tutor",
-    "Biology teacher",
-  ],
-  math: ["Math tutor", "Mathematics teacher", "Calculus tutor", "Algebra tutor", "Geometry tutor"],
-  english: ["English tutor", "IELTS tutor", "English teacher", "Essay editing", "Business English"],
-  humanities: [
-    "World history tutor",
-    "History teacher",
-    "Geography tutor",
-    "Geography teacher",
-    "Sociology tutor",
-  ],
-  social_sciences: [
-    "Psychology tutor",
-    "Psychology teacher",
-    "Anthropology tutor",
-    "Anthropology teacher",
-  ],
-  sharia_law: [
+    "Quran tutor",
     "Sharia teacher",
-    "Sharia tutor",
-    "Islamic law tutor",
-    "Law tutor",
-    "Law teacher",
-    "Legal studies tutor",
+    "Islamic studies tutor",
   ],
-  languages: ["Urdu tutor", "French tutor", "Spanish tutor", "German tutor", "Turkish tutor"],
-  creative_tech: [
-    "Python tutor",
-    "Coding teacher",
-    "Web developer",
-    "Graphic designer",
-    "Video editor",
+  "Sciences & Math": [
+    "physics tutor",
+    "chemistry tutor",
+    "biology tutor",
+    "math tutor",
+    "calculus tutor",
   ],
-  writing_va: [
-    "Freelance writer",
-    "Copywriter",
-    "Content writer",
-    "Virtual assistant",
-    "Translator",
+  "Humanities & Social Sciences": [
+    "history tutor",
+    "geography tutor",
+    "psychology tutor",
+    "anthropology tutor",
+    "economics tutor",
   ],
-};
-
-const SUBJECT_SPECIFIC_BUYER_PHRASES = {
-  arabic: [
-    "looking for an Arabic teacher",
-    "need an Arabic tutor",
-    "want to learn Arabic online",
-    "looking for Arabic classes",
-    "can anyone recommend an Arabic teacher",
-    "need an Arabic tutor for my child",
-  ],
-  quran: [
-    "looking for a Quran teacher",
-    "need a Tajweed tutor",
-    "looking for an online Quran tutor",
-    "need a Hifz teacher for my kid",
-  ],
-  physics: [
-    "looking for a physics tutor",
-    "need a physics teacher",
-    "need help with physics",
-    "can anyone recommend a physics tutor",
-  ],
-  chemistry: [
-    "looking for a chemistry tutor",
-    "need a chemistry teacher",
-    "need help with organic chemistry",
-    "can anyone recommend a chemistry tutor",
-  ],
-  biology: [
-    "looking for a biology tutor",
-    "need a biology teacher",
-    "need help with biology",
-    "can anyone recommend a biology tutor",
-  ],
-  history: [
-    "looking for a world history tutor",
-    "need a history tutor",
-    "looking for a history teacher",
-    "need help with world history",
-  ],
-  geography: [
-    "looking for a geography tutor",
-    "need a geography teacher",
-    "need help with geography",
-  ],
-  psychology: [
-    "looking for a psychology tutor",
-    "need a psychology teacher",
-    "need help with psychology",
-    "can anyone recommend a psychology tutor",
-  ],
-  anthropology: [
-    "looking for an anthropology tutor",
-    "need an anthropology teacher",
-    "need help with anthropology",
-  ],
-  sharia: [
-    "looking for a Sharia teacher",
-    "need a Sharia tutor",
-    "looking for an Islamic law tutor",
-    "need a fiqh teacher online",
-  ],
-  law: [
-    "looking for a law tutor",
-    "need a law teacher",
-    "need a legal studies tutor",
-    "looking for help with law exams",
-  ],
-  math: [
-    "looking for a math tutor",
-    "need a math teacher",
-    "looking for a calculus tutor",
-    "need an algebra tutor",
-  ],
-  english: [
-    "looking for an English tutor",
-    "need an IELTS tutor",
-    "looking for an English teacher",
-    "need help with essay editing",
-  ],
-  freelance: [
-    "looking to hire a",
-    "need a freelance",
-    "hiring a freelance",
-    "anyone recommend a good",
+  "Digital, Creative & Admin": [
+    "freelance writer",
+    "copywriter",
+    "virtual assistant",
+    "video editor",
+    "graphic designer",
   ],
 };
 
-const REDDIT_DEMAND_QUERIES = [
-  `site:reddit.com ("looking for" OR "need") ("Arabic teacher" OR "Arabic tutor")`,
-  `site:reddit.com ("looking for" OR "need") ("physics tutor" OR "chemistry tutor" OR "biology tutor")`,
-  `site:reddit.com ("looking for" OR "need") ("history tutor" OR "geography tutor")`,
-  `site:reddit.com ("looking for" OR "need") ("psychology tutor" OR "anthropology tutor")`,
-  `site:reddit.com ("looking for" OR "need") ("Sharia teacher" OR "Islamic law tutor" OR "law tutor")`,
-  `site:reddit.com ("looking for" OR "need") ("Quran teacher" OR "Tajweed tutor")`,
-  `site:reddit.com ("looking to hire" OR "need a") ("freelance writer" OR "copywriter" OR "virtual assistant")`,
-  `site:reddit.com ("looking to hire" OR "need a") ("graphic designer" OR "video editor" OR "web developer")`,
+export const BUYER_INTENT_PHRASES = [
+  "looking for",
+  "need a",
+  "need an",
+  "looking to hire",
+  "hiring",
+  "anyone recommend",
+  "recommendations for",
+  "help me find",
 ];
-export const BLOCKED_DOMAINS_OR_HOSTS = [
+
+export const REDDIT_DEMAND_QUERIES = [
+  'site:reddit.com "looking for" ("Arabic tutor" OR "Arabic teacher" OR "physics tutor" OR "chemistry tutor")',
+  'site:reddit.com "need a" ("math tutor" OR "biology tutor" OR "history tutor" OR "psychology tutor")',
+  'site:reddit.com "looking for" ("freelance writer" OR "copywriter" OR "virtual assistant")',
+  'site:reddit.com "anyone recommend" ("online tutor" OR "private tutor" OR "language tutor")',
+];
+
+export const BLOCKED_DOMAINS_OR_HOSTS = new Set([
   "facebook.com",
-  "fb.com",
-  "fb.watch",
   "m.facebook.com",
+  "web.facebook.com",
+  "l.facebook.com",
+  "lm.facebook.com",
   "tiktok.com",
   "vm.tiktok.com",
-  "instagram.com",
-  "linkedin.com",
-  "indeed.com",
-  "glassdoor.com",
-  "monster.com",
-  "ziprecruiter.com",
-  "simplyhired.com",
-  "upwork.com",
-  "fiverr.com",
-  "freelancer.com",
-  "peopleperhour.com",
-  "bark.com",
-  "thumbtack.com",
+  "ghanadeal.com",
+  "spires.co",
+  "mytutor.co.uk",
+  "tutorful.co.uk",
+  "firsttutors.com",
+  "varsitytutors.com",
   "wyzant.com",
   "preply.com",
   "italki.com",
@@ -254,252 +117,47 @@ export const BLOCKED_DOMAINS_OR_HOSTS = [
   "superprof.co.uk",
   "teacheron.com",
   "urbanpro.com",
-  "coursehero.com",
-  "chegg.com",
-  "bartleby.com",
-  "studypool.com",
-  "brainly.com",
-  "quizlet.com",
-  "scribd.com",
-  "slideshare.net",
-  "amazon.com",
-  "ebay.com",
-  "walmart.com",
   "craigslist.org",
-  "kijiji.ca",
   "gumtree.com",
-  "dubizzle.com",
+  "kijiji.ca",
   "olx.com",
-  "youtube.com",
-  "youtu.be",
-  "pinterest.com",
-  "medium.com",
-];
+  "indeed.com",
+  "linkedin.com",
+  "glassdoor.com",
+  "upwork.com",
+  "fiverr.com",
+]);
 
-const EXCLUDED_SOUTH_ASIA_REGEX =
-  /\b(pakistan|india|bangladesh|sri\s*lanka|nepal|lahore|karachi|islamabad|rawalpindi|multan|faisalabad|mumbai|delhi|new\s*delhi|bangalore|bengaluru|hyderabad|chennai|kolkata|pune|dhaka|chittagong|colombo|kathmandu|pkr|inr|bdt)\b/i;
+export const EXCLUDED_SOUTH_ASIA_REGEX =
+  /\b(pakistan|pakistani|india|indian|bangladesh|bangladeshi|sri\s+lanka|sri\s+lankan|nepal|nepali|lahore|karachi|islamabad|rawalpindi|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|dhaka|pkr|inr|bdt|rupees?)\b/i;
 
-const SELLER_PROMO_REGEX =
-  /\b(i\s+am\s+a\s+(teacher|tutor|writer|designer|developer|editor|marketer|va)|i\s+teach|offering\s+(online\s+)?(classes|lessons|tutoring|services)|book\s+a\s+(trial|lesson|session)|my\s+rates|per\s+hour\s+rate|dm\s+me\s+for\s+(lessons|classes|rates|services)|available\s+for\s+(hire|work|tutoring)|certified\s+(tutor|teacher)|experienced\s+(tutor|teacher))\b/i;
+export const CLASSIFIED_AGENCY_SPAM_REGEX =
+  /\b(offered\s+by|contact\s+advertiser|post\s+free\s+ads?|classifieds?|visa|passports?|immigration|embassy|agency|agencies|consultancy|consulting\s+firm|find\s+a\s+tutor|online\s+\w+\s+tutors?\s+in\b|how\s+\w+\s+works|our\s+tutors?|vetted\s+tutors?|private\s+tutors?\s+in\b|flexible\s+and\s+affordable|cookie\s+preferences|necessary\s+cookies)\b/i;
 
-const ACADEMY_SCHOOL_REGEX =
-  /\b(academy|institute|university|college|school\s+of|admissions?\s+open|enroll\s+now|tuition\s+center|learning\s+center|coaching\s+center|syllabus|curriculum\s+guide|course\s+catalog|register\s+today)\b/i;
+export const SELLER_PROMO_REGEX =
+  /\b(i\s+(am|'m)\s+(a\s+|an\s+)?(certified\s+|experienced\s+|native\s+)?(teacher|tutor|writer|copywriter|editor|designer|developer|marketer|va|instructor|coach)|i\s+teach\b|i\s+tutor\b|i\s+offer\b|offering\s+(online\s+)?(classes|lessons|tutoring|services|sessions)|book\s+a\s+(trial|lesson|session|call)|my\s+rates|per\s+hour\s+rate|hourly\s+rate|dm\s+me\s+(for|if|to)|message\s+me\s+(for|if|to)|available\s+for\s+(hire|work|tutoring|lessons)|native\s+\w+\s+speaker\s+here|let\s+me\s+know\s+if\s+you\s+(want|need)\s+(to\s+learn|help|a\s+tutor))\b/i;
 
-const JOB_POST_REGEX =
-  /\b(job\s+opening|now\s+hiring|we\s+are\s+hiring|send\s+(your\s+)?(cv|resume)|apply\s+now|vacancy|vacancies|full[\s-]?time\s+(role|position)|part[\s-]?time\s+(role|position)|salary\s+range|benefits\s+package|equal\s+opportunity\s+employer)\b/i;
+export const ACADEMY_SCHOOL_REGEX =
+  /\b(academy|institute|school\s+of|madrasa|learning\s+center|training\s+center|enroll\s+now|admission\s+open|course\s+catalog|syllabus|tuition\s+center)\b/i;
 
-const UNPAID_LOW_VALUE_REGEX =
-  /\b(unpaid|volunteer|volunteering|pro\s+bono|free\s+lesson|free\s+class|free\s+tutor|exposure\s+only|rev[\s-]?share|revenue\s+share)\b/i;
+export const JOB_POST_REGEX =
+  /\b(we\s+are\s+hiring\s+a\s+full[\s-]?time|job\s+description|responsibilities:|qualifications:|benefits\s+include|salary\s+range|apply\s+now\s+at)\b/i;
 
-export function shuffleArray(items) {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
+export const UNPAID_LOW_VALUE_REGEX =
+  /\b(unpaid|volunteer|internship|rev[\s-]?share|revenue\s+share|exposure\s+only|for\s+free)\b/i;
 
-export function resolveCountries(targetCountry) {
-  const raw = (targetCountry || "ALL").trim().toUpperCase();
-  if (!raw || raw === "ALL" || raw === "ANY" || raw === "GLOBAL") {
-    return Object.values(SUPPORTED_COUNTRIES);
-  }
-  if (SUPPORTED_COUNTRIES[raw]) {
-    return [SUPPORTED_COUNTRIES[raw]];
-  }
-  const matched = Object.values(SUPPORTED_COUNTRIES).find(
-    (c) =>
-      c.label.toLowerCase() === raw.toLowerCase() ||
-      c.aliases.some((a) => a.toLowerCase() === raw.toLowerCase())
-  );
-  return matched ? [matched] : Object.values(SUPPORTED_COUNTRIES);
-}
+export const STALE_RELATIVE_DATE_REGEX =
+  /\b(\d+\s*(y|yr|yrs|year|years|mo|mos|month|months|wk|wks|week|weeks)\s+ago)\b/i;
 
-export function resolveSkills(targetNiche) {
-  const raw = (targetNiche || "ALL").trim().toLowerCase();
-  if (!raw || raw === "all" || raw === "any") {
-    return Object.values(SKILL_QUERY_SETS).flat();
-  }
-  if (SKILL_QUERY_SETS[raw]) {
-    return SKILL_QUERY_SETS[raw];
-  }
-  const matchedKey = Object.keys(SKILL_QUERY_SETS).find(
-    (k) => k.includes(raw) || raw.includes(k)
-  );
-  if (matchedKey) {
-    return SKILL_QUERY_SETS[matchedKey];
-  }
-  return [targetNiche.trim()];
-}
+let cachedSupabaseClient = null;
 
-export function pickBuyerPhrasesForSkill(skill) {
-  const lower = (skill || "").toLowerCase();
-
-  if (/\barabic\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.arabic;
-  if (/\b(quran|tajweed|tafseer|hadith|hifz)\b/.test(lower))
-    return SUBJECT_SPECIFIC_BUYER_PHRASES.quran;
-  if (/\bphysics\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.physics;
-  if (/\bchemistry\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.chemistry;
-  if (/\bbiology\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.biology;
-  if (/\bhistory\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.history;
-  if (/\bgeography\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.geography;
-  if (/\bpsychology\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.psychology;
-  if (/\banthropology\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.anthropology;
-  if (/\b(sharia|shariah|fiqh|islamic\s+law)\b/.test(lower))
-    return SUBJECT_SPECIFIC_BUYER_PHRASES.sharia;
-  if (/\b(law|legal)\b/.test(lower)) return SUBJECT_SPECIFIC_BUYER_PHRASES.law;
-  if (/\b(math|calculus|algebra|geometry)\b/.test(lower))
-    return SUBJECT_SPECIFIC_BUYER_PHRASES.math;
-  if (/\b(english|ielts|essay)\b/.test(lower))
-    return SUBJECT_SPECIFIC_BUYER_PHRASES.english;
-
-  return SUBJECT_SPECIFIC_BUYER_PHRASES.freelance;
-}
-
-export function isWithin72Hours(isoDateStr) {
-  if (!isoDateStr) return true;
-  const parsed = new Date(isoDateStr);
-  if (Number.isNaN(parsed.getTime())) return true;
-  const ageHours = (Date.now() - parsed.getTime()) / (1000 * 60 * 60);
-  return ageHours <= MAX_DEMAND_AGE_HOURS;
-  }
-export function inferCountryFromText(text, fallback = "Global / Remote") {
-  const lower = (text || "").toLowerCase();
-
-  for (const c of Object.values(SUPPORTED_COUNTRIES)) {
-    if (
-      c.aliases.some((alias) => {
-        const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        return new RegExp(`\\b${escaped}\\b`, "i").test(lower);
-      })
-    ) {
-      return c.label;
-    }
-  }
-
-  if (/\+971\b/.test(lower)) return "UAE";
-  if (/\+966\b/.test(lower)) return "Saudi Arabia";
-  if (/\+974\b/.test(lower)) return "Qatar";
-  if (/\+965\b/.test(lower)) return "Kuwait";
-  if (/\+44\b/.test(lower)) return "United Kingdom";
-  if (/\+61\b/.test(lower)) return "Australia";
-  if (/\+1\b/.test(lower)) return "United States";
-
-  return fallback;
-}
-
-export function matchesCountryFilter(leadCountry, targetCountry) {
-  const filter = (targetCountry || "ALL").trim();
-  if (!filter || filter.toUpperCase() === "ALL" || filter.toUpperCase() === "ANY") {
-    return true;
-  }
-  const resolved = resolveCountries(filter)[0];
-  const expectedLabel = resolved ? resolved.label.toLowerCase() : filter.toLowerCase();
-  const actual = (leadCountry || "").trim().toLowerCase();
-
-  if (!actual) return true;
-  if (actual === expectedLabel) return true;
-  if (actual.includes(expectedLabel) || expectedLabel.includes(actual)) return true;
-
-  return false;
-}
-
-export function isFacebookUrl(urlStr) {
-  const raw = (urlStr || "").trim().toLowerCase();
-  if (!raw) return false;
-  return (
-    raw.includes("facebook.com") ||
-    raw.includes("fb.com") ||
-    raw.includes("fb.watch") ||
-    raw.includes("m.facebook.com")
-  );
-}
-
-export function isBlockedHost(urlStr) {
-  const raw = (urlStr || "").trim();
-  if (!raw) return true;
-  try {
-    const parsed = new URL(raw.startsWith("http") ? raw : `https://${raw}`);
-    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-    return BLOCKED_DOMAINS_OR_HOSTS.some(
-      (blocked) => host === blocked || host.endsWith(`.${blocked}`)
-    );
-  } catch {
-    return true;
-  }
-}
-
-export function isOpenableHttpsUrl(urlStr) {
-  const raw = (urlStr || "").trim();
-  if (!raw) return false;
-  try {
-    const parsed = new URL(raw.startsWith("http") ? raw : `https://${raw}`);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-    if (!parsed.hostname || !parsed.hostname.includes(".")) return false;
-    return !isBlockedHost(parsed.toString());
-  } catch {
-    return false;
-  }
-}
-
-export function unwrapDestinationUrl(rawUrl) {
-  const trimmed = (rawUrl || "").trim();
-  if (!trimmed) return "";
-  try {
-    const parsed = new URL(trimmed);
-    const redirectKeys = ["url", "u", "q", "target", "dest", "redirect", "link"];
-    for (const key of redirectKeys) {
-      const candidate = parsed.searchParams.get(key);
-      if (candidate && /^https?:\/\//i.test(candidate)) {
-        return candidate.trim();
-      }
-    }
-    return parsed.toString();
-  } catch {
-    return trimmed;
-  }
-}
-
-export function cleanHtmlText(input) {
-  return (input || "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-export function extractDirectEmail(text) {
-  const match = (text || "").match(
-    /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/
-  );
-  if (!match) return null;
-  const email = match[0].toLowerCase();
-  if (
-    email.includes("example.com") ||
-    email.includes("noreply") ||
-    email.includes("no-reply") ||
-    email.includes("sentry.io")
-  ) {
-    return null;
-  }
-  return email;
-}
-
-export function extractExternalContactLink(text, fallbackUrl) {
-  const urlMatches = (text || "").match(/https?:\/\/[^\s<>)"']+/gi) || [];
-  for (const raw of urlMatches) {
-    const cleaned = raw.replace(/[.,;!?]+$/, "");
-    if (isOpenableHttpsUrl(cleaned)) {
-      return cleaned;
-    }
-  }
-  return fallbackUrl;
+export function getSupabaseClient() {
+  if (cachedSupabaseClient) return cachedSupabaseClient;
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null;
+  cachedSupabaseClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  return cachedSupabaseClient;
 }
 
 export function generateUuid() {
@@ -513,187 +171,431 @@ export function generateUuid() {
   });
 }
 
-export function getSupabaseClient() {
-  const url = (
-    process.env.SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    ""
-  ).trim();
-  const key = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    ""
-  ).trim();
+export function cleanHtmlText(input) {
+  if (!input) return "";
+  return String(input)
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
-  if (!url || !key) return null;
-
+export function isOpenableHttpsUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
   try {
-    return createClient(url, key, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
   } catch {
-    return null;
+    return false;
   }
+}
+
+export function isFacebookUrl(rawUrl) {
+  if (!rawUrl) return false;
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./i, "").toLowerCase();
+    return (
+      host === "facebook.com" ||
+      host.endsWith(".facebook.com") ||
+      host === "fb.com" ||
+      host.endsWith(".fb.com")
+    );
+  } catch {
+    return /facebook\.com|fb\.com/i.test(String(rawUrl));
+  }
+}
+
+export function isBlockedDomainUrl(rawUrl) {
+  if (!rawUrl) return false;
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./i, "").toLowerCase();
+    for (const blocked of BLOCKED_DOMAINS_OR_HOSTS) {
+      if (host === blocked || host.endsWith(`.${blocked}`)) {
+        return true;
+      }
     }
-export function inferSkillDetails(text) {
-  const lower = (text || "").toLowerCase();
-
-  if (/\b(quran|tajweed|tafseer|tafsir|hadith|hifz|qari|islamic\s+studies)\b/.test(lower)) {
-    return { primarySkill: "Quran / Tajweed", category: "Islamic Studies", tags: ["quran", "tajweed", "islamic"] };
+  } catch {
+    return false;
   }
-  if (/\b(sharia|shariah|fiqh|islamic\s+law|usul\s+al-fiqh)\b/.test(lower)) {
-    return { primarySkill: "Sharia / Islamic Law", category: "Law & Sharia", tags: ["sharia", "islamic-law", "law"] };
-  }
-  if (/\b(arabic\s+(teacher|tutor|class|lesson|speaking|writing|translation|language)|learn\s+arabic|arabic)\b/.test(lower)) {
-    return { primarySkill: "Arabic Teacher", category: "Languages", tags: ["arabic", "language", "arabic-teacher"] };
-  }
-  if (/\b(physics)\b/.test(lower)) {
-    return { primarySkill: "Physics", category: "Sciences", tags: ["physics", "science", "stem"] };
-  }
-  if (/\b(chemistry|organic\s+chemistry|biochem)\b/.test(lower)) {
-    return { primarySkill: "Chemistry", category: "Sciences", tags: ["chemistry", "science", "stem"] };
-  }
-  if (/\b(biology|bio\s+tutor|anatomy|genetics|microbiology)\b/.test(lower)) {
-    return { primarySkill: "Biology", category: "Sciences", tags: ["biology", "science", "stem"] };
-  }
-  if (/\b(world\s+history|history\s+(tutor|teacher|lesson|class)|ancient\s+history|modern\s+history)\b/.test(lower)) {
-    return { primarySkill: "World History", category: "Humanities", tags: ["history", "world-history", "humanities"] };
-  }
-  if (/\b(geography|geograph\w*\s+(tutor|teacher|class))\b/.test(lower)) {
-    return { primarySkill: "Geography", category: "Humanities", tags: ["geography", "humanities"] };
-  }
-  if (/\b(psychology|psych\s+(tutor|teacher)|cognitive|counseling)\b/.test(lower)) {
-    return { primarySkill: "Psychology", category: "Social Sciences", tags: ["psychology", "social-science"] };
-  }
-  if (/\b(anthropology|ethnography|cultural\s+anthropology)\b/.test(lower)) {
-    return { primarySkill: "Anthropology", category: "Social Sciences", tags: ["anthropology", "social-science"] };
-  }
-  if (/\b(law\s+(tutor|teacher|student|exam|essay)|legal\s+studies|jurisprudence|llb|lsat|bar\s+exam)\b/.test(lower)) {
-    return { primarySkill: "Law / Legal Studies", category: "Law & Sharia", tags: ["law", "legal-studies", "sharia-law"] };
-  }
-  if (/\b(math|mathematics|calculus|algebra|geometry|trigonometry|statistics)\b/.test(lower)) {
-    return { primarySkill: "Mathematics", category: "STEM", tags: ["math", "stem"] };
-  }
-  if (/\b(ielts|toefl|english\s+(tutor|teacher|speaking|writing)|business\s+english|essay\s+edit)\b/.test(lower)) {
-    return { primarySkill: "English / IELTS", category: "Languages", tags: ["english", "ielts", "language"] };
-  }
-  if (/\b(sociology|social\s+studies)\b/.test(lower)) {
-    return { primarySkill: "Sociology", category: "Social Sciences", tags: ["sociology", "humanities"] };
-  }
-  if (/\b(urdu|french|spanish|german|turkish|chinese|japanese|punjabi|pashto)\b/.test(lower)) {
-    return { primarySkill: "World Languages", category: "Languages", tags: ["language", "tutoring"] };
-  }
-  if (/\b(python|coding|programming|react|shopify|web\s+dev|developer|software|javascript|typescript)\b/.test(lower)) {
-    return { primarySkill: "Coding / Web Development", category: "Tech & Dev", tags: ["coding", "developer", "tech"] };
-  }
-  if (/\b(graphic\s+design|logo\s+design|brand\s+design|photoshop|illustrator|video\s+edit|youtube\s+edit)\b/.test(lower)) {
-    return { primarySkill: "Design / Video Editing", category: "Creative", tags: ["design", "video-editing", "creative"] };
-  }
-  if (/\b(freelance\s+writ|copywrit|content\s+writ|ghostwrit|translator|translation|proofread|editor)\b/.test(lower)) {
-    return { primarySkill: "Writing / Translation", category: "Freelance", tags: ["writing", "translation", "freelance"] };
-  }
-  if (/\b(virtual\s+assistant|executive\s+assistant|\bva\b|social\s+media\s+manager|seo\s+specialist|marketing)\b/.test(lower)) {
-    return { primarySkill: "VA / Digital Marketing", category: "Business & Ops", tags: ["virtual-assistant", "marketing", "freelance"] };
-  }
-  if (/\b(spss|thesis|research\s+paper|dissertation|data\s+analysis)\b/.test(lower)) {
-    return { primarySkill: "Research / Thesis Help", category: "Academic", tags: ["research", "thesis", "academic"] };
-  }
-
-  return { primarySkill: "Tutoring / Freelance", category: "General", tags: ["general", "remote"] };
+  return false;
 }
 
-export function matchesNicheFilter(text, targetNiche) {
-  const niche = (targetNiche || "ALL").trim().toLowerCase();
-  if (!niche || niche === "all" || niche === "any") return true;
-
-  const lower = (text || "").toLowerCase();
-
-  const aliasGroups = {
-    arabic: /\b(arabic|tajweed|quran|nahw|sarf|fusha)\b/i,
-    quran: /\b(quran|tajweed|tafseer|tafsir|hadith|hifz|qari)\b/i,
-    science: /\b(physics|chemistry|biology|biochem|stem|science)\b/i,
-    sciences: /\b(physics|chemistry|biology|biochem|stem|science)\b/i,
-    physics: /\b(physics|mechanics|electromagnetism|quantum|ap\s+physics)\b/i,
-    chemistry: /\b(chemistry|organic\s+chem|inorganic|biochem|ap\s+chem)\b/i,
-    biology: /\b(biology|bio\b|anatomy|genetics|microbiology|ap\s+bio)\b/i,
-    history: /\b(world\s+history|history|historical|ancient\s+history|modern\s+history)\b/i,
-    "world history": /\b(world\s+history|history|historical|ancient|modern\s+history)\b/i,
-    geography: /\b(geography|geographic|cartography|human\s+geography|physical\s+geography)\b/i,
-    psychology: /\b(psychology|psych\b|cognitive|behavioral|counseling)\b/i,
-    anthropology: /\b(anthropology|ethnography|archaeology|cultural\s+studies)\b/i,
-    sharia: /\b(sharia|shariah|fiqh|islamic\s+law|usul\s+al-fiqh|hadith|tafseer)\b/i,
-    law: /\b(law|legal|sharia|shariah|fiqh|jurisprudence|llb|lsat|bar\s+exam)\b/i,
-    "sharia and law": /\b(sharia|shariah|fiqh|law|legal|jurisprudence|islamic\s+law|llb|lsat)\b/i,
-    math: /\b(math|mathematics|calculus|algebra|geometry|trigonometry|stats)\b/i,
-    english: /\b(english|ielts|toefl|essay|grammar|speaking)\b/i,
-    writing: /\b(writer|writing|copywriter|content|ghostwriter|editor|proofread|translator)\b/i,
-    design: /\b(designer|design|logo|brand|photoshop|illustrator|video\s+editor)\b/i,
-    dev: /\b(developer|coding|programming|python|react|shopify|web\s+dev|software)\b/i,
-    va: /\b(virtual\s+assistant|executive\s+assistant|\bva\b|admin|social\s+media|seo)\b/i,
-  };
-
-  if (aliasGroups[niche]) {
-    return aliasGroups[niche].test(lower);
+export function unwrapDestinationUrl(rawUrl) {
+  if (!rawUrl) return "";
+  try {
+    const parsed = new URL(rawUrl);
+    const wrapped = parsed.searchParams.get("url") || parsed.searchParams.get("u") || "";
+    if (wrapped && isOpenableHttpsUrl(wrapped)) {
+      return wrapped;
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
   }
-
-  return lower.includes(niche);
 }
 
-export function scoreBuyerIntent(combinedText) {
-  const lower = (combinedText || "").toLowerCase();
-  let score = 0;
+export function extractDirectEmail(text) {
+  if (!text) return null;
+  const match = String(text).match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return match ? match[0].toLowerCase() : null;
+}
 
+export function extractExternalContactLink(text, fallbackUrl) {
+  if (!text) return fallbackUrl || "";
+  const urlMatch = String(text).match(/https?:\/\/[^\s"'<>)]+/i);
+  if (urlMatch && isOpenableHttpsUrl(urlMatch[0])) {
+    return urlMatch[0];
+  }
+  return fallbackUrl || "";
+}
+
+export function isWithin72Hours(isoDateStr) {
+  if (!isoDateStr) return false;
+  const parsed = new Date(isoDateStr);
+  if (Number.isNaN(parsed.getTime())) return false;
+
+  const ageHours = (Date.now() - parsed.getTime()) / (1000 * 60 * 60);
+  if (ageHours < -24 || ageHours > MAX_DEMAND_AGE_HOURS) return false;
+
+  return true;
+}
+
+export function shuffleArray(items) {
+  const arr = Array.isArray(items) ? [...items] : [];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+  }
+export function resolveCountries(rawCountry) {
+  const cleaned = String(rawCountry || "ALL").trim().toUpperCase();
+  if (!cleaned || cleaned === "ALL" || cleaned === "ANY" || cleaned === "GLOBAL") {
+    return Object.values(SUPPORTED_COUNTRIES);
+  }
+
+  for (const key of Object.keys(SUPPORTED_COUNTRIES)) {
+    const c = SUPPORTED_COUNTRIES[key];
+    if (
+      cleaned === key ||
+      cleaned === c.label.toUpperCase() ||
+      cleaned === c.queryTerm.toUpperCase()
+    ) {
+      return [c];
+    }
+  }
+
+  return Object.values(SUPPORTED_COUNTRIES);
+}
+
+export function resolveSkills(rawNiche) {
+  const cleaned = String(rawNiche || "ALL").trim().toLowerCase();
+  if (!cleaned || cleaned === "all" || cleaned === "any" || cleaned === "general") {
+    return Object.values(SKILL_QUERY_SETS).flat();
+  }
+
+  const matched = [];
+  for (const [cat, skills] of Object.entries(SKILL_QUERY_SETS)) {
+    if (cat.toLowerCase().includes(cleaned)) {
+      matched.push(...skills);
+    }
+    for (const s of skills) {
+      if (s.toLowerCase().includes(cleaned) || cleaned.includes(s.toLowerCase())) {
+        matched.push(s);
+      }
+    }
+  }
+
+  return matched.length > 0 ? Array.from(new Set(matched)) : Object.values(SKILL_QUERY_SETS).flat();
+}
+
+export function pickBuyerPhrasesForSkill(skillText) {
+  const lower = String(skillText || "").toLowerCase();
   if (
-    /\b(looking\s+for|need\s+(a|an|some)|seeking|want\s+to\s+(hire|find|learn)|hiring|anyone\s+recommend|recommendations?\s+for)\b/.test(
+    /tutor|teacher|instructor|arabic|quran|sharia|islamic|physics|chemistry|biology|math|calculus|history|geography|psychology|anthropology|economics/.test(
       lower
     )
   ) {
-    score += 35;
+    return [
+      "looking for a tutor",
+      "need a tutor",
+      "looking for a teacher",
+      "need a teacher",
+      "anyone recommend a tutor",
+      "looking for online tutor",
+    ];
   }
+
+  return [
+    "looking for a",
+    "need a",
+    "looking to hire",
+    "hiring a",
+    "anyone recommend",
+    "help me find",
+  ];
+}
+
+export function inferSkillDetails(text) {
+  const lower = String(text || "").toLowerCase();
+
+  if (/\b(quran|tajweed|hifz|qiraat)\b/.test(lower)) {
+    return {
+      primarySkill: "Quran Tutor",
+      category: "Languages & Islamic Studies",
+      tags: ["quran", "tutoring", "islamic-studies"],
+    };
+  }
+  if (/\b(sharia|fiqh|islamic\s+studies|aqeedah)\b/.test(lower)) {
+    return {
+      primarySkill: "Islamic Studies Teacher",
+      category: "Languages & Islamic Studies",
+      tags: ["islamic-studies", "sharia", "tutoring"],
+    };
+  }
+  if (/\b(arabic)\b/.test(lower)) {
+    return {
+      primarySkill: "Arabic Tutor",
+      category: "Languages & Islamic Studies",
+      tags: ["arabic", "language", "tutoring"],
+    };
+  }
+  if (/\b(physics)\b/.test(lower)) {
+    return {
+      primarySkill: "Physics Tutor",
+      category: "Sciences & Math",
+      tags: ["physics", "science", "tutoring"],
+    };
+  }
+  if (/\b(chemistry)\b/.test(lower)) {
+    return {
+      primarySkill: "Chemistry Tutor",
+      category: "Sciences & Math",
+      tags: ["chemistry", "science", "tutoring"],
+    };
+  }
+  if (/\b(biology)\b/.test(lower)) {
+    return {
+      primarySkill: "Biology Tutor",
+      category: "Sciences & Math",
+      tags: ["biology", "science", "tutoring"],
+    };
+  }
+  if (/\b(calculus|algebra|geometry|statistics|math)\b/.test(lower)) {
+    return {
+      primarySkill: "Math Tutor",
+      category: "Sciences & Math",
+      tags: ["math", "tutoring"],
+    };
+  }
+  if (/\b(history|apush|us\s+history|world\s+history)\b/.test(lower)) {
+    return {
+      primarySkill: "History Tutor",
+      category: "Humanities & Social Sciences",
+      tags: ["history", "humanities", "tutoring"],
+    };
+  }
+  if (/\b(geography)\b/.test(lower)) {
+    return {
+      primarySkill: "Geography Tutor",
+      category: "Humanities & Social Sciences",
+      tags: ["geography", "humanities", "tutoring"],
+    };
+  }
+  if (/\b(psychology)\b/.test(lower)) {
+    return {
+      primarySkill: "Psychology Tutor",
+      category: "Humanities & Social Sciences",
+      tags: ["psychology", "humanities", "tutoring"],
+    };
+  }
+  if (/\b(anthropology)\b/.test(lower)) {
+    return {
+      primarySkill: "Anthropology Tutor",
+      category: "Humanities & Social Sciences",
+      tags: ["anthropology", "humanities", "tutoring"],
+    };
+  }
+  if (/\b(economics|econ)\b/.test(lower)) {
+    return {
+      primarySkill: "Economics Tutor",
+      category: "Humanities & Social Sciences",
+      tags: ["economics", "tutoring"],
+    };
+  }
+  if (/\b(copywriter|copywriting)\b/.test(lower)) {
+    return {
+      primarySkill: "Copywriter",
+      category: "Digital, Creative & Admin",
+      tags: ["copywriting", "writing", "freelance"],
+    };
+  }
+  if (/\b(writer|content\s+writer|ghostwriter|freelance\s+writer)\b/.test(lower)) {
+    return {
+      primarySkill: "Freelance Writer",
+      category: "Digital, Creative & Admin",
+      tags: ["writing", "content", "freelance"],
+    };
+  }
+  if (/\b(virtual\s+assistant|va\b|executive\s+assistant)\b/.test(lower)) {
+    return {
+      primarySkill: "Virtual Assistant",
+      category: "Digital, Creative & Admin",
+      tags: ["virtual-assistant", "admin", "remote"],
+    };
+  }
+  if (/\b(video\s+editor|video\s+editing|premiere|capcut|after\s+effects)\b/.test(lower)) {
+    return {
+      primarySkill: "Video Editor",
+      category: "Digital, Creative & Admin",
+      tags: ["video-editing", "creative", "freelance"],
+    };
+  }
+  if (/\b(graphic\s+designer|graphic\s+design|logo|brand\s+design|figma|canva)\b/.test(lower)) {
+    return {
+      primarySkill: "Graphic Designer",
+      category: "Digital, Creative & Admin",
+      tags: ["graphic-design", "creative", "freelance"],
+    };
+  }
+
+  return {
+    primarySkill: "Online Tutor",
+    category: "Languages & Islamic Studies",
+    tags: ["tutoring", "online-learning"],
+  };
+}
+
+export function matchesNicheFilter(text, rawNiche) {
+  const cleaned = String(rawNiche || "ALL").trim().toLowerCase();
+  if (!cleaned || cleaned === "all" || cleaned === "any" || cleaned === "general") {
+    return true;
+  }
+
+  const lower = String(text || "").toLowerCase();
+  const skillInfo = inferSkillDetails(lower);
+
+  if (
+    skillInfo.category.toLowerCase().includes(cleaned) ||
+    skillInfo.primarySkill.toLowerCase().includes(cleaned) ||
+    skillInfo.tags.some((t) => t.toLowerCase().includes(cleaned))
+  ) {
+    return true;
+  }
+
+  return lower.includes(cleaned);
+}
+
+export function inferCountryFromText(text, fallbackCountry = "Global / Remote") {
+  const lower = String(text || "").toLowerCase();
+
+  const checks = [
+    { label: "United States", re: /\b(united\s+states|usa|u\.s\.a\.|america|american|new\s+york|california|texas|florida|apush|sat|act)\b/i },
+    { label: "United Kingdom", re: /\b(united\s+kingdom|\buk\b|britain|british|england|london|manchester|birmingham|gcse|a[\s-]?level)\b/i },
+    { label: "Canada", re: /\b(canada|canadian|toronto|vancouver|montreal|ottawa|ontario|alberta)\b/i },
+    { label: "Australia", re: /\b(australia|australian|sydney|melbourne|brisbane|perth)\b/i },
+    { label: "Germany", re: /\b(germany|german|berlin|munich|hamburg|frankfurt)\b/i },
+    { label: "United Arab Emirates", re: /\b(united\s+arab\s+emirates|\buae\b|dubai|abu\s+dhabi|sharjah)\b/i },
+    { label: "Saudi Arabia", re: /\b(saudi\s+arabia|saudi|\bksa\b|riyadh|jeddah|makkah|madinah)\b/i },
+    { label: "Qatar", re: /\b(qatar|doha)\b/i },
+    { label: "Kuwait", re: /\b(kuwait)\b/i },
+    { label: "Singapore", re: /\b(singapore)\b/i },
+    { label: "New Zealand", re: /\b(new\s+zealand|auckland|wellington)\b/i },
+    { label: "Netherlands", re: /\b(netherlands|dutch|amsterdam|rotterdam)\b/i },
+    { label: "France", re: /\b(france|french|paris|lyon)\b/i },
+    { label: "Sweden", re: /\b(sweden|swedish|stockholm)\b/i },
+    { label: "Norway", re: /\b(norway|norwegian|oslo)\b/i },
+    { label: "Switzerland", re: /\b(switzerland|swiss|zurich|geneva)\b/i },
+  ];
+
+  for (const c of checks) {
+    if (c.re.test(lower)) return c.label;
+  }
+
+  return fallbackCountry || "Global / Remote";
+}
+
+export function matchesCountryFilter(detectedCountry, rawCountry) {
+  const target = String(rawCountry || "ALL").trim().toUpperCase();
+  if (!target || target === "ALL" || target === "ANY" || target === "GLOBAL") {
+    return true;
+  }
+
+  const resolved = resolveCountries(target);
+  const expectedLabels = resolved.map((c) => c.label.toUpperCase());
+  const detectedUpper = String(detectedCountry || "").toUpperCase();
+
+  if (expectedLabels.includes(detectedUpper)) return true;
+  if (detectedUpper === "GLOBAL / REMOTE") return true;
+  return false;
+}
+
+export function scoreBuyerIntent(combinedText) {
+  const lower = String(combinedText || "").toLowerCase();
+  let score = 0;
+
+  const hasFirstPersonBuyerAsk =
+    /\b(looking\s+for|need\s+(a|an|some)|seeking|want\s+to\s+(hire|find|learn)|hiring|anyone\s+recommend|recommendations?\s+for|help\s+me\s+find|where\s+can\s+i\s+find)\b/.test(
+      lower
+    );
+  const hasChildOrSelfContext =
+    /\b(my\s+(son|daughter|child|kid|kids)|for\s+my\s+(son|daughter|child|kid)|for\s+myself|i\s+am\s+looking|i'm\s+looking|we\s+need|our\s+team|need\s+help\s+with)\b/.test(
+      lower
+    );
+
+  if (!hasFirstPersonBuyerAsk && !hasChildOrSelfContext) {
+    return 0;
+  }
+
+  if (hasFirstPersonBuyerAsk) score += 40;
+  if (hasChildOrSelfContext) score += 25;
+
   if (
     /\b(tutor|teacher|instructor|coach|writer|copywriter|editor|designer|developer|assistant|translator)\b/.test(
       lower
     )
   ) {
-    score += 20;
-  }
-  if (
-    /\b(my\s+(son|daughter|child|kid|kids)|for\s+myself|i\s+am\s+looking|we\s+need|our\s+team|need\s+help\s+with)\b/.test(
-      lower
-    )
-  ) {
-    score += 20;
-  }
-  if (/\b(online|remote|zoom|skype|google\s+meet|1[\s-]?on[\s-]?1|one[\s-]?on[\s-]?one|private)\b/.test(lower)) {
     score += 15;
+  }
+  if (/\b(online|remote|zoom|google\s+meet|1[\s-]?on[\s-]?1|one[\s-]?on[\s-]?one|private)\b/.test(lower)) {
+    score += 10;
   }
   if (/\b(budget|pay|paid|rate|hourly|monthly|asap|urgent|this\s+week|starting\s+soon)\b/.test(lower)) {
     score += 10;
   }
 
   return Math.min(score, 100);
-            }
+}
+
 export async function qualifyAndBuildDemandLead(params) {
   const combinedText = `${params.title} ${params.description} ${params.skillHint || ""}`.trim();
   const bodyText = `${params.title} ${params.description}`.trim();
 
   if (!bodyText || bodyText.length < 18) return null;
   if (!isWithin72Hours(params.publishedIso)) return null;
+  if (STALE_RELATIVE_DATE_REGEX.test(bodyText)) return null;
 
   if (
     isFacebookUrl(params.sourceUrl) ||
     isFacebookUrl(params.contactUrl) ||
     /tiktok\.com/i.test(params.sourceUrl) ||
-    /tiktok\.com/i.test(params.contactUrl)
+    /tiktok\.com/i.test(params.contactUrl) ||
+    isBlockedDomainUrl(params.sourceUrl) ||
+    isBlockedDomainUrl(params.contactUrl)
   ) {
     return null;
   }
 
   if (
     EXCLUDED_SOUTH_ASIA_REGEX.test(bodyText) ||
+    CLASSIFIED_AGENCY_SPAM_REGEX.test(bodyText) ||
     SELLER_PROMO_REGEX.test(bodyText) ||
     ACADEMY_SCHOOL_REGEX.test(bodyText) ||
     JOB_POST_REGEX.test(bodyText) ||
@@ -707,7 +609,7 @@ export async function qualifyAndBuildDemandLead(params) {
   }
 
   const buyerScore = scoreBuyerIntent(bodyText);
-  if (buyerScore < 35) return null;
+  if (buyerScore < 50) return null;
 
   const detectedCountry = inferCountryFromText(
     bodyText,
@@ -747,92 +649,102 @@ export async function qualifyAndBuildDemandLead(params) {
     published_at: params.publishedIso,
     created_at: params.nowIso,
   };
-}
-
+      }
 export async function fetchBlueskyIndividualDemand(params) {
+  const warnings = params.warnings || [];
+  const targetNiche = (params.niche || "ALL").trim();
+  const maxTarget = Math.min(Math.max(Number(params.limit) || MAX_DEMAND_LEADS, 1), MAX_DEMAND_LEADS);
+  const nowIso = new Date().toISOString();
   const leads = [];
   const seenUrls = new Set();
-  const nowIso = new Date().toISOString();
+  let queriesExecuted = 0;
+  let rawHitsCount = 0;
 
-  const bskyQueries = [
-    '"looking for" "Arabic teacher"',
-    '"need an Arabic tutor"',
-    '"looking for" ("physics tutor" OR "chemistry tutor" OR "biology tutor")',
-    '"looking for" ("history tutor" OR "geography tutor")',
-    '"looking for" ("psychology tutor" OR "anthropology tutor")',
-    '"looking for" ("Sharia teacher" OR "Islamic law tutor" OR "law tutor")',
-    '"looking to hire" ("freelance writer" OR "copywriter" OR "virtual assistant")',
+  const queries = [
+    "looking for arabic tutor",
+    "need a math tutor",
+    "looking for physics tutor",
+    "looking for freelance writer",
+    "anyone recommend online tutor",
+    "need a virtual assistant",
   ];
 
-  for (const q of bskyQueries.slice(0, 5)) {
-    if (leads.length >= params.maxTarget) break;
+  for (let i = 0; i < queries.length; i += 3) {
+    if (leads.length >= maxTarget) break;
+    const batch = queries.slice(i, i + 3);
 
-    try {
-      const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts");
-      url.searchParams.set("q", q);
-      url.searchParams.set("limit", "15");
+    await Promise.allSettled(
+      batch.map(async (q) => {
+        if (leads.length >= maxTarget) return;
+        queriesExecuted += 1;
 
-      const res = await fetch(url.toString(), {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(5500),
-      });
+        try {
+          const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts");
+          url.searchParams.set("q", q);
+          url.searchParams.set("limit", "15");
+          url.searchParams.set("sort", "latest");
 
-      if (!res.ok) {
-        params.warnings.push(`Bluesky search HTTP ${res.status} for query: ${q}`);
-        continue;
-      }
+          const res = await fetch(url.toString(), {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(5500),
+          });
 
-      const data = await res.json();
-      const posts = Array.isArray(data?.posts) ? data.posts : [];
-      for (const post of posts) {
-        if (leads.length >= params.maxTarget) break;
+          if (!res.ok) {
+            warnings.push(`Bluesky HTTP ${res.status} [${q}]`);
+            return;
+          }
 
-        const text = cleanHtmlText(String(post.record?.text || ""));
-        if (!text) continue;
+          const data = await res.json();
+          const posts = Array.isArray(data?.posts) ? data.posts : [];
+          rawHitsCount += posts.length;
 
-        const createdAt = post.record?.createdAt || nowIso;
-        if (!isWithin72Hours(createdAt)) continue;
+          for (const post of posts) {
+            if (leads.length >= maxTarget) break;
 
-        const handle = post.author?.handle || "user.bsky.social";
-        const rkey = (post.uri || "").split("/").pop() || "";
-        const postUrl = rkey
-          ? `https://bsky.app/profile/${handle}/post/${rkey}`
-          : `https://bsky.app/profile/${handle}`;
+            const createdAt = post?.record?.createdAt || post?.indexedAt || "";
+            if (!createdAt || !isWithin72Hours(createdAt)) continue;
 
-        if (seenUrls.has(postUrl.toLowerCase())) continue;
+            const rawText = cleanHtmlText(String(post?.record?.text || ""));
+            if (!rawText || STALE_RELATIVE_DATE_REGEX.test(rawText)) continue;
 
-        const candidate = await qualifyAndBuildDemandLead({
-          title: text.slice(0, 120),
-          description: text,
-          sourceUrl: postUrl,
-          contactUrl: postUrl,
-          contactEmail: extractDirectEmail(text),
-          contactName: post.author?.displayName || handle,
-          sourceName: "Bluesky",
-          platformName: "bluesky.app",
-          publishedIso: createdAt,
-          nowIso,
-          fallbackCountry: "Global / Remote",
-          targetCountry: params.targetCountry,
-          targetNiche: params.targetNiche,
-          skillHint: q,
-        });
+            const handle = String(post?.author?.handle || "bsky.user");
+            const rkey = String(post?.uri || "").split("/").pop() || "";
+            const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
+            if (!postUrl || seenUrls.has(postUrl.toLowerCase())) continue;
 
-        if (candidate) {
-          seenUrls.add(postUrl.toLowerCase());
-          leads.push(candidate);
+            const candidate = await qualifyAndBuildDemandLead({
+              title: rawText.slice(0, 120),
+              description: rawText,
+              sourceUrl: postUrl,
+              contactUrl: postUrl,
+              contactEmail: extractDirectEmail(rawText),
+              contactName: post?.author?.displayName || handle,
+              sourceName: "Bluesky",
+              platformName: "bsky.app",
+              publishedIso: new Date(createdAt).toISOString(),
+              nowIso,
+              fallbackCountry: "Global / Remote",
+              targetCountry: params.country || "ALL",
+              targetNiche,
+              skillHint: q,
+            });
+
+            if (candidate) {
+              seenUrls.add(postUrl.toLowerCase());
+              leads.push(candidate);
+            }
+          }
+        } catch (err) {
+          warnings.push(`Bluesky error [${q}]: ${err instanceof Error ? err.message : String(err)}`);
         }
-      }
-    } catch (err) {
-      params.warnings.push(
-        `Bluesky error [${q}]: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
+      })
+    );
   }
 
-  return leads;
-  }
+  return { leads, queriesExecuted, rawHitsCount };
+}
+
 export async function fetchMixedCountrySkillDemand(params) {
   const warnings = params.warnings || [];
   const targetCountry = (params.country || "ALL").trim();
@@ -840,78 +752,57 @@ export async function fetchMixedCountrySkillDemand(params) {
   const maxTarget = Math.min(Math.max(Number(params.limit) || MAX_DEMAND_LEADS, 1), MAX_DEMAND_LEADS);
   const maxQueries = Math.min(
     Math.max(Number(params.maxQueries) || MAX_DEMAND_QUERIES, 1),
-    24
+    MAX_DEMAND_QUERIES
   );
+  const nowIso = new Date().toISOString();
 
-  const countries = resolveCountries(targetCountry);
-  const skills = resolveSkills(targetNiche);
-  const isSpecificCountry =
-    targetCountry.toUpperCase() !== "ALL" && targetCountry.toUpperCase() !== "ANY";
-
-  const bskyDemand = await fetchBlueskyIndividualDemand({
-    targetCountry,
-    targetNiche,
-    skills,
-    maxTarget: Math.min(100, maxTarget),
+  const bskyResult = await fetchBlueskyIndividualDemand({
+    country: targetCountry,
+    niche: targetNiche,
+    limit: maxTarget,
     warnings,
   });
 
-  const leads = [...bskyDemand];
-  const seenUrls = new Set(leads.map((l) => l.source_url.toLowerCase()));
-  const nowIso = new Date().toISOString();
-  let queriesExecuted = 0;
-  let rawHitsCount = bskyDemand.length;
+  const leads = [...bskyResult.leads];
+  let queriesExecuted = bskyResult.queriesExecuted;
+  let rawHitsCount = bskyResult.rawHitsCount;
+  const seenUrls = new Set(leads.map((l) => String(l.source_url || "").toLowerCase()));
 
   if (!SEARLO_API_KEY) {
-    warnings.push("SEARLO_API_KEY missing; web search Demand skipped (Bluesky still ran).");
-    return { leads: leads.slice(0, maxTarget), queriesExecuted: 0, rawHitsCount };
+    warnings.push("SEARLO_API_KEY not set; ran Bluesky demand fetcher only.");
+    return { leads: leads.slice(0, maxTarget), queriesExecuted, rawHitsCount };
   }
 
-  const queryTasks = [];
+  const countries = resolveCountries(targetCountry);
+  const skills = shuffleArray(resolveSkills(targetNiche));
+  const isSpecificCountry =
+    Boolean(targetCountry) &&
+    !["ALL", "ANY", "GLOBAL"].includes(targetCountry.toUpperCase()) &&
+    countries.length === 1;
 
-  for (const cat of Object.keys(SKILL_QUERY_SETS)) {
-    const groupSkills = SKILL_QUERY_SETS[cat];
-    if (!groupSkills || groupSkills.length === 0) continue;
-    const pickedSkill = groupSkills[Math.floor(Math.random() * groupSkills.length)];
-    const phrasePool = pickBuyerPhrasesForSkill(pickedSkill);
-    const selectedPhrase = phrasePool[Math.floor(Math.random() * phrasePool.length)];
-    const countryObj = isSpecificCountry
-      ? countries[0] || SUPPORTED_COUNTRIES.US
-      : countries[Math.floor(Math.random() * countries.length)] || SUPPORTED_COUNTRIES.US;
-
-    queryTasks.push({
-      country: countryObj,
-      skill: pickedSkill,
-      phrase: selectedPhrase,
-      q: `"${selectedPhrase}" "${pickedSkill}"`,
-    });
+  const tasks = [];
+  for (let i = 0; i < Math.min(skills.length, maxQueries); i++) {
+    const skill = skills[i];
+    const c = countries[i % countries.length];
+    const phrase = pickBuyerPhrasesForSkill(skill)[i % 3];
+    const q = isSpecificCountry
+      ? `"${phrase}" "${skill}" ${c.queryTerm}`
+      : `"${phrase}" "${skill}"`;
+    tasks.push({ q, country: c, skill, phrase });
   }
 
-  const localPhrases = ["need a home tutor", "looking for a private teacher", "need tutor in"];
-  for (const c of shuffleArray(countries).slice(0, 4)) {
-    const skill = skills[Math.floor(Math.random() * skills.length)] || "Arabic teacher";
-    const phrase = localPhrases[Math.floor(Math.random() * localPhrases.length)];
-    queryTasks.push({
-      country: c,
-      skill,
-      phrase,
-      q: `"${phrase}" ${skill} ${c.queryTerm}`,
-    });
-  }
-
-  for (const rq of shuffleArray(REDDIT_DEMAND_QUERIES).slice(0, 4)) {
-    queryTasks.push({
-      country: countries[0] || SUPPORTED_COUNTRIES.US,
-      skill: "tutoring",
-      phrase: rq,
+  for (const rq of REDDIT_DEMAND_QUERIES.slice(0, 2)) {
+    tasks.push({
       q: rq,
+      country: countries[0] || SUPPORTED_COUNTRIES.US,
+      skill: "Demand",
+      phrase: "reddit",
     });
   }
 
-  const selectedTasks = queryTasks.slice(0, maxQueries);
-    for (let i = 0; i < selectedTasks.length; i += 4) {
+  for (let i = 0; i < tasks.length; i += 4) {
     if (leads.length >= maxTarget) break;
-    const batch = selectedTasks.slice(i, i + 4);
+    const batch = tasks.slice(i, i + 4);
 
     await Promise.allSettled(
       batch.map(async (task) => {
@@ -924,7 +815,7 @@ export async function fetchMixedCountrySkillDemand(params) {
           searchUrl.searchParams.set("gl", task.country.gl);
           searchUrl.searchParams.set("hl", "en");
           searchUrl.searchParams.set("limit", "10");
-          searchUrl.searchParams.set("dateRestrict", "d7");
+          searchUrl.searchParams.set("dateRestrict", "d3");
 
           const res = await fetch(searchUrl.toString(), {
             method: "GET",
@@ -938,18 +829,13 @@ export async function fetchMixedCountrySkillDemand(params) {
 
           const rawText = await res.text().catch(() => "");
           if (!res.ok) {
-            warnings.push(
-              `Searlo HTTP ${res.status} [${task.country.label} / ${task.skill}]: ${rawText.slice(0, 120)}`
-            );
+            warnings.push(`Searlo HTTP ${res.status} [${task.skill}]: ${rawText.slice(0, 120)}`);
             return;
           }
 
           let data = {};
           try {
-            const parsed = JSON.parse(rawText);
-            if (parsed && typeof parsed === "object") {
-              data = parsed;
-            }
+            data = JSON.parse(rawText) || {};
           } catch {
             warnings.push(`Searlo invalid JSON [${task.skill}]: ${rawText.slice(0, 120)}`);
             return;
@@ -974,6 +860,7 @@ export async function fetchMixedCountrySkillDemand(params) {
               !isOpenableHttpsUrl(link) ||
               isFacebookUrl(link) ||
               /tiktok\.com/i.test(link) ||
+              isBlockedDomainUrl(link) ||
               seenUrls.has(link.toLowerCase())
             ) {
               continue;
@@ -984,20 +871,24 @@ export async function fetchMixedCountrySkillDemand(params) {
               String(item.snippet || item.description || item.content || title)
             ).slice(0, 600);
 
+            if (STALE_RELATIVE_DATE_REGEX.test(`${title} ${desc}`)) continue;
+
             const publishedRaw =
               item.date || item.published_at || item.publishedAt || item.created_at || "";
-            let publishedIso = nowIso;
-            if (publishedRaw) {
-              const parsedDate = new Date(String(publishedRaw));
-              if (!Number.isNaN(parsedDate.getTime())) {
-                publishedIso = parsedDate.toISOString();
-              }
-            }
+            if (!publishedRaw) continue;
 
+            const parsedDate = new Date(String(publishedRaw));
+            if (Number.isNaN(parsedDate.getTime())) continue;
+
+            const publishedIso = parsedDate.toISOString();
             if (!isWithin72Hours(publishedIso)) continue;
 
-            const externalContactUrl = extractExternalContactLink(`${title} ${desc}`, link);
-            if (isFacebookUrl(externalContactUrl) || /tiktok\.com/i.test(externalContactUrl)) {
+            const contactUrl = extractExternalContactLink(`${title} ${desc}`, link);
+            if (
+              isFacebookUrl(contactUrl) ||
+              /tiktok\.com/i.test(contactUrl) ||
+              isBlockedDomainUrl(contactUrl)
+            ) {
               continue;
             }
 
@@ -1012,7 +903,7 @@ export async function fetchMixedCountrySkillDemand(params) {
               title,
               description: desc,
               sourceUrl: link,
-              contactUrl: externalContactUrl || link,
+              contactUrl: contactUrl || link,
               contactEmail: extractDirectEmail(`${title} ${desc}`),
               contactName: hostname,
               sourceName: `Searlo (${hostname})`,
@@ -1032,9 +923,7 @@ export async function fetchMixedCountrySkillDemand(params) {
           }
         } catch (err) {
           warnings.push(
-            `Searlo query failed [${task.country.label} / ${task.skill}]: ${
-              err instanceof Error ? err.message : String(err)
-            }`
+            `Searlo failed [${task.skill}]: ${err instanceof Error ? err.message : String(err)}`
           );
         }
       })
@@ -1042,7 +931,7 @@ export async function fetchMixedCountrySkillDemand(params) {
   }
 
   return { leads: shuffleArray(leads).slice(0, maxTarget), queriesExecuted, rawHitsCount };
-                    }
+    }
 export async function fetchSupplyLeads(params) {
   const warnings = params.warnings || [];
   const targetNiche = (params.niche || "ALL").trim();
@@ -1188,7 +1077,8 @@ export async function fetchSaasLeads(params) {
   }
 
   return leads.slice(0, maxTarget);
-          }
+}
+
 export async function syncLeadsToSupabase(leads, warnings) {
   if (!leads.length) return { upsertedCount: 0 };
 
@@ -1302,4 +1192,4 @@ export default async function handler(req, res) {
       warnings,
     });
   }
-}
+      }
