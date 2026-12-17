@@ -158,6 +158,9 @@ export const PURE_ENGINEERING_NOISE_REGEX =
 
 export const NICHE_OR_CREATOR_RELEVANCE_REGEX =
   /\b(tutor|tutoring|teacher|teaching|coach|coaching|mentor|mentoring|course|courses|lesson|lessons|classroom|student|students|school|education|edtech|learning|study|arabic|quran|islamic|sharia|physics|chemistry|biology|math|calculus|history|geography|psychology|anthropology|economics|freelance|freelancer|writer|writing|copywriting|editor|designer|design|video\s+editor|virtual\s+assistant|client|clients|booking|scheduling|invoicing|curriculum|flashcards|quiz)\b/i;
+
+export const SUPPLY_TARGET_ROLE_REGEX =
+  /\b(tutor|tutoring|teacher|teaching|instructor|adjunct|faculty|educator|coach|coaching|mentor|mentoring|arabic|quran|islamic|sharia|physics|chemistry|biology|math|mathematics|calculus|statistics|history|geography|psychology|anthropology|economics|freelance\s+writer|content\s+writer|copywriter|copywriting|editor|video\s+editor|graphic\s+designer|visual\s+designer|brand\s+designer|virtual\s+assistant|executive\s+assistant|admin\s+assistant)\b/i;
 let cachedSupabaseClient: SupabaseClient | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {
@@ -318,6 +321,22 @@ export function isWithin72Hours(isoDateStr?: string | null): boolean {
   return true;
 }
 
+export function hasOldSnippetDate(text?: string | null): boolean {
+  if (!text) return false;
+  if (STALE_RELATIVE_DATE_REGEX.test(text)) return true;
+  const dateMatches = text.match(
+    /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b/gi
+  );
+  if (!dateMatches) return false;
+  for (const m of dateMatches) {
+    const parsed = new Date(m);
+    if (!Number.isNaN(parsed.getTime()) && !isWithin72Hours(parsed.toISOString())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function shuffleArray<T>(items: T[]): T[] {
   const arr = Array.isArray(items) ? [...items] : [];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -325,7 +344,7 @@ export function shuffleArray<T>(items: T[]): T[] {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
-    }
+}
 export interface SkillDetails {
   primarySkill: string;
   category: string;
@@ -543,7 +562,7 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
   const combinedText = `${params.title} ${params.description} ${params.skillHint || ""}`.trim();
   const bodyText = `${params.title} ${params.description}`.trim();
   if (!bodyText || bodyText.length < 18) return null;
-  if (!isWithin72Hours(params.publishedIso) || STALE_RELATIVE_DATE_REGEX.test(bodyText)) return null;
+  if (!isWithin72Hours(params.publishedIso) || hasOldSnippetDate(bodyText)) return null;
   if (
     isGoogleGotoRedirect(params.sourceUrl) ||
     isGoogleGotoRedirect(params.contactUrl) ||
@@ -597,7 +616,7 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
     published_at: params.publishedIso,
     created_at: params.nowIso,
   };
-    }
+     }
 export interface DemandFetchParams {
   country?: string;
   niche?: string;
@@ -612,9 +631,6 @@ export interface SupplyFetchParams {
   limit?: number;
   warnings?: string[];
 }
-
-const STRICT_SUPPLY_NICHE_REGEX =
-  /\b(tutor|tutoring|teacher|teaching|instructor|educator|coach|coaching|mentor|academic|arabic|quran|islamic|sharia|physics|chemistry|biology|math|mathematics|calculus|statistics|history|geography|psychology|anthropology|economics|writer|writing|copywriter|copywriting|content\s+creator|editor|editing|video\s+editor|designer|design|graphic\s+design|ui\/ux|virtual\s+assistant|executive\s+assistant|customer\s+support|customer\s+service|admin|administrative)\b/i;
 
 export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {}): Promise<{
   leads: LeadRecord[];
@@ -700,7 +716,7 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
     searchUrl.searchParams.set("hl", "en");
     searchUrl.searchParams.set("limit", String(perQueryLimit));
     if (includeDateFilter) {
-      searchUrl.searchParams.set("dateRestrict", "d3");
+      searchUrl.searchParams.set("dateRestrict", "d7");
     }
 
     const res = await fetch(searchUrl.toString(), {
@@ -770,7 +786,7 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
             }
             const title = cleanHtmlText(String(item.title || item.name || ""));
             const desc = cleanHtmlText(String(item.snippet || item.description || title)).slice(0, 600);
-            if (STALE_RELATIVE_DATE_REGEX.test(`${title} ${desc}`)) continue;
+            if (hasOldSnippetDate(`${title} ${desc}`)) continue;
 
             const parsedIso = parseFlexibleDate(item.date || item.published_at || item.created_at);
             const publishedIso = parsedIso || nowIso;
@@ -830,14 +846,20 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
   ) => {
     if (leads.length >= maxTarget || !title || !applyUrl || !isOpenableHttpsUrl(applyUrl)) return;
     if (seenUrls.has(applyUrl.toLowerCase())) return;
-    const combined = `${title} ${company} ${desc}`;
-    const lower = combined.toLowerCase();
-    if (PURE_ENGINEERING_NOISE_REGEX.test(lower)) return;
-    if (!STRICT_SUPPLY_NICHE_REGEX.test(lower)) return;
-    if (!matchesNicheFilter(combined, targetNiche)) return;
+    const titleAndCompany = `${title} ${company}`.trim();
+    const combined = `${title} ${company} ${desc}`.trim();
+    const lowerCombined = combined.toLowerCase();
+    const lowerTitleCompany = titleAndCompany.toLowerCase();
+
+    if (PURE_ENGINEERING_NOISE_REGEX.test(lowerCombined)) return;
+    if (EXCLUDED_SOUTH_ASIA_REGEX.test(`${location} ${titleAndCompany}`)) return;
+    if (!SUPPLY_TARGET_ROLE_REGEX.test(lowerTitleCompany)) return;
+    if (!matchesNicheFilter(titleAndCompany, targetNiche)) return;
+
     const country = inferCountryFromText(`${location} ${desc}`, "Global / Remote");
     if (!matchesCountryFilter(country, targetCountry)) return;
-    const skillInfo = inferSkillDetails(combined);
+
+    const skillInfo = inferSkillDetails(titleAndCompany);
     const normalizedPublishedAt = parseFlexibleDate(publishedAt) || nowIso;
     seenUrls.add(applyUrl.toLowerCase());
     leads.push({
@@ -868,7 +890,7 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
   await Promise.allSettled([
     (async () => {
       try {
-        const res = await fetch("https://himalayas.app/jobs/api?limit=20", { signal: AbortSignal.timeout(6000) });
+        const res = await fetch("https://himalayas.app/jobs/api?limit=30", { signal: AbortSignal.timeout(6000) });
         if (!res.ok) return warnings.push(`Himalayas HTTP ${res.status}`);
         const rawText = await res.text().catch(() => "");
         const data = (JSON.parse(rawText || "{}") as { jobs?: Record<string, unknown>[] }) || {};
@@ -890,7 +912,7 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
     })(),
     (async () => {
       try {
-        const res = await fetch("https://jobicy.com/api/v2/remote-jobs?count=20", { signal: AbortSignal.timeout(6000) });
+        const res = await fetch("https://jobicy.com/api/v2/remote-jobs?count=30", { signal: AbortSignal.timeout(6000) });
         if (!res.ok) return warnings.push(`Jobicy HTTP ${res.status}`);
         const rawText = await res.text().catch(() => "");
         const data = (JSON.parse(rawText || "{}") as { jobs?: Record<string, unknown>[] }) || {};
@@ -912,7 +934,7 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
     })(),
     (async () => {
       try {
-        const res = await fetch("https://remotive.com/api/remote-jobs?limit=25", { signal: AbortSignal.timeout(6000) });
+        const res = await fetch("https://remotive.com/api/remote-jobs?limit=35", { signal: AbortSignal.timeout(6000) });
         if (!res.ok) return warnings.push(`Remotive HTTP ${res.status}`);
         const rawText = await res.text().catch(() => "");
         const data = (JSON.parse(rawText || "{}") as { jobs?: Record<string, unknown>[] }) || {};
@@ -982,7 +1004,7 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
   ]);
 
   return shuffleArray(leads).slice(0, maxTarget);
-}
+  }
 export interface SaasFetchParams {
   niche?: string;
   limit?: number;
@@ -1112,6 +1134,7 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
             const author = (post?.author as Record<string, unknown> | undefined) || {};
             const rawTextBody = cleanHtmlText(String(record.text || ""));
             if (!rawTextBody || rawTextBody.length < 20) continue;
+            if (EXCLUDED_SOUTH_ASIA_REGEX.test(rawTextBody)) continue;
             if (!matchesNicheAndAudienceFilter(rawTextBody, targetNiche)) continue;
 
             const handle = String(author.handle || "bsky.user");
@@ -1279,4 +1302,4 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       warnings,
     });
   }
-  }
+            }
