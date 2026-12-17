@@ -966,7 +966,12 @@ export interface VercelResponseLike {
 let cachedBskySession: { accessJwt: string; expiresAt: number } | null = null;
 
 async function getBlueskySessionToken(warnings: string[]): Promise<string | null> {
-  if (!BSKY_IDENTIFIER || !BSKY_APP_PASSWORD) return null;
+  if (!BSKY_IDENTIFIER || !BSKY_APP_PASSWORD) {
+    warnings.push(
+      "BSKY_IDENTIFIER or BSKY_APP_PASSWORD missing; Bluesky search requires auth to avoid 403."
+    );
+    return null;
+  }
   if (cachedBskySession && Date.now() < cachedBskySession.expiresAt) {
     return cachedBskySession.accessJwt;
   }
@@ -986,7 +991,10 @@ async function getBlueskySessionToken(warnings: string[]): Promise<string | null
       return null;
     }
     const parsed = JSON.parse(rawText || "{}") as { accessJwt?: string };
-    if (!parsed.accessJwt) return null;
+    if (!parsed.accessJwt) {
+      warnings.push("Bluesky createSession returned no accessJwt.");
+      return null;
+    }
     cachedBskySession = {
       accessJwt: parsed.accessJwt,
       expiresAt: Date.now() + 10 * 60 * 1000,
@@ -1013,16 +1021,20 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
     "teacher",
     "coach",
     "freelancer",
-    "language learning",
-    "course platform",
+    "online tutor",
+    "language coach",
   ];
 
   const token = await getBlueskySessionToken(warnings);
-  const endpointHost = token ? "https://api.bsky.app" : "https://public.api.bsky.app";
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (!token) {
+    return leads;
   }
+
+  const endpointHost = "https://api.bsky.app";
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    Authorization: `Bearer ${token}`,
+  };
 
   for (let i = 0; i < bskyQueries.length; i += 3) {
     if (leads.length >= maxTarget) break;
@@ -1042,7 +1054,7 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
           });
           const rawText = await res.text().catch(() => "");
           if (!res.ok) {
-            warnings.push(`Bluesky SaaS HTTP ${res.status} [${q}]`);
+            warnings.push(`Bluesky SaaS HTTP ${res.status} [${q}]: ${rawText.slice(0, 100)}`);
             return;
           }
 
@@ -1228,4 +1240,4 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       warnings,
     });
   }
-}
+        }
