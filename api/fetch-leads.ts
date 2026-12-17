@@ -586,7 +586,7 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
     published_at: params.publishedIso,
     created_at: params.nowIso,
   };
-      }
+    }
 export interface DemandFetchParams {
   country?: string;
   niche?: string;
@@ -1228,4 +1228,4 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       warnings,
     });
   }
-  }
+}
