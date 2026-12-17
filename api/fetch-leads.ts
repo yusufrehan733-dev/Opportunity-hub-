@@ -84,7 +84,6 @@ export const REDDIT_DEMAND_QUERIES = [
   'site:reddit.com "looking for" ("freelance writer" OR "copywriter" OR "virtual assistant")',
   'site:reddit.com "anyone recommend" ("online tutor" OR "private tutor" OR "language tutor")',
 ];
-
 export const BLOCKED_DOMAINS_OR_HOSTS = new Set([
   "facebook.com",
   "m.facebook.com",
@@ -146,7 +145,6 @@ export const NICHE_OR_CREATOR_RELEVANCE_REGEX =
 
 export const TEACHING_SUPPLY_REGEX =
   /\b(tutor|teacher|instructor|lecturer|educator|coach|mentor|teaching\s+assistant|curriculum|online\s+tutor|arabic\s+teacher|quran\s+teacher|math\s+tutor|science\s+tutor|history\s+tutor|language\s+teacher|freelance\s+writer|copywriter|virtual\s+assistant|video\s+editor|graphic\s+designer)\b/i;
-
 let cachedSupabaseClient = null;
 
 export function getSupabaseClient() {
@@ -195,32 +193,35 @@ export function isOpenableHttpsUrl(rawUrl) {
   }
 }
 
+export function safeHostname(rawUrl, fallback = "web") {
+  if (!rawUrl) return fallback;
+  try {
+    return new URL(String(rawUrl).trim()).hostname.replace(/^www\./i, "").toLowerCase() || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function isFacebookUrl(rawUrl) {
   if (!rawUrl) return false;
-  try {
-    const host = new URL(rawUrl).hostname.replace(/^www\./i, "").toLowerCase();
-    return (
-      host === "facebook.com" ||
-      host.endsWith(".facebook.com") ||
-      host === "fb.com" ||
-      host.endsWith(".fb.com")
-    );
-  } catch {
-    return /facebook\.com|fb\.com/i.test(String(rawUrl));
-  }
+  const host = safeHostname(rawUrl, "");
+  return (
+    host === "facebook.com" ||
+    host.endsWith(".facebook.com") ||
+    host === "fb.com" ||
+    host.endsWith(".fb.com") ||
+    /facebook\.com|fb\.com/i.test(String(rawUrl))
+  );
 }
 
 export function isBlockedDomainUrl(rawUrl) {
   if (!rawUrl) return false;
-  try {
-    const host = new URL(rawUrl).hostname.replace(/^www\./i, "").toLowerCase();
-    for (const blocked of BLOCKED_DOMAINS_OR_HOSTS) {
-      if (host === blocked || host.endsWith(`.${blocked}`)) {
-        return true;
-      }
+  const host = safeHostname(rawUrl, "");
+  if (!host) return false;
+  for (const blocked of BLOCKED_DOMAINS_OR_HOSTS) {
+    if (host === blocked || host.endsWith(`.${blocked}`)) {
+      return true;
     }
-  } catch {
-    return false;
   }
   return false;
 }
@@ -228,14 +229,14 @@ export function isBlockedDomainUrl(rawUrl) {
 export function unwrapDestinationUrl(rawUrl) {
   if (!rawUrl) return "";
   try {
-    const parsed = new URL(rawUrl);
+    const parsed = new URL(String(rawUrl).trim());
     const wrapped = parsed.searchParams.get("url") || parsed.searchParams.get("u") || "";
     if (wrapped && isOpenableHttpsUrl(wrapped)) {
       return wrapped;
     }
     return parsed.toString();
   } catch {
-    return rawUrl;
+    return String(rawUrl).trim();
   }
 }
 
@@ -258,10 +259,8 @@ export function isWithin72Hours(isoDateStr) {
   if (!isoDateStr) return false;
   const parsed = new Date(isoDateStr);
   if (Number.isNaN(parsed.getTime())) return false;
-
   const ageHours = (Date.now() - parsed.getTime()) / (1000 * 60 * 60);
   if (ageHours < -24 || ageHours > MAX_DEMAND_AGE_HOURS) return false;
-
   return true;
 }
 
@@ -272,7 +271,7 @@ export function shuffleArray(items) {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
-    }
+}
 export function resolveCountries(rawCountry) {
   const cleaned = String(rawCountry || "ALL").trim().toUpperCase();
   if (!cleaned || cleaned === "ALL" || cleaned === "ANY" || cleaned === "GLOBAL") {
@@ -420,10 +419,24 @@ export async function qualifyAndBuildDemandLead(params) {
   const bodyText = `${params.title} ${params.description}`.trim();
   if (!bodyText || bodyText.length < 18) return null;
   if (!isWithin72Hours(params.publishedIso) || STALE_RELATIVE_DATE_REGEX.test(bodyText)) return null;
-  if (isFacebookUrl(params.sourceUrl) || isFacebookUrl(params.contactUrl) || /tiktok\.com/i.test(params.sourceUrl) || /tiktok\.com/i.test(params.contactUrl) || isBlockedDomainUrl(params.sourceUrl) || isBlockedDomainUrl(params.contactUrl)) {
+  if (
+    isFacebookUrl(params.sourceUrl) ||
+    isFacebookUrl(params.contactUrl) ||
+    /tiktok\.com/i.test(params.sourceUrl) ||
+    /tiktok\.com/i.test(params.contactUrl) ||
+    isBlockedDomainUrl(params.sourceUrl) ||
+    isBlockedDomainUrl(params.contactUrl)
+  ) {
     return null;
   }
-  if (EXCLUDED_SOUTH_ASIA_REGEX.test(bodyText) || CLASSIFIED_AGENCY_SPAM_REGEX.test(bodyText) || SELLER_PROMO_REGEX.test(bodyText) || ACADEMY_SCHOOL_REGEX.test(bodyText) || JOB_POST_REGEX.test(bodyText) || UNPAID_LOW_VALUE_REGEX.test(bodyText)) {
+  if (
+    EXCLUDED_SOUTH_ASIA_REGEX.test(bodyText) ||
+    CLASSIFIED_AGENCY_SPAM_REGEX.test(bodyText) ||
+    SELLER_PROMO_REGEX.test(bodyText) ||
+    ACADEMY_SCHOOL_REGEX.test(bodyText) ||
+    JOB_POST_REGEX.test(bodyText) ||
+    UNPAID_LOW_VALUE_REGEX.test(bodyText)
+  ) {
     return null;
   }
   if (params.targetNiche && !matchesNicheFilter(combinedText, params.targetNiche)) return null;
@@ -433,7 +446,10 @@ export async function qualifyAndBuildDemandLead(params) {
   if (params.targetCountry && !matchesCountryFilter(detectedCountry, params.targetCountry)) return null;
 
   const skillInfo = inferSkillDetails(combinedText);
-  const cleanTitle = params.title && params.title.length >= 8 ? params.title.slice(0, 140) : `${skillInfo.primarySkill} — ${bodyText.slice(0, 95)}`;
+  const cleanTitle =
+    params.title && params.title.length >= 8
+      ? params.title.slice(0, 140)
+      : `${skillInfo.primarySkill} — ${bodyText.slice(0, 95)}`;
 
   return {
     id: generateUuid(),
@@ -458,7 +474,7 @@ export async function qualifyAndBuildDemandLead(params) {
     published_at: params.publishedIso,
     created_at: params.nowIso,
   };
-        }
+}
 export async function fetchMixedCountrySkillDemand(params) {
   const warnings = params.warnings || [];
   const targetCountry = (params.country || "ALL").trim();
@@ -598,13 +614,7 @@ export async function fetchMixedCountrySkillDemand(params) {
               continue;
             }
 
-            let hostname = "web";
-            try {
-              hostname = new URL(link).hostname.replace(/^www\./i, "");
-            } catch {
-              hostname = "web";
-            }
-
+            const hostname = safeHostname(link, "web");
             const candidate = await qualifyAndBuildDemandLead({
               title,
               description: desc,
@@ -647,20 +657,16 @@ export async function fetchSupplyLeads(params) {
   const nowIso = new Date().toISOString();
   const leads = [];
   const seenUrls = new Set();
-
   const countries = resolveCountries(targetCountry);
   const skills = shuffleArray(resolveSkills(targetNiche));
 
   if (SEARLO_API_KEY) {
     const teachingTasks = [
-      ...skills.slice(0, 4).map((skill, idx) => {
-        const c = countries[idx % countries.length];
-        return {
-          q: `"hiring" "${skill}" OR "seeking" "${skill}" OR "part time" "${skill}"`,
-          country: c,
-          skill,
-        };
-      }),
+      ...skills.slice(0, 4).map((skill, idx) => ({
+        q: `"hiring" "${skill}" OR "seeking" "${skill}" OR "part time" "${skill}"`,
+        country: countries[idx % countries.length],
+        skill,
+      })),
       {
         q: `"hiring" ("online tutor" OR "arabic teacher" OR "math tutor" OR "science tutor")`,
         country: countries[0] || SUPPORTED_COUNTRIES.US,
@@ -670,10 +676,8 @@ export async function fetchSupplyLeads(params) {
 
     for (let i = 0; i < teachingTasks.length; i += 3) {
       if (leads.length >= maxTarget) break;
-      const batch = teachingTasks.slice(i, i + 3);
-
       await Promise.allSettled(
-        batch.map(async (task) => {
+        teachingTasks.slice(i, i + 3).map(async (task) => {
           if (leads.length >= maxTarget) return;
           try {
             const searchUrl = new URL(SEARLO_SEARCH_URL);
@@ -691,7 +695,6 @@ export async function fetchSupplyLeads(params) {
               },
               signal: AbortSignal.timeout(6500),
             });
-
             if (!res.ok) return;
             const data = await res.json().catch(() => ({}));
             const rawItems = Array.isArray(data?.organic)
@@ -713,21 +716,21 @@ export async function fetchSupplyLeads(params) {
               ) {
                 continue;
               }
-
               const title = cleanHtmlText(String(item.title || item.name || ""));
               const desc = cleanHtmlText(
                 String(item.snippet || item.description || item.content || title)
               ).slice(0, 500);
               const combined = `${title} ${desc}`;
-
-              if (STALE_RELATIVE_DATE_REGEX.test(combined)) continue;
-              if (CLASSIFIED_AGENCY_SPAM_REGEX.test(combined)) continue;
-              if (!TEACHING_SUPPLY_REGEX.test(combined)) continue;
-              if (!matchesNicheFilter(combined, targetNiche)) continue;
-
+              if (
+                STALE_RELATIVE_DATE_REGEX.test(combined) ||
+                CLASSIFIED_AGENCY_SPAM_REGEX.test(combined) ||
+                !TEACHING_SUPPLY_REGEX.test(combined) ||
+                !matchesNicheFilter(combined, targetNiche)
+              ) {
+                continue;
+              }
               const country = inferCountryFromText(combined, task.country.label);
               if (!matchesCountryFilter(country, targetCountry)) continue;
-
               const skillInfo = inferSkillDetails(`${combined} ${task.skill}`);
               seenUrls.add(link.toLowerCase());
               leads.push({
@@ -738,7 +741,7 @@ export async function fetchSupplyLeads(params) {
                 country,
                 location: country,
                 source: "Teaching & Role Search",
-                platform: new URL(link).hostname.replace(/^www\./i, ""),
+                platform: safeHostname(link, "web"),
                 source_url: link,
                 contact_url: link,
                 contact_email: extractDirectEmail(desc),
@@ -767,40 +770,31 @@ export async function fetchSupplyLeads(params) {
   try {
     const res = await fetch("https://remoteok.com/api", {
       method: "GET",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "OpportunityHubCollector/1.0",
-      },
+      headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
       signal: AbortSignal.timeout(6500),
     });
-
     if (res.ok) {
       const json = await res.json();
       const items = Array.isArray(json) ? json.slice(1) : [];
-
       for (const item of items) {
         if (leads.length >= maxTarget) break;
-
         const title = cleanHtmlText(String(item.position || item.title || ""));
         const company = cleanHtmlText(String(item.company || "Remote Team"));
-        const desc = cleanHtmlText(
-          String(item.description || `${title} at ${company}`)
-        ).slice(0, 500);
+        const desc = cleanHtmlText(String(item.description || `${title} at ${company}`)).slice(0, 500);
         const applyUrl = String(item.apply_url || item.url || "");
-
         if (!title || !applyUrl || !isOpenableHttpsUrl(applyUrl)) continue;
         if (seenUrls.has(applyUrl.toLowerCase())) continue;
-
         const combined = `${title} ${company} ${desc}`;
-        if (PURE_ENGINEERING_NOISE_REGEX.test(combined.toLowerCase())) continue;
-        if (!matchesNicheFilter(combined, targetNiche)) continue;
-
+        if (
+          PURE_ENGINEERING_NOISE_REGEX.test(combined.toLowerCase()) ||
+          !matchesNicheFilter(combined, targetNiche)
+        ) {
+          continue;
+        }
         const skillInfo = inferSkillDetails(combined);
         const location = cleanHtmlText(String(item.location || "Remote")) || "Remote";
         const country = inferCountryFromText(`${location} ${desc}`, "Global / Remote");
-
         if (!matchesCountryFilter(country, targetCountry)) continue;
-
         seenUrls.add(applyUrl.toLowerCase());
         leads.push({
           id: generateUuid(),
@@ -830,9 +824,7 @@ export async function fetchSupplyLeads(params) {
       warnings.push(`RemoteOK HTTP ${res.status}`);
     }
   } catch (err) {
-    warnings.push(
-      `RemoteOK fetch failed: ${err instanceof Error ? err.message : String(err)}`
-    );
+    warnings.push(`RemoteOK fetch failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   return leads.slice(0, maxTarget);
@@ -856,10 +848,8 @@ export async function fetchSaasLeads(params) {
 
   for (let i = 0; i < bskyQueries.length; i += 3) {
     if (leads.length >= maxTarget) break;
-    const batch = bskyQueries.slice(i, i + 3);
-
     await Promise.allSettled(
-      batch.map(async (q) => {
+      bskyQueries.slice(i, i + 3).map(async (q) => {
         if (leads.length >= maxTarget) break;
         try {
           const url = new URL("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts");
@@ -872,7 +862,6 @@ export async function fetchSaasLeads(params) {
             headers: { Accept: "application/json" },
             signal: AbortSignal.timeout(5500),
           });
-
           if (!res.ok) {
             warnings.push(`Bluesky SaaS HTTP ${res.status} [${q}]`);
             return;
@@ -885,7 +874,6 @@ export async function fetchSaasLeads(params) {
             if (leads.length >= maxTarget) break;
             const rawText = cleanHtmlText(String(post?.record?.text || ""));
             if (!rawText || rawText.length < 20) continue;
-
             if (!matchesNicheAndAudienceFilter(rawText, targetNiche)) continue;
 
             const handle = String(post?.author?.handle || "bsky.user");
@@ -934,28 +922,22 @@ export async function fetchSaasLeads(params) {
 
 export async function syncLeadsToSupabase(leads, warnings) {
   if (!leads.length) return { upsertedCount: 0 };
-
   const supabase = getSupabaseClient();
   if (!supabase) {
     warnings.push("Supabase env vars missing; returned leads without DB upsert.");
     return { upsertedCount: 0 };
   }
-
   try {
     const { error } = await supabase
       .from("leads")
       .upsert(leads, { onConflict: "source_url", ignoreDuplicates: false });
-
     if (error) {
       warnings.push(`Supabase upsert warning: ${error.message}`);
       return { upsertedCount: 0 };
     }
-
     return { upsertedCount: leads.length };
   } catch (err) {
-    warnings.push(
-      `Supabase sync failed: ${err instanceof Error ? err.message : String(err)}`
-    );
+    warnings.push(`Supabase sync failed: ${err instanceof Error ? err.message : String(err)}`);
     return { upsertedCount: 0 };
   }
 }
@@ -1045,4 +1027,4 @@ export default async function handler(req, res) {
       warnings,
     });
   }
-    }
+            }
