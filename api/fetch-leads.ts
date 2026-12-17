@@ -64,6 +64,9 @@ export const SKILL_QUERY_SETS: Record<string, string[]> = {
     "Arabic teacher",
     "Arabic tutor",
     "Quran tutor",
+    "Quran teacher",
+    "English tutor",
+    "English teacher",
     "Sharia teacher",
     "Islamic studies tutor",
   ],
@@ -72,6 +75,7 @@ export const SKILL_QUERY_SETS: Record<string, string[]> = {
     "chemistry tutor",
     "biology tutor",
     "math tutor",
+    "maths tutor",
     "calculus tutor",
   ],
   "Humanities & Social Sciences": [
@@ -91,18 +95,18 @@ export const SKILL_QUERY_SETS: Record<string, string[]> = {
 };
 
 export const REDDIT_DEMAND_QUERIES: string[] = [
-  'site:reddit.com ("looking for a tutor" OR "need a tutor" OR "looking for a teacher" OR "need a teacher") ("Arabic" OR "Quran" OR "math" OR "physics" OR "chemistry")',
-  'site:reddit.com ("looking for" OR "need a") ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor")',
-  'site:reddit.com "anyone recommend" ("online tutor" OR "private tutor" OR "Arabic tutor" OR "math tutor")',
+  'site:reddit.com ("looking for" OR "need" OR "seeking" OR "anyone recommend") ("Arabic tutor" OR "Arabic teacher" OR "Quran tutor" OR "English tutor" OR "maths tutor" OR "math tutor")',
+  'site:reddit.com ("looking for" OR "need" OR "seeking" OR "anyone recommend") ("physics tutor" OR "chemistry tutor" OR "biology tutor" OR "history tutor" OR "psychology tutor" OR "economics tutor")',
+  'site:reddit.com ("looking for" OR "need a") ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor" OR "graphic designer")',
 ];
 
 export const QUORA_DEMAND_QUERIES: string[] = [
-  'site:quora.com ("looking for a tutor" OR "need a tutor") ("Arabic" OR "Quran" OR "math" OR "physics")',
-  'site:quora.com ("looking for" OR "need a") ("freelance writer" OR "copywriter" OR "virtual assistant")',
+  'site:quora.com ("looking for" OR "need" OR "recommend") ("Arabic tutor" OR "Quran tutor" OR "English tutor" OR "maths tutor" OR "math tutor" OR "physics tutor")',
+  'site:quora.com ("looking for" OR "need a") ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor" OR "graphic designer")',
 ];
 
 export const FACEBOOK_DEMAND_QUERIES: string[] = [
-  'site:facebook.com ("looking for a tutor" OR "need a tutor") ("Arabic" OR "Quran" OR "math" OR "physics" OR "chemistry") -Pakistan -India -Bangladesh',
+  'site:facebook.com ("looking for" OR "need" OR "seeking") ("Arabic tutor" OR "Quran tutor" OR "English tutor" OR "maths tutor" OR "math tutor" OR "physics tutor" OR "chemistry tutor") -Pakistan -India -Bangladesh',
   'site:facebook.com "looking for" ("freelance writer" OR "copywriter" OR "virtual assistant" OR "video editor" OR "graphic designer") -Pakistan -India -Bangladesh',
 ];
 export const BLOCKED_DOMAINS_OR_HOSTS = new Set<string>([
@@ -136,13 +140,13 @@ export const EXCLUDED_SOUTH_ASIA_REGEX =
   /\b(pakistan|pakistani|india|indian|bangladesh|bangladeshi|sri\s+lanka|sri\s+lankan|nepal|nepali|lahore|karachi|islamabad|rawalpindi|faisalabad|multan|peshawar|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|kolkata|pune|dhaka|chittagong|pkr|inr|bdt|rupees?|taka)\b/i;
 
 export const CLASSIFIED_AGENCY_SPAM_REGEX =
-  /\b(offered\s+by|contact\s+advertiser|post\s+free\s+ads?|classifieds?|visa|passports?|immigration|embassy|agency|agencies|consultancy|consulting\s+firm|find\s+a\s+tutor|online\s+\w+\s+tutors?\s+in\b|how\s+\w+\s+works|our\s+tutors?|vetted\s+tutors?|private\s+tutors?\s+in\b|flexible\s+and\s+affordable|cookie\s+preferences|necessary\s+cookies)\b/i;
+  /\b(offered\s+by|contact\s+advertiser|post\s+free\s+ads?|classifieds?|visa|passports?|immigration|embassy|agency|agencies|consultancy|consulting\s+firm|find\s+a\s+tutor|online\s+\w+\s+tutors?\s+in\b|how\s+\w+\s+works|our\s+tutors?|vetted\s+tutors?|private\s+tutors?\s+in\b|flexible\s+and\s+affordable|cookie\s+preferences|necessary\s+cookies|join\s+our\s+team|team\s+of\s+professional\s+tutors)\b/i;
 
 export const SELLER_PROMO_REGEX =
-  /\b(i\s+(am|'m)\s+(a\s+|an\s+)?(certified\s+|experienced\s+|native\s+)?(teacher|tutor|writer|copywriter|editor|designer|developer|marketer|va|instructor|coach)|i\s+teach\b|i\s+tutor\b|i\s+offer\b|offering\s+(online\s+)?(classes|lessons|tutoring|services|sessions)|book\s+a\s+(trial|lesson|session|call)|my\s+rates|per\s+hour\s+rate|hourly\s+rate|dm\s+me\s+(for|if|to)|message\s+me\s+(for|if|to)|available\s+for\s+(hire|work|tutoring|lessons)|native\s+\w+\s+speaker\s+here|let\s+me\s+know\s+if\s+you\s+(want|need)\s+(to\s+learn|help|a\s+tutor)|whatsapp\s+me|inbox\s+me|spots?\s+open|becoming\s+a\s+tutor|where\s+are\s+students\s+looking)\b/i;
+  /\b(i\s+(am|'m)\s+(an?\s+)?(certified\s+|experienced\s+|qualified\s+|native\s+|passionate\s+)?(teacher|tutor|writer|copywriter|editor|designer|developer|marketer|va|instructor|coach)|i\s+teach\b|i\s+tutor\b|i\s+offer\b|offering\s+(online\s+)?(classes|lessons|tutoring|services|sessions)|online\s+classes\s+available|classes\s+available|book\s+a\s+(trial|lesson|session|call)|my\s+rates|per\s+hour\s+rate|hourly\s+rate|dm\s+me\s+(for|if|to)|message\s+me\s+(for|if|to)|contact\s+me\s+(for|to|at)|available\s+for\s+(hire|work|tutoring|lessons)|native\s+\w+\s+speaker\s+here|let\s+me\s+know\s+if\s+you\s+(want|need)\s+(to\s+learn|help|a\s+tutor)|whatsapp\s+me|inbox\s+me|spots?\s+open|becoming\s+a\s+tutor|where\s+are\s+students\s+looking)\b/i;
 
 export const ACADEMY_SCHOOL_REGEX =
-  /\b(academy|institute|school\s+of|madrasa|learning\s+center|training\s+center|enroll\s+now|admission\s+open|course\s+catalog|syllabus|tuition\s+center)\b/i;
+  /\b(academy|institute|school\s+of|madrasa|learning\s+center|training\s+center|enroll\s+now|admissions?\s+open|course\s+catalog|syllabus|tuition\s+center)\b/i;
 
 export const JOB_POST_REGEX =
   /\b(we\s+are\s+hiring\s+a\s+full[\s-]?time|job\s+description|responsibilities:|qualifications:|benefits\s+include|salary\s+range|apply\s+now\s+at)\b/i;
@@ -157,10 +161,10 @@ export const PURE_ENGINEERING_NOISE_REGEX =
   /\b(kubernetes|k8s|docker|terraform|ci\/cd|devops|microservices|webpack|vite|babel|compiler|kernel|rust\s+crate|golang|c\+\+|sql\s+engine|postgres|redis|kafka|graphql|sdk|cli\s+tool|api\s+gateway|observability|telemetry|debug\s+profiler|git\s+hook|npm\s+package|github\s+action)\b/i;
 
 export const NICHE_OR_CREATOR_RELEVANCE_REGEX =
-  /\b(tutor|tutoring|teacher|teaching|coach|coaching|mentor|mentoring|course|courses|lesson|lessons|classroom|student|students|school|education|edtech|learning|study|arabic|quran|islamic|sharia|physics|chemistry|biology|math|calculus|history|geography|psychology|anthropology|economics|freelance|freelancer|writer|writing|copywriting|editor|designer|design|video\s+editor|virtual\s+assistant|client|clients|booking|scheduling|invoicing|curriculum|flashcards|quiz)\b/i;
+  /\b(tutor|tutoring|teacher|teaching|coach|coaching|mentor|mentoring|course|courses|lesson|lessons|classroom|student|students|school|education|edtech|learning|study|arabic|quran|english|islamic|sharia|physics|chemistry|biology|math|maths|calculus|history|geography|psychology|anthropology|economics|freelance|freelancer|writer|writing|copywriting|editor|designer|design|video\s+editor|virtual\s+assistant|client|clients|booking|scheduling|invoicing|curriculum|flashcards|quiz)\b/i;
 
 export const SUPPLY_TARGET_ROLE_REGEX =
-  /\b(tutor|tutoring|teacher|teaching|instructor|adjunct|faculty|educator|coach|coaching|mentor|mentoring|arabic|quran|islamic|sharia|physics|chemistry|biology|math|mathematics|calculus|statistics|history|geography|psychology|anthropology|economics|freelance\s+writer|content\s+writer|copywriter|copywriting|editor|video\s+editor|graphic\s+designer|visual\s+designer|brand\s+designer|virtual\s+assistant|executive\s+assistant|admin\s+assistant)\b/i;
+  /\b(tutor|tutoring|teacher|teaching|instructor|adjunct|faculty|educator|coach|coaching|mentor|mentoring|arabic|quran|english|islamic|sharia|physics|chemistry|biology|math|maths|mathematics|calculus|statistics|history|geography|psychology|anthropology|economics|freelance\s+writer|content\s+writer|copywriter|copywriting|editor|video\s+editor|graphic\s+designer|visual\s+designer|brand\s+designer|virtual\s+assistant|executive\s+assistant|admin\s+assistant)\b/i;
 let cachedSupabaseClient: SupabaseClient | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {
@@ -356,7 +360,7 @@ export function shuffleArray<T>(items: T[]): T[] {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
-}
+      }
 export interface SkillDetails {
   primarySkill: string;
   category: string;
@@ -437,7 +441,7 @@ export function resolveSkills(rawNiche?: string | null): string[] {
 export function pickBuyerPhrasesForSkill(skillText?: string | null): string[] {
   const lower = String(skillText || "").toLowerCase();
   if (
-    /tutor|teacher|instructor|arabic|quran|sharia|islamic|physics|chemistry|biology|math|calculus|history|geography|psychology|anthropology|economics/.test(
+    /tutor|teacher|instructor|arabic|quran|english|sharia|islamic|physics|chemistry|biology|math|maths|calculus|history|geography|psychology|anthropology|economics/.test(
       lower
     )
   ) {
@@ -466,10 +470,11 @@ export function inferSkillDetails(text?: string | null): SkillDetails {
     [/\b(quran|tajweed|hifz|qiraat)\b/, "Quran Tutor", "Languages & Islamic Studies", ["quran", "tutoring", "islamic-studies"]],
     [/\b(sharia|fiqh|islamic\s+studies|aqeedah)\b/, "Islamic Studies Teacher", "Languages & Islamic Studies", ["islamic-studies", "sharia", "tutoring"]],
     [/\b(arabic)\b/, "Arabic Tutor", "Languages & Islamic Studies", ["arabic", "language", "tutoring"]],
+    [/\b(english)\b/, "English Tutor", "Languages & Islamic Studies", ["english", "language", "tutoring"]],
     [/\b(physics)\b/, "Physics Tutor", "Sciences & Math", ["physics", "science", "tutoring"]],
     [/\b(chemistry)\b/, "Chemistry Tutor", "Sciences & Math", ["chemistry", "science", "tutoring"]],
     [/\b(biology)\b/, "Biology Tutor", "Sciences & Math", ["biology", "science", "tutoring"]],
-    [/\b(calculus|algebra|geometry|statistics|math)\b/, "Math Tutor", "Sciences & Math", ["math", "tutoring"]],
+    [/\b(calculus|algebra|geometry|statistics|maths?|math)\b/, "Math Tutor", "Sciences & Math", ["math", "tutoring"]],
     [/\b(history|apush|us\s+history|world\s+history)\b/, "History Tutor", "Humanities & Social Sciences", ["history", "humanities", "tutoring"]],
     [/\b(geography)\b/, "Geography Tutor", "Humanities & Social Sciences", ["geography", "humanities", "tutoring"]],
     [/\b(psychology)\b/, "Psychology Tutor", "Humanities & Social Sciences", ["psychology", "humanities", "tutoring"]],
@@ -480,6 +485,7 @@ export function inferSkillDetails(text?: string | null): SkillDetails {
     [/\b(virtual\s+assistant|va\b|executive\s+assistant)\b/, "Virtual Assistant", "Digital, Creative & Admin", ["virtual-assistant", "admin", "remote"]],
     [/\b(video\s+editor|video\s+editing|premiere|capcut|after\s+effects)\b/, "Video Editor", "Digital, Creative & Admin", ["video-editing", "creative", "freelance"]],
     [/\b(graphic\s+designer|graphic\s+design|logo|brand\s+design|figma|canva)\b/, "Graphic Designer", "Digital, Creative & Admin", ["graphic-design", "creative", "freelance"]],
+    [/\b(coach|coaching|mentor|mentoring)\b/, "Coach & Mentor", "Languages & Islamic Studies", ["coaching", "mentoring", "creator"]],
   ];
   for (const [re, primarySkill, category, tags] of map) {
     if (re.test(lower)) return { primarySkill, category, tags };
@@ -551,10 +557,13 @@ export function matchesCountryFilter(detectedCountry?: string | null, rawCountry
 export function scoreBuyerIntent(combinedText?: string | null): number {
   const lower = String(combinedText || "").toLowerCase();
   const hasDirectHireOrTutorAsk =
-    /\b((looking\s+for|need|seeking|want\s+to\s+hire|hiring|anyone\s+recommend|recommendations?\s+for|help\s+me\s+find|where\s+can\s+i\s+find)\s+(a|an|some|my|our)?\s*(tutor|tutors|teacher|teachers|instructor|coach|writer|copywriter|editor|designer|virtual\s+assistant|va))\b/.test(
+    /\b((looking\s+for|need|seeking|want\s+to\s+hire|hiring|anyone\s+recommend|recommendations?\s+for|help\s+me\s+find|where\s+can\s+i\s+find)\s+(a|an|some|good|experienced|private|online|my|our)?\s*(tutor|tutors|teacher|teachers|instructor|coach|writer|copywriter|editor|designer|virtual\s+assistant|va))\b/.test(
       lower
     ) ||
-    /\b(looking\s+for\s+(a\s+)?(math|physics|chemistry|biology|arabic|quran|islamic|sharia|history|geography|psychology|economics)\s+(tutor|teacher|class|help))\b/.test(
+    /\b(looking\s+for\s+(a\s+|an\s+|someone\s+to\s+)?(teach\s+)?(math|maths|physics|chemistry|biology|arabic|quran|english|islamic|sharia|history|geography|psychology|anthropology|economics)(\s+(tutor|teacher|class|help|online))?)\b/.test(
+      lower
+    ) ||
+    /\b(i\s+need\s+someone\s+to\s+teach\s+(arabic|quran|english|math|maths|physics|chemistry|biology))\b/.test(
       lower
     );
 
@@ -634,7 +643,7 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
     published_at: params.publishedIso || params.nowIso,
     created_at: params.nowIso,
   };
-  }
+}
 export interface DemandFetchParams {
   country?: string;
   niche?: string;
@@ -1023,7 +1032,7 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
   ]);
 
   return shuffleArray(leads).slice(0, maxTarget);
-}
+    }
 export interface SaasFetchParams {
   niche?: string;
   limit?: number;
@@ -1088,6 +1097,8 @@ async function getBlueskySessionToken(warnings: string[]): Promise<string | null
 export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<LeadRecord[]> {
   const warnings = params.warnings || [];
   const targetNiche = (params.niche || "ALL").trim();
+  const isAllNiches =
+    !targetNiche || ["ALL", "ANY", "GENERAL"].includes(targetNiche.toUpperCase());
   const maxTarget = Math.min(Math.max(Number(params.limit) || MAX_SAAS_LEADS, 1), MAX_SAAS_LEADS);
   const nowIso = new Date().toISOString();
   const leads: LeadRecord[] = [];
@@ -1098,160 +1109,163 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
     "teacher",
     "coach",
     "freelancer",
-    "online tutor",
-    "language coach",
+    "writer",
+    "copywriter",
+    "designer",
+    "virtual assistant",
+    "Arabic tutor",
+    "Quran tutor",
+    "English tutor",
+    "math tutor",
+    "physics tutor",
+    "history tutor",
+    "psychology tutor",
+    "economics tutor",
   ];
 
+  const addCandidate = (
+    rawText: string,
+    url: string,
+    authorName: string,
+    publishedRaw: unknown,
+    tagSuffix: string
+  ) => {
+    if (leads.length >= maxTarget) return;
+    const cleaned = cleanHtmlText(rawText);
+    if (!cleaned || cleaned.length < 12) return;
+    if (PURE_ENGINEERING_NOISE_REGEX.test(cleaned.toLowerCase())) return;
+    if (!isAllNiches && !matchesNicheFilter(cleaned, targetNiche)) return;
+    if (!url || !isOpenableHttpsUrl(url) || seenUrls.has(url.toLowerCase())) return;
+
+    const skillInfo = inferSkillDetails(cleaned);
+    seenUrls.add(url.toLowerCase());
+
+    leads.push({
+      id: generateUuid(),
+      title: cleaned.slice(0, 140),
+      description: cleaned.slice(0, 500),
+      lead_type: "SaaS",
+      country: "Global / Remote",
+      location: "Global / Remote",
+      source: "Bluesky",
+      platform: "bsky.app",
+      source_url: url,
+      contact_url: url,
+      contact_email: extractDirectEmail(cleaned),
+      contact_name: authorName || "Bluesky Creator",
+      name: authorName || "Bluesky Creator",
+      skill: skillInfo.primarySkill,
+      skill_needed: skillInfo.primarySkill,
+      category: skillInfo.category,
+      niche: skillInfo.category,
+      tags: Array.from(new Set([...skillInfo.tags, "saas", tagSuffix])),
+      status: "New",
+      published_at: parseFlexibleDate(publishedRaw) || nowIso,
+      created_at: nowIso,
+    });
+  };
+
   const token = await getBlueskySessionToken(warnings);
-
+  const searchBase = token ? "https://api.bsky.app" : "https://public.api.bsky.app";
+  const postHeaders: Record<string, string> = { Accept: "application/json" };
   if (token) {
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
-    };
-
-    for (let i = 0; i < bskyQueries.length; i += 3) {
-      if (leads.length >= maxTarget) break;
-      await Promise.allSettled(
-        bskyQueries.slice(i, i + 3).map(async (q) => {
-          if (leads.length >= maxTarget) return;
-          try {
-            const url = new URL("https://api.bsky.app/xrpc/app.bsky.feed.searchPosts");
-            url.searchParams.set("q", q);
-            url.searchParams.set("limit", "25");
-            url.searchParams.set("sort", "latest");
-
-            const res = await fetch(url.toString(), {
-              method: "GET",
-              headers,
-              signal: AbortSignal.timeout(5500),
-            });
-            const rawText = await res.text().catch(() => "");
-            if (!res.ok) {
-              warnings.push(`Bluesky SaaS HTTP ${res.status} [${q}]: ${rawText.slice(0, 100)}`);
-              return;
-            }
-
-            let data: { posts?: Record<string, unknown>[] } = {};
-            try {
-              data = (JSON.parse(rawText || "{}") as { posts?: Record<string, unknown>[] }) || {};
-            } catch {
-              warnings.push(`Bluesky SaaS invalid JSON [${q}]`);
-              return;
-            }
-
-            const posts = Array.isArray(data?.posts) ? data.posts : [];
-            for (const post of posts) {
-              if (leads.length >= maxTarget) break;
-              const record = (post?.record as Record<string, unknown> | undefined) || {};
-              const author = (post?.author as Record<string, unknown> | undefined) || {};
-              const rawTextBody = cleanHtmlText(String(record.text || ""));
-              if (!rawTextBody || rawTextBody.length < 20) continue;
-              if (EXCLUDED_SOUTH_ASIA_REGEX.test(rawTextBody)) continue;
-              if (!matchesNicheAndAudienceFilter(rawTextBody, targetNiche)) continue;
-
-              const handle = String(author.handle || "bsky.user");
-              const rkey = String(post?.uri || "").split("/").pop() || "";
-              const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
-              if (!postUrl || seenUrls.has(postUrl.toLowerCase())) continue;
-
-              const skillInfo = inferSkillDetails(rawTextBody);
-              seenUrls.add(postUrl.toLowerCase());
-
-              leads.push({
-                id: generateUuid(),
-                title: rawTextBody.slice(0, 140),
-                description: rawTextBody.slice(0, 500),
-                lead_type: "SaaS",
-                country: "Global / Remote",
-                location: "Global / Remote",
-                source: "Bluesky",
-                platform: "bsky.app",
-                source_url: postUrl,
-                contact_url: postUrl,
-                contact_email: extractDirectEmail(rawTextBody),
-                contact_name: String(author.displayName || handle),
-                name: String(author.displayName || handle),
-                skill: skillInfo.primarySkill,
-                skill_needed: skillInfo.primarySkill,
-                category: skillInfo.category,
-                niche: skillInfo.category,
-                tags: Array.from(new Set([...skillInfo.tags, "saas", "bluesky"])),
-                status: "New",
-                published_at: parseFlexibleDate(record.createdAt || post?.indexedAt) || nowIso,
-                created_at: nowIso,
-              });
-            }
-          } catch (err) {
-            warnings.push(
-              `Bluesky SaaS error [${q}]: ${err instanceof Error ? err.message : String(err)}`
-            );
-          }
-        })
-      );
-    }
-    if (leads.length > 0) return leads.slice(0, maxTarget);
+    postHeaders.Authorization = `Bearer ${token}`;
   }
 
-  warnings.push(
-    "Using public Bluesky actor discovery fallback for SaaS leads."
-  );
-  for (const q of ["tutor", "teacher", "coach", "freelancer"]) {
+  for (let i = 0; i < bskyQueries.length; i += 4) {
     if (leads.length >= maxTarget) break;
-    try {
-      const actorUrl = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
-      actorUrl.searchParams.set("q", q);
-      actorUrl.searchParams.set("limit", "15");
+    await Promise.allSettled(
+      bskyQueries.slice(i, i + 4).map(async (q) => {
+        if (leads.length >= maxTarget) return;
+        try {
+          const url = new URL(`${searchBase}/xrpc/app.bsky.feed.searchPosts`);
+          url.searchParams.set("q", q);
+          url.searchParams.set("limit", "25");
+          url.searchParams.set("sort", "latest");
 
-      const res = await fetch(actorUrl.toString(), {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(5500),
-      });
-      if (!res.ok) continue;
-      const rawText = await res.text().catch(() => "");
-      const parsed = JSON.parse(rawText || "{}") as { actors?: Record<string, unknown>[] };
-      for (const actor of parsed.actors || []) {
-        if (leads.length >= maxTarget) break;
-        const handle = String(actor.handle || "");
-        const displayName = String(actor.displayName || handle);
-        const bio = cleanHtmlText(String(actor.description || ""));
-        const combinedProfileText = `${displayName} ${handle} ${bio}`.trim();
-        if (!handle || combinedProfileText.length < 15) continue;
-        if (EXCLUDED_SOUTH_ASIA_REGEX.test(combinedProfileText)) continue;
-        if (!matchesNicheAndAudienceFilter(combinedProfileText, targetNiche)) continue;
+          const res = await fetch(url.toString(), {
+            method: "GET",
+            headers: postHeaders,
+            signal: AbortSignal.timeout(5500),
+          });
+          const rawText = await res.text().catch(() => "");
+          if (!res.ok) {
+            warnings.push(`Bluesky searchPosts HTTP ${res.status} [${q}]: ${rawText.slice(0, 90)}`);
+            return;
+          }
 
-        const profileUrl = `https://bsky.app/profile/${handle}`;
-        if (seenUrls.has(profileUrl.toLowerCase())) continue;
-        const skillInfo = inferSkillDetails(combinedProfileText);
-        seenUrls.add(profileUrl.toLowerCase());
+          const data = JSON.parse(rawText || "{}") as { posts?: Record<string, unknown>[] };
+          for (const post of Array.isArray(data?.posts) ? data.posts : []) {
+            if (leads.length >= maxTarget) break;
+            const record = (post?.record as Record<string, unknown> | undefined) || {};
+            const author = (post?.author as Record<string, unknown> | undefined) || {};
+            const handle = String(author.handle || "bsky.user");
+            const rkey = String(post?.uri || "").split("/").pop() || "";
+            const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
+            addCandidate(
+              String(record.text || ""),
+              postUrl,
+              String(author.displayName || handle),
+              record.createdAt || post?.indexedAt,
+              "bluesky"
+            );
+          }
+        } catch (err) {
+          warnings.push(
+            `Bluesky searchPosts error [${q}]: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      })
+    );
+  }
 
-        leads.push({
-          id: generateUuid(),
-          title: `${displayName} — ${skillInfo.primarySkill}`.slice(0, 140),
-          description: (bio || `${displayName} (${handle}) on Bluesky`).slice(0, 500),
-          lead_type: "SaaS",
-          country: "Global / Remote",
-          location: "Global / Remote",
-          source: "Bluesky",
-          platform: "bsky.app",
-          source_url: profileUrl,
-          contact_url: profileUrl,
-          contact_email: extractDirectEmail(bio),
-          contact_name: displayName || handle,
-          name: displayName || handle,
-          skill: skillInfo.primarySkill,
-          skill_needed: skillInfo.primarySkill,
-          category: skillInfo.category,
-          niche: skillInfo.category,
-          tags: Array.from(new Set([...skillInfo.tags, "saas", "bluesky-creator"])),
-          status: "New",
-          published_at: nowIso,
-          created_at: nowIso,
+  if (leads.length < maxTarget) {
+    for (const q of [
+      "tutor",
+      "teacher",
+      "coach",
+      "freelancer",
+      "writer",
+      "designer",
+      "Arabic",
+      "Quran",
+    ]) {
+      if (leads.length >= maxTarget) break;
+      try {
+        const actorUrl = new URL("https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors");
+        actorUrl.searchParams.set("q", q);
+        actorUrl.searchParams.set("limit", "15");
+
+        const res = await fetch(actorUrl.toString(), {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(5500),
         });
+        if (!res.ok) {
+          warnings.push(`Bluesky searchActors HTTP ${res.status} [${q}]`);
+          continue;
+        }
+        const rawText = await res.text().catch(() => "");
+        const parsed = JSON.parse(rawText || "{}") as { actors?: Record<string, unknown>[] };
+        for (const actor of parsed.actors || []) {
+          if (leads.length >= maxTarget) break;
+          const handle = String(actor.handle || "");
+          if (!handle) continue;
+          const displayName = String(actor.displayName || handle);
+          const bio = String(actor.description || "");
+          addCandidate(
+            `${displayName} — ${bio || `${handle} on Bluesky`}`,
+            `https://bsky.app/profile/${handle}`,
+            displayName,
+            nowIso,
+            "bluesky-creator"
+          );
+        }
+      } catch (err) {
+        warnings.push(
+          `Bluesky searchActors error [${q}]: ${err instanceof Error ? err.message : String(err)}`
+        );
       }
-    } catch {
-      // Continue with remaining queries
     }
   }
 
@@ -1268,15 +1282,20 @@ export async function syncLeadsToSupabase(
     warnings.push("Supabase env vars missing; returned leads without DB upsert.");
     return { upsertedCount: 0 };
   }
+
+  const dedupedByUrl = Array.from(
+    new Map(leads.map((item) => [item.source_url.toLowerCase(), item])).values()
+  );
+
   try {
     const { error } = await supabase
       .from("leads")
-      .upsert(leads, { onConflict: "source_url", ignoreDuplicates: false });
+      .upsert(dedupedByUrl, { onConflict: "source_url", ignoreDuplicates: false });
     if (error) {
       warnings.push(`Supabase upsert warning: ${error.message}`);
       return { upsertedCount: 0 };
     }
-    return { upsertedCount: leads.length };
+    return { upsertedCount: dedupedByUrl.length };
   } catch (err) {
     warnings.push(`Supabase sync failed: ${err instanceof Error ? err.message : String(err)}`);
     return { upsertedCount: 0 };
@@ -1379,4 +1398,4 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       warnings,
     });
   }
-    }
+  }
