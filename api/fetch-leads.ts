@@ -1,9 +1,19 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { randomUUID } from "crypto";
 
 function readEnv(key: string): string {
   const val = process.env[key];
   return typeof val === "string" ? val.trim() : "";
+}
+
+function generateUuid(): string {
+  if (typeof globalThis !== "undefined" && globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
 const SUPABASE_URL = readEnv("SUPABASE_URL") || readEnv("NEXT_PUBLIC_SUPABASE_URL");
@@ -100,7 +110,7 @@ export interface NormalizedLead {
   status: string;
   published_at: string;
   created_at: string;
-    }
+}
 export function isOpenableHttpsUrl(rawUrl: string): boolean {
   if (!rawUrl || typeof rawUrl !== "string") return false;
   const trimmed = rawUrl.trim();
@@ -349,7 +359,7 @@ export function extractExternalContactLink(text: string, fallback: string): stri
     }
   }
   return fallback;
-                                          }
+}
 export function isArticleOrMarketplaceNoise(title: string, description: string, url: string): boolean {
   if (!url || !isOpenableHttpsUrl(url) || isBlockedMarketplaceUrl(url, false, false)) return true;
   const combined = `${title} ${description}`.toLowerCase();
@@ -408,7 +418,6 @@ export function isValid72hBuyerWithContact(
     return false;
   }
 
-  // Exclude Reddit [For Hire] ads and teacher/freelancer self-promotions
   if (
     /\[\s*for\s+hire\s*\]/i.test(title) ||
     /\b(for\s+hire\s*:|looking\s+for\s+students|accepting\s+(new\s+)?students|spots?\s+available|my\s+rates|hourly\s+rate|i\s+am\s+a\s+(teacher|tutor|coach|writer|editor|translator|freelancer|va|virtual\s+assistant|artist|painter|developer|designer|marketer)|offering\s+(tutoring|coaching|writing|editing|translation|classes|services|design|development)|book\s+a\s+session|free\s+consultation|dm\s+me\s+for\s+rates|open\s+for\s+commissions|my\s+portfolio)\b/i.test(
@@ -791,7 +800,7 @@ function resolveSkills(targetNiche: string): string[] {
     }
   }
   return [raw];
-        }
+}
 async function fetchBlueskyIndividualDemand(params: {
   targetCountry: string;
   targetNiche: string;
@@ -803,7 +812,6 @@ async function fetchBlueskyIndividualDemand(params: {
   const seenUrls = new Set<string>();
   const nowIso = new Date().toISOString();
 
-  // Keep queries concise (2-3 words) and do NOT pass cursor on unauthenticated searchPosts
   const buyerQueries = shuffleArray([
     "looking for tutor",
     "need a tutor",
@@ -830,7 +838,7 @@ async function fetchBlueskyIndividualDemand(params: {
       url.toString(),
       {
         headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(5000),
       },
       `Bluesky Demand (${q})`,
       params.warnings
@@ -938,7 +946,7 @@ async function fetchHackerNewsBuyerDemand(params: {
       url.toString(),
       {
         headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(4500),
       },
       `HackerNews (${q})`,
       params.warnings
@@ -1040,7 +1048,6 @@ export async function fetchMixedCountrySkillDemand(params: {
   const countries = resolveCountries(targetCountry);
   const skills = resolveSkills(targetNiche);
 
-  // Run Bluesky + Hacker News live APIs in parallel with Searlo (which queries indexed Reddit [Hiring] & open web posts)
   const [bskyDemand, hnDemand] = await Promise.all([
     fetchBlueskyIndividualDemand({
       targetCountry,
@@ -1124,7 +1131,7 @@ export async function fetchMixedCountrySkillDemand(params: {
               "x-api-key": SEARLO_API_KEY,
               "User-Agent": "OpportunityHubCollector/1.0",
             },
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(6500),
           });
 
           const rawText = await res.text().catch(() => "");
@@ -1268,7 +1275,7 @@ export async function fetchMixedCountrySkillDemand(params: {
   }
 
   return { leads: shuffleArray(leads).slice(0, maxTarget), queriesExecuted, rawHitsCount };
-                                     }
+    }
 async function safeFetchJson(
   url: string,
   init: RequestInit,
@@ -1299,7 +1306,7 @@ export async function fetchMultiSourceSupplyJobs(
   targetNiche: string,
   warnings: string[]
 ): Promise<NormalizedLead[]> {
-  const MAX_SUPPLY_RUNTIME_MS = 14_000;
+  const MAX_SUPPLY_RUNTIME_MS = 12_000;
   const startedAt = Date.now();
   const collected: NormalizedLead[] = [];
   const seenUrls = new Set<string>();
@@ -1381,7 +1388,7 @@ export async function fetchMultiSourceSupplyJobs(
   if (Date.now() - startedAt < MAX_SUPPLY_RUNTIME_MS) {
     const data = await safeFetchJson(
       "https://remoteok.com/api",
-      { headers, signal: AbortSignal.timeout(6000) },
+      { headers, signal: AbortSignal.timeout(5000) },
       "Remote OK",
       warnings
     );
@@ -1407,7 +1414,7 @@ export async function fetchMultiSourceSupplyJobs(
   if (Date.now() - startedAt < MAX_SUPPLY_RUNTIME_MS) {
     const data = (await safeFetchJson(
       "https://remotive.com/api/remote-jobs?limit=150",
-      { headers, signal: AbortSignal.timeout(6000) },
+      { headers, signal: AbortSignal.timeout(5000) },
       "Remotive",
       warnings
     )) as Record<string, unknown> | null;
@@ -1433,7 +1440,7 @@ export async function fetchMultiSourceSupplyJobs(
   if (Date.now() - startedAt < MAX_SUPPLY_RUNTIME_MS) {
     const data = (await safeFetchJson(
       "https://www.arbeitnow.com/api/job-board-api",
-      { headers, signal: AbortSignal.timeout(6000) },
+      { headers, signal: AbortSignal.timeout(5000) },
       "Arbeitnow",
       warnings
     )) as Record<string, unknown> | null;
@@ -1478,7 +1485,7 @@ export async function fetchMultiSourceSupplyJobs(
 
       const data = (await safeFetchJson(
         searchUrl.toString(),
-        { headers, signal: AbortSignal.timeout(5000) },
+        { headers, signal: AbortSignal.timeout(4500) },
         `Himalayas (${kw}, p${page})`,
         warnings
       )) as Record<string, unknown> | null;
@@ -1515,7 +1522,7 @@ export async function fetchMultiSourceSupplyJobs(
 
     const data = (await safeFetchJson(
       jobicyUrl.toString(),
-      { headers, signal: AbortSignal.timeout(6000) },
+      { headers, signal: AbortSignal.timeout(5000) },
       "Jobicy",
       warnings
     )) as Record<string, unknown> | null;
@@ -1549,7 +1556,7 @@ export async function fetchBlueskySaasProspects(
   maxSaasLimit: number = MAX_SAAS_LEADS
 ): Promise<NormalizedLead[]> {
   const effectiveMaxSaas = Math.min(Math.max(Number(maxSaasLimit) || MAX_SAAS_LEADS, 1), MAX_SAAS_LEADS);
-  const MAX_SAAS_RUNTIME_MS = 14_000;
+  const MAX_SAAS_RUNTIME_MS = 12_000;
   const startedAt = Date.now();
   const pool: NormalizedLead[] = [];
   const seenProfiles = new Set<string>();
@@ -1606,7 +1613,7 @@ export async function fetchBlueskySaasProspects(
         url.toString(),
         {
           headers: { Accept: "application/json", "User-Agent": "OpportunityHubCollector/1.0" },
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(4000),
         },
         `Bluesky (${q})`,
         warnings
@@ -1696,7 +1703,7 @@ export async function fetchBlueskySaasProspects(
   }
 
   return shuffleArray(pool).slice(0, effectiveMaxSaas);
-      }
+}
 export function deduplicateLeads(
   leads: NormalizedLead[],
   existingKeys: Set<string> = new Set()
@@ -1867,7 +1874,7 @@ export async function collectAndStoreLeads(
     if (supabase && combined.length > 0) {
       try {
         const dbRows = combined.map((item) => ({
-          id: randomUUID(),
+          id: generateUuid(),
           title: item.title,
           description: item.description,
           lead_type: item.lead_type,
@@ -1937,7 +1944,9 @@ export async function collectAndStoreLeads(
       warnings,
       leads: [],
     };
-    type ApiReqLike = {
+  }
+}
+type ApiReqLike = {
   method?: string;
   body?: unknown;
   query?: Record<string, unknown>;
@@ -2017,6 +2026,4 @@ export default async function handler(req: ApiReqLike, res: ApiResLike) {
       leads: [],
     });
   }
-        }
-  }
-        }
+    }
