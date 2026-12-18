@@ -33,7 +33,7 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}, ms = 8000
   } finally {
     clearTimeout(timer);
   }
-}
+  }
 const BLOCKED_DOMAINS = [
   'quora.com', 'preply.com', 'wyzant.com', 'superprof.com', 'teacheron.com',
   'upwork.com', 'fiverr.com', 'linkedin.com', 'indeed.com', 'glassdoor.com',
@@ -43,11 +43,14 @@ const BLOCKED_DOMAINS = [
 const SOUTH_ASIA_NOISE_REGEX =
   /\b(india|indian|rupees?|inr|pakistan|pakistani|pkr|lahore|karachi|islamabad|rawalpindi|bangladesh|dhaka|nepal|sri lanka)\b/i;
 
+const FB_SOUTH_ASIA_EXCLUDE_REGEX =
+  /\b(pakistan|pakistani|lahore|karachi|islamabad|rawalpindi|pkr|india|indian|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|inr|bangladesh|dhaka|chittagong|bdt)\b/i;
+
 const SELLER_SPAM_REGEX =
   /\b(i am a tutor|i am a teacher|i offer tutoring|we are a tutoring agency|book a free trial|dm me for classes|register now|enroll now|our institute|our academy|whatsapp me for|hire me|available for hire|my portfolio)\b/i;
 
 const DEMAND_BUYER_INTENT_REGEX =
-  /\b(looking for|need a|need an|need help|need someone|seeking|recommend|anyone know|searching for|want to hire|trying to find|looking to hire|hiring|searching|in need of|where to find|suggestions for)\b/i;
+  /\b(looking for|need a|need an|need help|need someone|seeking|recommend|suggest|suggestions|required|anyone know|searching for|want to hire|trying to find|looking to hire|hiring|searching|in need of|where to find)\b/i;
 
 const OFF_NICHE_NOISE_REGEX =
   /\b(fitness|gym|puregym|magic: the gathering|mtg|vtuber|vroid|crypto|forex|onlyfans|adult|casino|betting|poker|gaming|world of warcraft|esports|software engineer|devops|kubernetes|rust developer|solidity|web3)\b/i;
@@ -123,30 +126,44 @@ function extractEmail(text: string): string | null {
 
 function safeDomain(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'web'; }
-}
-
-function stripTags(html: string): string {
-  return html.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
-}
+    }
 const DEMAND_QUERIES: { label: string; query: string }[] = [
-  { label: 'Quran & Arabic', query: '("looking for" OR "need a" OR "recommend a") ("Quran tutor" OR "Quran teacher" OR "Arabic tutor" OR "Tajweed") -site:quora.com -site:preply.com -site:upwork.com -site:fiverr.com' },
-  { label: 'Islamic Studies', query: '("looking for" OR "need a" OR "seeking") ("Islamic studies tutor" OR "Islamic teacher" OR "Arabic teacher") -site:quora.com -site:linkedin.com' },
-  { label: 'English & ESL', query: '("looking for" OR "need a" OR "anyone recommend") ("English tutor" OR "ESL tutor" OR "IELTS tutor") -site:quora.com -site:preply.com -site:cambly.com' },
-  { label: 'Reddit Languages', query: 'site:reddit.com ("looking for a tutor" OR "need a tutor" OR "recommend a tutor") (Arabic OR Quran OR English OR IELTS OR Spanish OR French)' },
-  { label: 'Math & STEM', query: '("looking for" OR "need a" OR "anyone recommend") ("math tutor" OR "physics tutor" OR "chemistry tutor" OR "calculus tutor") -site:quora.com -site:wyzant.com -site:superprof.com' },
-  { label: 'GCSE / AP / School', query: '("looking for" OR "need a") ("GCSE tutor" OR "A-level tutor" OR "AP tutor" OR "biology tutor" OR "history tutor") -site:quora.com -site:teacheron.com' },
-  { label: 'Reddit STEM', query: 'site:reddit.com ("looking for a" OR "need a" OR "need help with") (math OR physics OR chemistry OR biology OR calculus OR GCSE) tutor' },
-  { label: 'Writers & Copy', query: '("looking for" OR "need a" OR "hiring a") ("freelance writer" OR "copywriter" OR "content writer" OR "ghostwriter" OR "editor") -site:quora.com -site:upwork.com -site:fiverr.com -site:linkedin.com' },
-  { label: 'Design & Video', query: '("looking for" OR "need a" OR "hiring a") ("graphic designer" OR "video editor" OR "web designer") -site:quora.com -site:upwork.com -site:fiverr.com -site:indeed.com' },
-  { label: 'Virtual Assistants', query: '("looking for" OR "need a" OR "hiring a") ("virtual assistant" OR "executive assistant" OR "admin assistant") -site:quora.com -site:upwork.com -site:linkedin.com -site:indeed.com' },
-];
-
-const REDDIT_DEMAND_FEEDS = [
-  'https://www.reddit.com/search.rss?q=looking+for+arabic+OR+quran+tutor&sort=new',
-  'https://www.reddit.com/search.rss?q=looking+for+english+OR+ielts+tutor&sort=new',
-  'https://www.reddit.com/search.rss?q=looking+for+math+OR+physics+OR+gcse+tutor&sort=new',
-  'https://www.reddit.com/search.rss?q=hiring+OR+looking+for+copywriter+OR+editor&sort=new',
-  'https://www.reddit.com/search.rss?q=hiring+OR+looking+for+virtual+assistant&sort=new',
+  {
+    label: 'Quran & Arabic (Multi-Site)',
+    query: '(site:reddit.com OR site:facebook.com OR site:x.com OR site:mumsnet.com OR site:gumtree.com) ("looking for" OR "need a" OR "recommend" OR "suggest" OR "required") ("Quran tutor" OR "Arabic tutor" OR "Quran teacher" OR "Tajweed")',
+  },
+  {
+    label: 'Islamic Studies (Multi-Site)',
+    query: '(site:reddit.com OR site:facebook.com OR site:x.com OR site:expat.com) ("looking for" OR "seeking" OR "suggest" OR "required") ("Islamic studies tutor" OR "Islamic teacher" OR "Arabic teacher")',
+  },
+  {
+    label: 'English & ESL (Multi-Site)',
+    query: '(site:reddit.com OR site:facebook.com OR site:x.com OR site:mumsnet.com OR site:expat.com) ("looking for" OR "need a" OR "recommend" OR "suggest") ("English tutor" OR "ESL tutor" OR "IELTS tutor")',
+  },
+  {
+    label: 'Math & STEM (Multi-Site)',
+    query: '(site:reddit.com OR site:mumsnet.com OR site:gumtree.com OR site:kijiji.ca OR site:craigslist.org) ("looking for" OR "need a" OR "recommend" OR "suggest" OR "required") ("math tutor" OR "physics tutor" OR "chemistry tutor" OR "GCSE tutor")',
+  },
+  {
+    label: 'School / AP / Humanities (Multi-Site)',
+    query: '(site:reddit.com OR site:facebook.com OR site:kijiji.ca OR site:craigslist.org) ("looking for" OR "need help" OR "suggest" OR "required") ("A-level tutor" OR "AP tutor" OR "biology tutor" OR "history tutor" OR "homework help")',
+  },
+  {
+    label: 'Writers & Editors (Multi-Site)',
+    query: '(site:reddit.com OR site:x.com OR site:problogger.com OR site:weworkremotely.com OR site:wellfound.com) ("looking for" OR "hiring" OR "required" OR "need a") ("copywriter" OR "freelance writer" OR "content writer" OR "ghostwriter" OR "editor")',
+  },
+  {
+    label: 'Design & Video (Multi-Site)',
+    query: '(site:reddit.com OR site:x.com OR site:contra.com OR site:wellfound.com) ("looking for" OR "hiring" OR "required" OR "suggest") ("graphic designer" OR "video editor" OR "web designer")',
+  },
+  {
+    label: 'Virtual Assistants (Multi-Site)',
+    query: '(site:reddit.com OR site:facebook.com OR site:x.com OR site:onlinejobs.ph OR site:contra.com) ("looking for" OR "hiring" OR "required" OR "need a") ("virtual assistant" OR "executive assistant" OR "admin assistant")',
+  },
+  {
+    label: 'Open Web Buyer Intent',
+    query: '("looking for" OR "need a" OR "suggest" OR "required") ("Quran tutor" OR "Arabic tutor" OR "ESL tutor" OR "math tutor" OR "copywriter" OR "virtual assistant") -site:quora.com -site:preply.com -site:wyzant.com -site:superprof.com -site:teacheron.com -site:upwork.com -site:fiverr.com -site:linkedin.com -site:indeed.com',
+  },
 ];
 
 async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, countryFilter: string, warnings: string[]) {
@@ -161,107 +178,86 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
   let queriesExecuted = 0;
   let rawHitsCount = 0;
 
-  const acceptHit = (link: string, title: string, snippet: string, rawDate: string | null, sourceLabel: string) => {
-    if (!link || seenUrls.has(link) || leads.length >= MAX_DEMAND_LEADS) return;
-    seenUrls.add(link);
-    const combined = `${title} ${snippet}`.trim();
-    if (!combined) return;
-    if (isBlockedUrl(link) || SELLER_SPAM_REGEX.test(combined) || SOUTH_ASIA_NOISE_REGEX.test(combined)) { droppedByReason.blocked_or_spam += 1; return; }
-    if (!DEMAND_BUYER_INTENT_REGEX.test(combined)) { droppedByReason.low_buyer_intent += 1; return; }
-    const classified = classifyNicheAndSkill(combined);
-    if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) { droppedByReason.niche_or_country += 1; return; }
-    const country = inferCountry(combined);
-    if (countryFilter && country.toLowerCase() !== countryFilter.toLowerCase()) { droppedByReason.niche_or_country += 1; return; }
-    const parsedDate = parseRelativeOrAbsoluteDate(rawDate, nowMs);
-    const record: LeadRecord = {
-      title: title.slice(0, 180) || `${classified.skill} request`, description: snippet.slice(0, 500),
-      lead_type: 'Demand', country, location: country, source: sourceLabel, platform: safeDomain(link),
-      source_url: link, contact_url: link, contact_email: extractEmail(combined),
-      contact_name: sourceLabel, name: sourceLabel, skill: classified.skill, skill_needed: classified.skill,
-      category: classified.niche, niche: classified.niche, tags: [...classified.tags, 'demand', 'buyer-intent'],
-      status: 'New', published_at: (parsedDate || new Date(nowMs)).toISOString(),
-    };
-    if (strictFreshness) {
-      if (!parsedDate) { droppedByReason.missing_date += 1; if (undatedFallback.length < MAX_DEMAND_LEADS) undatedFallback.push(record); return; }
-      if (parsedDate.getTime() < cutoffMs) { droppedByReason.stale_snippet += 1; return; }
-    }
-    sourceCounts[sourceLabel] = (sourceCounts[sourceLabel] || 0) + 1;
-    leads.push(record);
-  };
-
-  // 1. Searlo /search/web
-  if (SEARLO_API_KEY) {
-    for (const item of DEMAND_QUERIES) {
-      if (leads.length >= MAX_DEMAND_LEADS) break;
-      queriesExecuted += 1;
-      try {
-        const url = new URL('https://api.searlo.tech/api/v1/search/web');
-        url.searchParams.set('q', item.query); url.searchParams.set('num', '20'); url.searchParams.set('dateRestrict', 'd3');
-        const res = await fetchWithTimeout(url.toString(), { headers: { 'x-api-key': SEARLO_API_KEY, Authorization: `Bearer ${SEARLO_API_KEY}` } }, 8000);
-        if (!res.ok) { warnings.push(`Searlo HTTP ${res.status} [${item.label}]`); continue; }
-        const data = await res.json();
-        const hits: any[] = data?.organic || data?.results || data?.data?.results || data?.items || [];
-        rawHitsCount += hits.length;
-        for (const hit of hits) {
-          const link = String(hit.link || hit.url || '');
-          const title = String(hit.title || '').trim();
-          const snippet = String(hit.snippet || hit.description || hit.content || '').trim();
-          const rawDate = hit.date || hit.published_at || hit.publishedAt || hit.timestamp || snippet.match(/\b(\d+\s*(?:min|minute|hr|hour|day)s?\s*ago)\b/i)?.[1] || null;
-          acceptHit(link, title, snippet, rawDate, link.includes('reddit.com') ? 'Reddit (Searlo)' : 'Searlo Web');
-        }
-      } catch (err: any) { warnings.push(`Searlo error [${item.label}]: ${err?.message || 'unknown'}`); }
-    }
-  } else {
+  if (!SEARLO_API_KEY) {
     warnings.push('SEARLO_API_KEY is missing in environment variables.');
+    return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
   }
 
-  // 2. Reddit RSS (credit-free)
-  for (const feedUrl of REDDIT_DEMAND_FEEDS) {
+  for (const item of DEMAND_QUERIES) {
     if (leads.length >= MAX_DEMAND_LEADS) break;
+    queriesExecuted += 1;
     try {
-      const res = await fetchWithTimeout(feedUrl, { headers: { 'User-Agent': 'OpportunityHub/1.0 (lead-collector)' } }, 7000);
-      if (!res.ok) continue;
-      const xml = await res.text();
-      const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
-      rawHitsCount += entries.length;
-      for (const entry of entries) {
-        const title = stripTags(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '');
-        const link = stripTags(entry.match(/<link[^>]*href="([^"]+)"/)?.[1] || '');
-        const updated = stripTags(entry.match(/<updated>([\s\S]*?)<\/updated>/)?.[1] || '');
-        const summary = stripTags(entry.match(/<content[^>]*>([\s\S]*?)<\/content>/)?.[1] || '');
-        acceptHit(link, title, summary, updated, 'Reddit RSS');
-      }
-    } catch (err: any) { warnings.push(`Reddit RSS error: ${err?.message || 'unknown'}`); }
-  }
+      const url = new URL('https://api.searlo.tech/api/v1/search/web');
+      url.searchParams.set('q', item.query);
+      url.searchParams.set('num', '20');
+      url.searchParams.set('dateRestrict', 'd3');
 
-  // 3. Hacker News Algolia (credit-free)
-  for (const q of ['tutor', 'copywriter', 'freelance writer', 'virtual assistant', 'designer']) {
-    if (leads.length >= MAX_DEMAND_LEADS) break;
-    try {
-      const sinceSec = Math.floor(cutoffMs / 1000);
-      const res = await fetchWithTimeout(`https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&numericFilters=created_at_i>${sinceSec}&hitsPerPage=15`, {}, 6000);
-      if (!res.ok) continue;
-      const json = await res.json();
-      const hits: any[] = json?.hits || [];
+      const res = await fetchWithTimeout(url.toString(), {
+        headers: { 'x-api-key': SEARLO_API_KEY, Authorization: `Bearer ${SEARLO_API_KEY}` },
+      }, 8000);
+      if (!res.ok) { warnings.push(`Searlo HTTP ${res.status} [${item.label}]`); continue; }
+
+      const data = await res.json();
+      const hits: any[] = data?.organic || data?.results || data?.data?.results || data?.items || [];
       rawHitsCount += hits.length;
-      for (const h of hits) {
-        const link = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;
-        const title = String(h.title || h.story_title || '').trim();
-        const snippet = String(h.comment_text || h.story_text || '').trim();
-        acceptHit(link, title, stripTags(snippet), h.created_at || null, 'Hacker News');
+
+      for (const hit of hits) {
+        const link = String(hit.link || hit.url || '');
+        if (!link || seenUrls.has(link) || leads.length >= MAX_DEMAND_LEADS) continue;
+        seenUrls.add(link);
+
+        const title = String(hit.title || '').trim();
+        const snippet = String(hit.snippet || hit.description || hit.content || '').trim();
+        const combined = `${title} ${snippet}`.trim();
+        if (!combined) continue;
+
+        const platform = safeDomain(link);
+        const isFacebook = platform.includes('facebook.com') || platform.includes('fb.com');
+
+        if (isBlockedUrl(link) || SELLER_SPAM_REGEX.test(combined) || SOUTH_ASIA_NOISE_REGEX.test(combined) || (isFacebook && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))) {
+          droppedByReason.blocked_or_spam += 1; continue;
+        }
+        if (!DEMAND_BUYER_INTENT_REGEX.test(combined)) { droppedByReason.low_buyer_intent += 1; continue; }
+
+        const classified = classifyNicheAndSkill(combined);
+        if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) { droppedByReason.niche_or_country += 1; continue; }
+
+        const country = inferCountry(combined);
+        if (countryFilter && country.toLowerCase() !== countryFilter.toLowerCase()) { droppedByReason.niche_or_country += 1; continue; }
+
+        const rawDate = hit.date || hit.published_at || hit.publishedAt || hit.timestamp || snippet.match(/\b(\d+\s*(?:min|minute|hr|hour|day)s?\s*ago)\b/i)?.[1] || null;
+        const parsedDate = parseRelativeOrAbsoluteDate(rawDate, nowMs);
+        const sourceLabel = platform.includes('reddit.com') ? 'Reddit (Searlo)' : isFacebook ? 'Facebook (Searlo)' : 'Searlo Web';
+
+        const record: LeadRecord = {
+          title: title.slice(0, 180) || `${classified.skill} request`, description: snippet.slice(0, 500),
+          lead_type: 'Demand', country, location: country, source: sourceLabel, platform,
+          source_url: link, contact_url: link, contact_email: extractEmail(combined),
+          contact_name: sourceLabel, name: sourceLabel, skill: classified.skill, skill_needed: classified.skill,
+          category: classified.niche, niche: classified.niche, tags: [...classified.tags, 'demand', 'buyer-intent'],
+          status: 'New', published_at: (parsedDate || new Date(nowMs)).toISOString(),
+        };
+
+        if (strictFreshness) {
+          if (!parsedDate) { droppedByReason.missing_date += 1; if (undatedFallback.length < MAX_DEMAND_LEADS) undatedFallback.push(record); continue; }
+          if (parsedDate.getTime() < cutoffMs) { droppedByReason.stale_snippet += 1; continue; }
+        }
+
+        sourceCounts[sourceLabel] = (sourceCounts[sourceLabel] || 0) + 1;
+        leads.push(record);
       }
-    } catch (err: any) { warnings.push(`HN error [${q}]: ${err?.message || 'unknown'}`); }
+    } catch (err: any) { warnings.push(`Searlo error [${item.label}]: ${err?.message || 'unknown'}`); }
   }
 
   if (strictFreshness && leads.length === 0 && undatedFallback.length > 0) {
-    warnings.push(`Used ${undatedFallback.length} undated buyer hits (no timestamps in snippets).`);
+    warnings.push(`Used ${undatedFallback.length} undated multi-site buyer hits (no timestamps in snippets).`);
     for (const r of undatedFallback.slice(0, MAX_DEMAND_LEADS)) {
       sourceCounts[r.source] = (sourceCounts[r.source] || 0) + 1;
       leads.push(r);
     }
   }
   return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
-   }
+}
 async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warnings: string[]): Promise<LeadRecord[]> {
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
@@ -352,7 +348,7 @@ async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<
     } catch (err: any) { warnings.push(`Bluesky error [${q}]: ${err?.message || 'unknown'}`); }
   }
   return leads.slice(0, MAX_SAAS_LEADS);
-                     }
+    }
 async function syncLeadsToSupabase(leads: LeadRecord[], warnings: string[]): Promise<number> {
   if (!leads.length || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return 0;
   try {
@@ -407,4 +403,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err: any) {
     return res.status(500).json({ ok: false, error: err?.message || 'Unhandled error in fetch-leads' });
   }
-}
+                         }
