@@ -33,7 +33,7 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}, ms = 8000
   } finally {
     clearTimeout(timer);
   }
-  }
+}
 const BLOCKED_DOMAINS = [
   'quora.com', 'preply.com', 'wyzant.com', 'superprof.com', 'teacheron.com',
   'upwork.com', 'fiverr.com', 'linkedin.com', 'indeed.com', 'glassdoor.com',
@@ -126,44 +126,17 @@ function extractEmail(text: string): string | null {
 
 function safeDomain(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'web'; }
-    }
+      }
 const DEMAND_QUERIES: { label: string; query: string }[] = [
-  {
-    label: 'Quran & Arabic (Multi-Site)',
-    query: '(site:reddit.com OR site:facebook.com OR site:x.com OR site:mumsnet.com OR site:gumtree.com) ("looking for" OR "need a" OR "recommend" OR "suggest" OR "required") ("Quran tutor" OR "Arabic tutor" OR "Quran teacher" OR "Tajweed")',
-  },
-  {
-    label: 'Islamic Studies (Multi-Site)',
-    query: '(site:reddit.com OR site:facebook.com OR site:x.com OR site:expat.com) ("looking for" OR "seeking" OR "suggest" OR "required") ("Islamic studies tutor" OR "Islamic teacher" OR "Arabic teacher")',
-  },
-  {
-    label: 'English & ESL (Multi-Site)',
-    query: '(site:reddit.com OR site:facebook.com OR site:x.com OR site:mumsnet.com OR site:expat.com) ("looking for" OR "need a" OR "recommend" OR "suggest") ("English tutor" OR "ESL tutor" OR "IELTS tutor")',
-  },
-  {
-    label: 'Math & STEM (Multi-Site)',
-    query: '(site:reddit.com OR site:mumsnet.com OR site:gumtree.com OR site:kijiji.ca OR site:craigslist.org) ("looking for" OR "need a" OR "recommend" OR "suggest" OR "required") ("math tutor" OR "physics tutor" OR "chemistry tutor" OR "GCSE tutor")',
-  },
-  {
-    label: 'School / AP / Humanities (Multi-Site)',
-    query: '(site:reddit.com OR site:facebook.com OR site:kijiji.ca OR site:craigslist.org) ("looking for" OR "need help" OR "suggest" OR "required") ("A-level tutor" OR "AP tutor" OR "biology tutor" OR "history tutor" OR "homework help")',
-  },
-  {
-    label: 'Writers & Editors (Multi-Site)',
-    query: '(site:reddit.com OR site:x.com OR site:problogger.com OR site:weworkremotely.com OR site:wellfound.com) ("looking for" OR "hiring" OR "required" OR "need a") ("copywriter" OR "freelance writer" OR "content writer" OR "ghostwriter" OR "editor")',
-  },
-  {
-    label: 'Design & Video (Multi-Site)',
-    query: '(site:reddit.com OR site:x.com OR site:contra.com OR site:wellfound.com) ("looking for" OR "hiring" OR "required" OR "suggest") ("graphic designer" OR "video editor" OR "web designer")',
-  },
-  {
-    label: 'Virtual Assistants (Multi-Site)',
-    query: '(site:reddit.com OR site:facebook.com OR site:x.com OR site:onlinejobs.ph OR site:contra.com) ("looking for" OR "hiring" OR "required" OR "need a") ("virtual assistant" OR "executive assistant" OR "admin assistant")',
-  },
-  {
-    label: 'Open Web Buyer Intent',
-    query: '("looking for" OR "need a" OR "suggest" OR "required") ("Quran tutor" OR "Arabic tutor" OR "ESL tutor" OR "math tutor" OR "copywriter" OR "virtual assistant") -site:quora.com -site:preply.com -site:wyzant.com -site:superprof.com -site:teacheron.com -site:upwork.com -site:fiverr.com -site:linkedin.com -site:indeed.com',
-  },
+  { label: 'Quran Tutor', query: 'looking for Quran tutor online' },
+  { label: 'Arabic Tutor', query: 'need Arabic tutor or teacher' },
+  { label: 'Islamic Studies', query: 'Islamic studies tutor required' },
+  { label: 'ESL Tutor', query: 'looking for English ESL IELTS tutor' },
+  { label: 'Math Tutor', query: 'need math physics chemistry tutor' },
+  { label: 'GCSE Tutor', query: 'looking for GCSE A-level tutor' },
+  { label: 'Copywriter', query: 'hiring freelance copywriter or writer' },
+  { label: 'Designer & Video', query: 'looking for graphic designer or video editor' },
+  { label: 'Virtual Assistant', query: 'virtual assistant required remote' },
 ];
 
 async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, countryFilter: string, warnings: string[]) {
@@ -190,12 +163,15 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
       const url = new URL('https://api.searlo.tech/api/v1/search/web');
       url.searchParams.set('q', item.query);
       url.searchParams.set('num', '20');
-      url.searchParams.set('dateRestrict', 'd3');
 
       const res = await fetchWithTimeout(url.toString(), {
         headers: { 'x-api-key': SEARLO_API_KEY, Authorization: `Bearer ${SEARLO_API_KEY}` },
       }, 8000);
-      if (!res.ok) { warnings.push(`Searlo HTTP ${res.status} [${item.label}]`); continue; }
+      if (!res.ok) {
+        const errText = (await res.text().catch(() => '')).slice(0, 220);
+        warnings.push(`Searlo HTTP ${res.status} [${item.label}]: ${errText || 'no body'}`);
+        continue;
+      }
 
       const data = await res.json();
       const hits: any[] = data?.organic || data?.results || data?.data?.results || data?.items || [];
@@ -250,14 +226,14 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
   }
 
   if (strictFreshness && leads.length === 0 && undatedFallback.length > 0) {
-    warnings.push(`Used ${undatedFallback.length} undated multi-site buyer hits (no timestamps in snippets).`);
+    warnings.push(`Used ${undatedFallback.length} undated Searlo buyer hits (no timestamps in snippets).`);
     for (const r of undatedFallback.slice(0, MAX_DEMAND_LEADS)) {
       sourceCounts[r.source] = (sourceCounts[r.source] || 0) + 1;
       leads.push(r);
     }
   }
   return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
-}
+    }
 async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warnings: string[]): Promise<LeadRecord[]> {
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
@@ -348,7 +324,7 @@ async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<
     } catch (err: any) { warnings.push(`Bluesky error [${q}]: ${err?.message || 'unknown'}`); }
   }
   return leads.slice(0, MAX_SAAS_LEADS);
-    }
+                                     }
 async function syncLeadsToSupabase(leads: LeadRecord[], warnings: string[]): Promise<number> {
   if (!leads.length || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return 0;
   try {
@@ -403,4 +379,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err: any) {
     return res.status(500).json({ ok: false, error: err?.message || 'Unhandled error in fetch-leads' });
   }
-                         }
+}
