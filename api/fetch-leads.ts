@@ -47,7 +47,7 @@ const SELLER_SPAM_REGEX =
   /\b(i am a tutor|i am a teacher|i offer tutoring|we are a tutoring agency|book a free trial|dm me for classes|register now|enroll now|our institute|our academy|whatsapp me for|hire me|available for hire|my portfolio)\b/i;
 
 const BUYER_INTENT_REGEX =
-  /\b(looking for( a| an)?|need( a| an)?|seeking( a| an)?|anyone recommend|can anyone recommend|recommend( a| an)?|anyone know( a| an)?|searching for( a| an)?|want to hire|trying to find( a| an)?|need help with|looking to hire|hiring( a| an)?)\b/i;
+  /\b(looking for|need a|need an|need help|need someone|seeking|recommend|anyone know|searching for|want to hire|trying to find|looking to hire|hiring|searching|in need of|where to find|suggestions for)\b/i;
 
 const OFF_NICHE_NOISE_REGEX =
   /\b(fitness|gym|puregym|magic: the gathering|mtg|vtuber|vroid|crypto|forex|onlyfans|adult|casino|betting|poker|gaming|world of warcraft|esports|software engineer|devops|kubernetes|rust developer|solidity|web3)\b/i;
@@ -83,8 +83,8 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     else if (/\b(editor|proofreader)\b/.test(lower)) skill = 'Editor';
     return { niche: 'Digital, Creative & Admin', skill, tags: ['freelance', 'creative', 'admin', 'digital'] };
   }
-  if (/\b(online tutor|private tutor|home tutor|academic coach|study coach|mentor)\b/.test(lower)) {
-    return { niche: 'Languages & Islamic Studies', skill: 'Online Tutor', tags: ['tutoring', 'online-learning'] };
+  if (/\b(teacher|tutor|educator|lecturer|professor|teaching assistant|instructional|curriculum|mentor|academic coach|study coach)\b/.test(lower)) {
+    return { niche: 'Languages & Islamic Studies', skill: /\btutor\b/.test(lower) ? 'Online Tutor' : 'Teacher / Educator', tags: ['teaching', 'tutoring', 'education'] };
   }
   return null;
 }
@@ -123,7 +123,7 @@ function extractEmail(text: string): string | null {
 
 function safeDomain(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'web'; }
-  }
+      }
 const DEMAND_QUERIES: { label: string; query: string }[] = [
   { label: 'Quran & Arabic', query: '("looking for" OR "need a" OR "recommend a") ("Quran tutor" OR "Quran teacher" OR "Arabic tutor" OR "Tajweed") -site:quora.com -site:preply.com -site:upwork.com -site:fiverr.com' },
   { label: 'Islamic Studies', query: '("looking for" OR "need a" OR "seeking") ("Islamic studies tutor" OR "Islamic teacher" OR "Arabic teacher") -site:quora.com -site:linkedin.com' },
@@ -214,14 +214,17 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
     } catch (err: any) { warnings.push(`Searlo error [${item.label}]: ${err?.message || 'unknown'}`); }
   }
   return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
-  }
+        }
 async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warnings: string[]): Promise<LeadRecord[]> {
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
 
-  const pushLead = (title: string, description: string, company: string, url: string, source: string, platform: string, location: string, publishedAt: string | null) => {
+  const pushLead = (
+    title: string, description: string, company: string, url: string,
+    source: string, platform: string, location: string, publishedAt: string | null
+  ) => {
     if (!url || seenUrls.has(url) || leads.length >= MAX_SUPPLY_LEADS) return;
-    const classified = classifyNicheAndSkill(`${title} ${description}`);
+    const classified = classifyNicheAndSkill(title) || classifyNicheAndSkill(`${title} ${description.slice(0, 200)}`);
     if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) return;
     const country = inferCountry(`${location} ${title}`);
     if (countryFilter && country.toLowerCase() !== countryFilter.toLowerCase()) return;
@@ -231,28 +234,40 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
       description: description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500),
       lead_type: 'Supply', country, location: location || 'Worldwide', source, platform,
       source_url: url, contact_url: url, contact_email: extractEmail(description),
-      contact_name: company || source, name: company || source, skill: classified.skill, skill_needed: classified.skill,
-      category: classified.niche, niche: classified.niche, tags: [...classified.tags, 'supply', 'remote-role'],
+      contact_name: company || source, name: company || source,
+      skill: classified.skill, skill_needed: classified.skill,
+      category: classified.niche, niche: classified.niche,
+      tags: [...classified.tags, 'supply', 'remote-role'],
       status: 'New', published_at: publishedAt || new Date().toISOString(),
     });
   };
 
-  for (const cfg of [
+  const sources = [
     { url: 'https://remoteok.com/api', src: 'RemoteOK', plat: 'remoteok.com', mode: 'rok' },
     { url: 'https://remotive.com/api/remote-jobs?limit=60', src: 'Remotive', plat: 'remotive.com', mode: 'rem' },
     { url: 'https://www.arbeitnow.com/api/job-board-api', src: 'Arbeitnow', plat: 'arbeitnow.com', mode: 'arb' },
     { url: 'https://himalayas.app/jobs/api?limit=50', src: 'Himalayas', plat: 'himalayas.app', mode: 'him' },
     { url: 'https://jobicy.com/api/v2/remote-jobs?count=50', src: 'Jobicy', plat: 'jobicy.com', mode: 'job' },
-  ]) {
+    { url: 'https://jobicy.com/api/v2/remote-jobs?count=50&tag=teacher,tutor,education', src: 'Jobicy', plat: 'jobicy.com', mode: 'job' },
+    { url: 'https://jobicy.com/api/v2/remote-jobs?count=50&industry=copywriting', src: 'Jobicy', plat: 'jobicy.com', mode: 'job' },
+    { url: 'https://jobicy.com/api/v2/remote-jobs?count=50&industry=admin-support', src: 'Jobicy', plat: 'jobicy.com', mode: 'job' },
+    { url: 'https://himalayas.app/jobs/api/search?q=teacher&sort=recent', src: 'Himalayas', plat: 'himalayas.app', mode: 'him' },
+    { url: 'https://himalayas.app/jobs/api/search?q=tutor&sort=recent', src: 'Himalayas', plat: 'himalayas.app', mode: 'him' },
+    { url: 'https://himalayas.app/jobs/api/search?q=english%20teacher&sort=recent', src: 'Himalayas', plat: 'himalayas.app', mode: 'him' },
+    { url: 'https://himalayas.app/jobs/api/search?q=arabic&sort=recent', src: 'Himalayas', plat: 'himalayas.app', mode: 'him' },
+  ];
+
+  for (const cfg of sources) {
+    if (leads.length >= MAX_SUPPLY_LEADS) break;
     try {
       const r = await fetchWithTimeout(cfg.url, {}, 7000);
       if (!r.ok) continue;
       const j = await r.json();
       if (cfg.mode === 'rok' && Array.isArray(j)) for (const x of j.slice(1, 100)) pushLead(x.position || '', x.description || '', x.company || cfg.src, x.url || '', cfg.src, cfg.plat, x.location || 'Worldwide', x.date ? new Date(x.date).toISOString() : null);
-      if (cfg.mode === 'rem') for (const x of j?.jobs || []) pushLead(x.title || '', x.description || '', x.company_name || cfg.src, x.url || '', cfg.src, cfg.plat, x.candidate_required_location || 'Worldwide', x.publication_date ? new Date(x.publication_date).toISOString() : null);
-      if (cfg.mode === 'arb') for (const x of j?.data || []) pushLead(x.title || '', x.description || '', x.company_name || cfg.src, x.url || '', cfg.src, cfg.plat, x.location || 'Worldwide', x.created_at ? new Date(x.created_at * 1000).toISOString() : null);
-      if (cfg.mode === 'him') for (const x of j?.jobs || []) pushLead(x.title || '', x.description || x.excerpt || '', x.companyName || cfg.src, x.applicationLink || x.guid || '', cfg.src, cfg.plat, Array.isArray(x.locationRestrictions) && x.locationRestrictions.length ? x.locationRestrictions.join(', ') : 'Worldwide', x.pubDate ? new Date(x.pubDate * 1000).toISOString() : null);
-      if (cfg.mode === 'job') for (const x of j?.jobs || []) pushLead(x.jobTitle || '', x.jobDescription || x.jobExcerpt || '', x.companyName || cfg.src, x.url || '', cfg.src, cfg.plat, x.jobGeo || 'Worldwide', x.pubDate ? new Date(x.pubDate).toISOString() : null);
+      else if (cfg.mode === 'rem') for (const x of j?.jobs || []) pushLead(x.title || '', x.description || '', x.company_name || cfg.src, x.url || '', cfg.src, cfg.plat, x.candidate_required_location || 'Worldwide', x.publication_date ? new Date(x.publication_date).toISOString() : null);
+      else if (cfg.mode === 'arb') for (const x of j?.data || []) pushLead(x.title || '', x.description || '', x.company_name || cfg.src, x.url || '', cfg.src, cfg.plat, x.location || 'Worldwide', x.created_at ? new Date(x.created_at * 1000).toISOString() : null);
+      else if (cfg.mode === 'him') for (const x of j?.jobs || []) pushLead(x.title || '', x.description || x.excerpt || '', x.companyName || cfg.src, x.applicationLink || x.guid || '', cfg.src, cfg.plat, Array.isArray(x.locationRestrictions) && x.locationRestrictions.length ? x.locationRestrictions.join(', ') : 'Worldwide', x.pubDate ? new Date(x.pubDate * 1000).toISOString() : null);
+      else if (cfg.mode === 'job') for (const x of j?.jobs || []) pushLead(x.jobTitle || '', x.jobDescription || x.jobExcerpt || '', x.companyName || cfg.src, x.url || '', cfg.src, cfg.plat, x.jobGeo || 'Worldwide', x.pubDate ? new Date(x.pubDate).toISOString() : null);
     } catch (e: any) { warnings.push(`${cfg.src} error: ${e?.message || 'unknown'}`); }
   }
   return leads.slice(0, MAX_SUPPLY_LEADS);
@@ -290,7 +305,7 @@ async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<
     } catch (err: any) { warnings.push(`Bluesky error [${q}]: ${err?.message || 'unknown'}`); }
   }
   return leads.slice(0, MAX_SAAS_LEADS);
-     }
+}
 async function syncLeadsToSupabase(leads: LeadRecord[], warnings: string[]): Promise<number> {
   if (!leads.length || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return 0;
   try {
@@ -348,4 +363,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       error: err?.message || 'Unhandled error in fetch-leads',
     });
   }
-                    }
+}
