@@ -181,6 +181,7 @@ async function getLeads(supabase: any) {
 
   return rows;
 }
+
 export default async function handler(req: any, res: any) {
   try {
     const supabase = getSupabaseAdmin();
@@ -230,9 +231,15 @@ export default async function handler(req: any, res: any) {
     const action = String(body.action || "").trim();
 
     /*
-     * CREATE INVITE
+     * CREATE INVITE / REFERRAL LINK
      */
-    if (action === "create_invite") {
+    if (
+      action === "create_invite" ||
+      action === "create_referral_link" ||
+      action === "createReferralLink" ||
+      action === "create_link" ||
+      action === "create_referral"
+    ) {
       const email = String(body.email || "")
         .trim()
         .toLowerCase();
@@ -382,4 +389,4 @@ export default async function handler(req: any, res: any) {
       error: error?.message || "Admin API failed.",
     });
   }
-          }
+                          }
