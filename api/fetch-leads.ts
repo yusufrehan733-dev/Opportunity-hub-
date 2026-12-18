@@ -38,7 +38,14 @@ const BLOCKED_DOMAINS = [
   'quora.com', 'preply.com', 'wyzant.com', 'superprof.com', 'teacheron.com',
   'upwork.com', 'fiverr.com', 'linkedin.com', 'indeed.com', 'glassdoor.com',
   'freelancer.com', 'toptal.com', 'peopleperhour.com', 'guru.com', 'cambly.com', 'italki.com',
+  'google.com', 'youtube.com', 'youtu.be',
+  'ziprecruiter.com', 'jobleads.com', 'seek.com', 'remotejobs.io',
+  'themomproject.com', 'avilava.com', 'virtustant.com', 'thevirtualgurus.com', 'vavavirtual.com',
+  'eslcafe.com', 'livelingua.com', 'findtutors.co.uk', 'tutorful.co.uk', 'universitytutor.com', 'upchieve.org',
 ];
+
+const BLOCKED_URL_PATH_REGEX =
+  /(\/goto\?url=|\/jobs?(\/|$)|\/careers?(\/|$)|\/projects?(\/|$)|\/company\/|\/hire-)/i;
 
 const SOUTH_ASIA_NOISE_REGEX =
   /\b(india|indian|rupees?|inr|pakistan|pakistani|pkr|lahore|karachi|islamabad|rawalpindi|bangladesh|dhaka|nepal|sri lanka)\b/i;
@@ -49,6 +56,9 @@ const FB_SOUTH_ASIA_EXCLUDE_REGEX =
 const SELLER_SPAM_REGEX =
   /\b(i am a tutor|i am a teacher|i offer tutoring|we are a tutoring agency|book a free trial|dm me for classes|register now|enroll now|our institute|our academy|whatsapp me for|hire me|available for hire|my portfolio)\b/i;
 
+const JOB_BOARD_NOISE_REGEX =
+  /\b(now hiring|hiring now|jobs hiring|browse \d+\+|open positions|1-click apply|apply early|work from home jobs|contract to hire|1099|required experience and qualifications|become a virtual assistant|best freelance .+ for hire|vetted freelance|agency|agencies|staffing|recruiting)\b/i;
+
 const DEMAND_BUYER_INTENT_REGEX =
   /\b(looking for|need a|need an|need help|need someone|seeking|recommend|suggest|suggestions|required|anyone know|searching for|want to hire|trying to find|looking to hire|hiring|searching|in need of|where to find)\b/i;
 
@@ -57,7 +67,10 @@ const OFF_NICHE_NOISE_REGEX =
 
 function isBlockedUrl(url: string): boolean {
   const lower = (url || '').toLowerCase();
-  return BLOCKED_DOMAINS.some((domain) => lower.includes(domain));
+  return (
+    BLOCKED_DOMAINS.some((domain) => lower.includes(domain)) ||
+    BLOCKED_URL_PATH_REGEX.test(lower)
+  );
 }
 
 function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string; tags: string[] } | null {
@@ -126,7 +139,7 @@ function extractEmail(text: string): string | null {
 
 function safeDomain(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'web'; }
-      }
+            }
 const DEMAND_QUERIES: { label: string; query: string }[] = [
   { label: 'Quran Tutor', query: 'looking for Quran tutor online' },
   { label: 'Arabic Tutor', query: 'need Arabic tutor or teacher' },
@@ -190,7 +203,13 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
         const platform = safeDomain(link);
         const isFacebook = platform.includes('facebook.com') || platform.includes('fb.com');
 
-        if (isBlockedUrl(link) || SELLER_SPAM_REGEX.test(combined) || SOUTH_ASIA_NOISE_REGEX.test(combined) || (isFacebook && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))) {
+        if (
+          isBlockedUrl(link) ||
+          SELLER_SPAM_REGEX.test(combined) ||
+          JOB_BOARD_NOISE_REGEX.test(combined) ||
+          SOUTH_ASIA_NOISE_REGEX.test(combined) ||
+          (isFacebook && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))
+        ) {
           droppedByReason.blocked_or_spam += 1; continue;
         }
         if (!DEMAND_BUYER_INTENT_REGEX.test(combined)) { droppedByReason.low_buyer_intent += 1; continue; }
@@ -233,7 +252,7 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
     }
   }
   return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
-    }
+}
 async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warnings: string[]): Promise<LeadRecord[]> {
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
@@ -324,7 +343,7 @@ async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<
     } catch (err: any) { warnings.push(`Bluesky error [${q}]: ${err?.message || 'unknown'}`); }
   }
   return leads.slice(0, MAX_SAAS_LEADS);
-                                     }
+        }
 async function syncLeadsToSupabase(leads: LeadRecord[], warnings: string[]): Promise<number> {
   if (!leads.length || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return 0;
   try {
@@ -379,4 +398,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err: any) {
     return res.status(500).json({ ok: false, error: err?.message || 'Unhandled error in fetch-leads' });
   }
-}
+      }
