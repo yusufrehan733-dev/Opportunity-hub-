@@ -337,14 +337,20 @@ export function hasOldSnippetDate(text?: string | null): boolean {
     }
   }
 
+  // Matches both "Apr 15, 2024" AND "15 Apr 2024" / "27 Sept 2014" / "29 Feb 2016"
+  const monthNames = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*";
   const dateMatches = text.match(
-    /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b/gi
+    new RegExp(
+      `\\b(?:${monthNames}\\s+\\d{1,2},?\\s+\\d{4}|\\d{1,2}\\s+${monthNames},?\\s+\\d{4})\\b`,
+      "gi"
+    )
   );
   if (!dateMatches) return false;
 
-  const maxAgeMs = MAX_RECENT_SNIPPET_DAYS * 24 * 60 * 60 * 1000;
+  const maxAgeMs = MAX_DEMAND_AGE_HOURS * 60 * 60 * 1000; // strict 72-hour window
   for (const m of dateMatches) {
-    const parsed = new Date(m);
+    const normalized = m.replace(/\bSept\b/i, "Sep");
+    const parsed = new Date(normalized);
     if (!Number.isNaN(parsed.getTime())) {
       const ageMs = Date.now() - parsed.getTime();
       if (ageMs > maxAgeMs) return true;
@@ -360,7 +366,7 @@ export function shuffleArray<T>(items: T[]): T[] {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
-      }
+  }
 export interface SkillDetails {
   primarySkill: string;
   category: string;
@@ -643,7 +649,7 @@ export async function qualifyAndBuildDemandLead(params: QualifyDemandParams): Pr
     published_at: params.publishedIso || params.nowIso,
     created_at: params.nowIso,
   };
-}
+  }
 export interface DemandFetchParams {
   country?: string;
   niche?: string;
@@ -753,7 +759,7 @@ export async function fetchMixedCountrySkillDemand(params: DemandFetchParams = {
         "x-api-key": SEARLO_API_KEY,
         "User-Agent": "OpportunityHubCollector/1.0",
       },
-      signal: AbortSignal.timeout(6500),
+      signal: AbortSignal.timeout(9000),
     });
     const rawText = await res.text().catch(() => "");
     return { ok: res.ok, status: res.status, rawText };
@@ -1032,7 +1038,7 @@ export async function fetchSupplyLeads(params: SupplyFetchParams = {}): Promise<
   ]);
 
   return shuffleArray(leads).slice(0, maxTarget);
-    }
+      }
 export interface SaasFetchParams {
   niche?: string;
   limit?: number;
@@ -1165,60 +1171,63 @@ export async function fetchSaasLeads(params: SaasFetchParams = {}): Promise<Lead
     });
   };
 
+  // Only call searchPosts when authenticated (public.api.bsky.app returns 403 for unauthenticated searchPosts)
   const token = await getBlueskySessionToken(warnings);
-  const searchBase = token ? "https://api.bsky.app" : "https://public.api.bsky.app";
-  const postHeaders: Record<string, string> = { Accept: "application/json" };
   if (token) {
-    postHeaders.Authorization = `Bearer ${token}`;
-  }
+    const postHeaders: Record<string, string> = {
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+    };
 
-  for (let i = 0; i < bskyQueries.length; i += 4) {
-    if (leads.length >= maxTarget) break;
-    await Promise.allSettled(
-      bskyQueries.slice(i, i + 4).map(async (q) => {
-        if (leads.length >= maxTarget) return;
-        try {
-          const url = new URL(`${searchBase}/xrpc/app.bsky.feed.searchPosts`);
-          url.searchParams.set("q", q);
-          url.searchParams.set("limit", "25");
-          url.searchParams.set("sort", "latest");
+    for (let i = 0; i < bskyQueries.length; i += 4) {
+      if (leads.length >= maxTarget) break;
+      await Promise.allSettled(
+        bskyQueries.slice(i, i + 4).map(async (q) => {
+          if (leads.length >= maxTarget) return;
+          try {
+            const url = new URL("https://api.bsky.app/xrpc/app.bsky.feed.searchPosts");
+            url.searchParams.set("q", q);
+            url.searchParams.set("limit", "25");
+            url.searchParams.set("sort", "latest");
 
-          const res = await fetch(url.toString(), {
-            method: "GET",
-            headers: postHeaders,
-            signal: AbortSignal.timeout(5500),
-          });
-          const rawText = await res.text().catch(() => "");
-          if (!res.ok) {
-            warnings.push(`Bluesky searchPosts HTTP ${res.status} [${q}]: ${rawText.slice(0, 90)}`);
-            return;
-          }
+            const res = await fetch(url.toString(), {
+              method: "GET",
+              headers: postHeaders,
+              signal: AbortSignal.timeout(5500),
+            });
+            const rawText = await res.text().catch(() => "");
+            if (!res.ok) {
+              warnings.push(`Bluesky searchPosts HTTP ${res.status} [${q}]`);
+              return;
+            }
 
-          const data = JSON.parse(rawText || "{}") as { posts?: Record<string, unknown>[] };
-          for (const post of Array.isArray(data?.posts) ? data.posts : []) {
-            if (leads.length >= maxTarget) break;
-            const record = (post?.record as Record<string, unknown> | undefined) || {};
-            const author = (post?.author as Record<string, unknown> | undefined) || {};
-            const handle = String(author.handle || "bsky.user");
-            const rkey = String(post?.uri || "").split("/").pop() || "";
-            const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
-            addCandidate(
-              String(record.text || ""),
-              postUrl,
-              String(author.displayName || handle),
-              record.createdAt || post?.indexedAt,
-              "bluesky"
+            const data = JSON.parse(rawText || "{}") as { posts?: Record<string, unknown>[] };
+            for (const post of Array.isArray(data?.posts) ? data.posts : []) {
+              if (leads.length >= maxTarget) break;
+              const record = (post?.record as Record<string, unknown> | undefined) || {};
+              const author = (post?.author as Record<string, unknown> | undefined) || {};
+              const handle = String(author.handle || "bsky.user");
+              const rkey = String(post?.uri || "").split("/").pop() || "";
+              const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : "";
+              addCandidate(
+                String(record.text || ""),
+                postUrl,
+                String(author.displayName || handle),
+                record.createdAt || post?.indexedAt,
+                "bluesky"
+              );
+            }
+          } catch (err) {
+            warnings.push(
+              `Bluesky searchPosts error [${q}]: ${err instanceof Error ? err.message : String(err)}`
             );
           }
-        } catch (err) {
-          warnings.push(
-            `Bluesky searchPosts error [${q}]: ${err instanceof Error ? err.message : String(err)}`
-          );
-        }
-      })
-    );
+        })
+      );
+    }
   }
 
+  // Public Bluesky actor discovery (works without login, no 403)
   if (leads.length < maxTarget) {
     for (const q of [
       "tutor",
@@ -1398,4 +1407,4 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       warnings,
     });
   }
-  }
+    }
