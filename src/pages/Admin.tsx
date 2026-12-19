@@ -78,57 +78,36 @@ type LeadStats = {
   lastInsertError?: string;
 };
 
-/*
- * These are the actual per-type inserted counts returned
- * by the current lead collector.
- */
 type InsertedByType = {
   Demand: number;
   Supply: number;
   SaaS: number;
 };
 
-/*
- * The current API returns one aggregate stats object.
- * We keep it separate from the per-type inserted counts
- * so the Admin page does not falsely show the same
- * aggregate diagnostics as three separate type diagnostics.
- */
 type LeadFetchDiagnostics = {
   overall: LeadStats;
   insertedByType: InsertedByType;
 };
 
-async function adminRequest(
-  action: string,
-  options: RequestInit = {}
-) {
+async function adminRequest(action: string, options: RequestInit = {}) {
   const {
     data: { session },
   } = await supabase.auth.getSession();
 
   if (!session?.access_token) {
-    throw new Error(
-      "Admin session not found."
-    );
+    throw new Error("Admin session not found.");
   }
 
-  const response = await fetch(
-    `/api/admin?action=${action}`,
-    {
-      ...options,
-      headers: {
-        "Content-Type":
-          "application/json",
-        Authorization:
-          `Bearer ${session.access_token}`,
-        ...(options.headers || {}),
-      },
-    }
-  );
+  const response = await fetch(`/api/admin?action=${action}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.access_token}`,
+      ...(options.headers || {}),
+    },
+  });
 
-  const text =
-    await response.text();
+  const text = await response.text();
 
   let data: any;
 
@@ -141,19 +120,13 @@ async function adminRequest(
   }
 
   if (!response.ok) {
-    throw new Error(
-      data?.error ||
-        data?.message ||
-        "Admin request failed."
-    );
+    throw new Error(data?.error || data?.message || "Admin request failed.");
   }
 
   return data;
 }
 
-function dateText(
-  value?: string | null
-) {
+function dateText(value?: string | null) {
   if (!value) {
     return "—";
   }
@@ -166,158 +139,89 @@ function dateText(
 
   return date.toLocaleDateString();
 }
-
 export default function Admin() {
   const navigate = useNavigate();
 
-  const [section, setSection] =
-    useState<AdminSection>(
-      "overview"
-    );
+  const [section, setSection] = useState<AdminSection>("overview");
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [leads, setLeads] = useState<AdminLead[]>([]);
+  const [invites, setInvites] = useState<Invite[]>([]);
+  const [overview, setOverview] = useState<OverviewData>({
+    users: 0,
+    activeUsers: 0,
+    demand: 0,
+    supply: 0,
+    saas: 0,
+    invites: 0,
+  });
 
-  const [users, setUsers] =
-    useState<AdminUser[]>([]);
-
-  const [leads, setLeads] =
-    useState<AdminLead[]>([]);
-
-  const [invites, setInvites] =
-    useState<Invite[]>([]);
-
-  const [overview, setOverview] =
-    useState<OverviewData>({
-      users: 0,
-      activeUsers: 0,
-      demand: 0,
-      supply: 0,
-      saas: 0,
-      invites: 0,
-    });
-
-  const [loading, setLoading] =
-    useState(false);
-
-  const [error, setError] =
-    useState("");
-
-  const [fetchingLeads, setFetchingLeads] =
-    useState(false);
-
-  const [fetchResult, setFetchResult] =
-    useState("");
-
-  const [
-    fetchDiagnostics,
-    setFetchDiagnostics,
-  ] =
-    useState<LeadFetchDiagnostics | null>(
-      null
-    );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [fetchingLeads, setFetchingLeads] = useState(false);
+  const [fetchResult, setFetchResult] = useState("");
+  const [fetchDiagnostics, setFetchDiagnostics] =
+    useState<LeadFetchDiagnostics | null>(null);
 
   async function loadData() {
     try {
       setLoading(true);
       setError("");
 
-      const data =
-        await adminRequest(
-          "overview"
-        );
+      const data = await adminRequest("overview");
 
       setOverview({
         users: data.users ?? 0,
-        activeUsers:
-          data.activeUsers ?? 0,
+        activeUsers: data.activeUsers ?? 0,
         demand: data.demand ?? 0,
         supply: data.supply ?? 0,
         saas: data.saas ?? 0,
         invites: data.invites ?? 0,
       });
 
-      if (
-        Array.isArray(data.usersList)
-      ) {
-        setUsers(
-          data.usersList
-        );
+      if (Array.isArray(data.usersList)) {
+        setUsers(data.usersList);
+      } else if (Array.isArray(data.users)) {
+        setUsers(data.users);
       }
 
-      if (
-        Array.isArray(data.leads)
-      ) {
+      if (Array.isArray(data.leads)) {
         setLeads(data.leads);
       }
 
-      if (
-        Array.isArray(
-          data.invitesList
-        )
-      ) {
-        setInvites(
-          data.invitesList
-        );
+      if (Array.isArray(data.invitesList)) {
+        setInvites(data.invitesList);
+      } else if (Array.isArray(data.invites)) {
+        setInvites(data.invites);
       }
 
       if (section === "users") {
-        const userData =
-          await adminRequest(
-            "users"
-          );
-
-        if (
-          Array.isArray(
-            userData.users
-          )
-        ) {
-          setUsers(
-            userData.users
-          );
+        const userData = await adminRequest("users");
+        if (Array.isArray(userData.users)) {
+          setUsers(userData.users);
         }
       }
 
       if (section === "leads") {
-        const leadData =
-          await adminRequest(
-            "leads"
-          );
-
-        if (
-          Array.isArray(
-            leadData.leads
-          )
-        ) {
-          setLeads(
-            leadData.leads
-          );
+        const leadData = await adminRequest("leads");
+        if (Array.isArray(leadData.leads)) {
+          setLeads(leadData.leads);
         }
       }
 
       if (section === "links") {
-        const inviteData =
-          await adminRequest(
-            "invites"
-          );
-
-        if (
-          Array.isArray(
-            inviteData.invites
-          )
-        ) {
-          setInvites(
-            inviteData.invites
-          );
+        const inviteData = await adminRequest("invites");
+        if (Array.isArray(inviteData.invites)) {
+          setInvites(inviteData.invites);
         }
       }
     } catch (err: any) {
-      setError(
-        err?.message ||
-          "Failed to load admin data."
-      );
+      setError(err?.message || "Failed to load admin data.");
     } finally {
       setLoading(false);
     }
-    }
-    async function fetchRealLeads() {
+  }
+
+  async function fetchRealLeads() {
     try {
       setFetchingLeads(true);
       setFetchResult("");
@@ -329,26 +233,18 @@ export default function Admin() {
       } = await supabase.auth.getSession();
 
       if (!session?.access_token) {
-        throw new Error(
-          "Admin session not found."
-        );
+        throw new Error("Admin session not found.");
       }
 
-      const response = await fetch(
-        "/api/fetch-leads",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type":
-              "application/json",
-            Authorization:
-              `Bearer ${session.access_token}`,
-          },
-        }
-      );
+      const response = await fetch("/api/fetch-leads", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
 
-      const text =
-        await response.text();
+      const text = await response.text();
 
       let data: any;
 
@@ -360,101 +256,50 @@ export default function Admin() {
         );
       }
 
-      if (
-        !response.ok ||
-        data?.success === false
-      ) {
+      if (!response.ok || data?.success === false) {
         throw new Error(
-          data?.error ||
-            data?.message ||
-            "Real lead collection failed."
+          data?.error || data?.message || "Real lead collection failed."
         );
       }
 
-      const insertedByType =
-        data.insertedByType || {};
+      const insertedByType = data.insertedByType || {};
 
-      const normalizedInsertedByType: InsertedByType =
-        {
-          Demand:
-            typeof insertedByType.Demand ===
-            "number"
-              ? insertedByType.Demand
-              : 0,
+      const normalizedInsertedByType: InsertedByType = {
+        Demand:
+          typeof insertedByType.Demand === "number" ? insertedByType.Demand : 0,
+        Supply:
+          typeof insertedByType.Supply === "number" ? insertedByType.Supply : 0,
+        SaaS:
+          typeof insertedByType.SaaS === "number" ? insertedByType.SaaS : 0,
+      };
 
-          Supply:
-            typeof insertedByType.Supply ===
-            "number"
-              ? insertedByType.Supply
-              : 0,
+      const totalInserted = Object.values(normalizedInsertedByType).reduce(
+        (sum: number, value: number) => sum + value,
+        0
+      );
 
-          SaaS:
-            typeof insertedByType.SaaS ===
-            "number"
-              ? insertedByType.SaaS
-              : 0,
-        };
-
-      const totalInserted =
-        Object.values(
-          normalizedInsertedByType
-        ).reduce(
-          (
-            sum: number,
-            value: number
-          ) =>
-            sum + value,
-          0
-        );
-
-      const insertError =
-        data?.stats?.lastInsertError ||
-        "";
+      const insertError = data?.stats?.lastInsertError || "";
 
       if (insertError) {
         setFetchResult(
-          `Added ${totalInserted} leads — Demand: ${
-            normalizedInsertedByType.Demand
-          }, Supply: ${
-            normalizedInsertedByType.Supply
-          }, SaaS: ${
-            normalizedInsertedByType.SaaS
-          }\n\nOverall insert error: ${insertError}`
+          `Added ${totalInserted} leads — Demand: ${normalizedInsertedByType.Demand}, Supply: ${normalizedInsertedByType.Supply}, SaaS: ${normalizedInsertedByType.SaaS}\n\nOverall insert error: ${insertError}`
         );
       } else {
         setFetchResult(
-          `Added ${totalInserted} leads — Demand: ${
-            normalizedInsertedByType.Demand
-          }, Supply: ${
-            normalizedInsertedByType.Supply
-          }, SaaS: ${
-            normalizedInsertedByType.SaaS
-          }`
+          `Added ${totalInserted} leads — Demand: ${normalizedInsertedByType.Demand}, Supply: ${normalizedInsertedByType.Supply}, SaaS: ${normalizedInsertedByType.SaaS}`
         );
       }
 
-      /*
-       * IMPORTANT:
-       * The current API returns one aggregate stats object,
-       * not separate Demand/Supply/SaaS diagnostic objects.
-       *
-       * Store it once as OVERALL diagnostics instead of
-       * pretending it belongs separately to all three types.
-       */
       if (data.stats) {
         setFetchDiagnostics({
           overall: data.stats,
-          insertedByType:
-            normalizedInsertedByType,
+          insertedByType: normalizedInsertedByType,
         });
       }
 
       await loadData();
     } catch (err: any) {
-      setError(
-        err?.message ||
-          "Real lead collection failed."
-      );
+      setError(err?.message || "Real lead collection failed.");
     } finally {
       setFetchingLeads(false);
     }
@@ -462,35 +307,25 @@ export default function Admin() {
 
   async function updateUser(
     user: AdminUser,
-    action:
-      | "renew"
-      | "upgrade"
-      | "cancel"
-      | "deactivate"
-      | "activate",
+    action: "renew" | "upgrade" | "cancel" | "deactivate" | "activate",
     plan?: string
   ) {
     try {
       setError("");
 
-      await adminRequest(
-        "set_user",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            id: user.id,
-            action,
-            plan,
-          }),
-        }
-      );
+      await adminRequest("user_action", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "user_action",
+          id: user.id,
+          userAction: action,
+          plan,
+        }),
+      });
 
       await loadData();
     } catch (err: any) {
-      setError(
-        err?.message ||
-          "Failed to update user."
-      );
+      setError(err?.message || "Failed to update user.");
     }
   }
 
@@ -503,62 +338,30 @@ export default function Admin() {
     label: string;
     icon: any;
   }[] = [
-    {
-      id: "overview",
-      label: "Overview",
-      icon: ShieldCheck,
-    },
-    {
-      id: "users",
-      label: "Users",
-      icon: Users,
-    },
-    {
-      id: "leads",
-      label: "Leads",
-      icon: Target,
-    },
-    {
-      id: "referrals",
-      label: "Referrals",
-      icon: UserPlus,
-    },
-    {
-      id: "resellers",
-      label: "Resellers",
-      icon: Store,
-    },
-    {
-      id: "subscription",
-      label: "Subscription",
-      icon: CreditCard,
-    },
-    {
-      id: "links",
-      label: "Links",
-      icon: Link2,
-    },
+    { id: "overview", label: "Overview", icon: ShieldCheck },
+    { id: "users", label: "Users", icon: Users },
+    { id: "leads", label: "Leads", icon: Target },
+    { id: "referrals", label: "Referrals", icon: UserPlus },
+    { id: "resellers", label: "Resellers", icon: Store },
+    { id: "subscription", label: "Subscription", icon: CreditCard },
+    { id: "links", label: "Links", icon: Link2 },
   ];
-    return (
+
+  return (
     <div className="min-h-screen bg-black text-white">
       <div className="border-b border-[#222] bg-black">
         <div className="max-w-7xl mx-auto px-4 py-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <button
-                onClick={() =>
-                  navigate("/dashboard")
-                }
+                onClick={() => navigate("/dashboard")}
                 className="p-2 rounded-lg border border-[#333] bg-[#111]"
               >
                 <ArrowLeft size={17} />
               </button>
 
               <div>
-                <h1 className="text-xl font-semibold">
-                  Admin Dashboard
-                </h1>
-
+                <h1 className="text-xl font-semibold">Admin Dashboard</h1>
                 <p className="text-xs text-[#666] mt-1">
                   Opportunity Hub administration.
                 </p>
@@ -566,19 +369,13 @@ export default function Admin() {
             </div>
 
             <button
-              onClick={() =>
-                void loadData()
-              }
+              onClick={() => void loadData()}
               disabled={loading}
               className="flex items-center gap-2 px-3 py-2 rounded-lg border border-[#333] bg-[#111] text-xs disabled:opacity-50"
             >
               <RefreshCw
                 size={15}
-                className={
-                  loading
-                    ? "animate-spin"
-                    : ""
-                }
+                className={loading ? "animate-spin" : ""}
               />
               Refresh
             </button>
@@ -590,16 +387,12 @@ export default function Admin() {
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2 mb-6">
           {sections.map((item) => {
             const Icon = item.icon;
-
-            const active =
-              section === item.id;
+            const active = section === item.id;
 
             return (
               <button
                 key={item.id}
-                onClick={() =>
-                  setSection(item.id)
-                }
+                onClick={() => setSection(item.id)}
                 className={`flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-xs font-medium border ${
                   active
                     ? "bg-white text-black border-white"
@@ -620,33 +413,20 @@ export default function Admin() {
         )}
 
         {section === "overview" && (
-          <OverviewSection
-            overview={overview}
-            onRefresh={loadData}
-          />
+          <OverviewSection overview={overview} onRefresh={loadData} />
         )}
 
         {section === "users" && (
-          <UsersSection
-            users={users}
-            updateUser={updateUser}
-            loading={loading}
-          />
+          <UsersSection users={users} updateUser={updateUser} loading={loading} />
         )}
 
         {section === "leads" && (
           <LeadsSection
             leads={leads}
-            fetchRealLeads={
-              fetchRealLeads
-            }
-            fetchingLeads={
-              fetchingLeads
-            }
+            fetchRealLeads={fetchRealLeads}
+            fetchingLeads={fetchingLeads}
             fetchResult={fetchResult}
-            fetchDiagnostics={
-              fetchDiagnostics
-            }
+            fetchDiagnostics={fetchDiagnostics}
           />
         )}
 
@@ -675,16 +455,12 @@ export default function Admin() {
         )}
 
         {section === "links" && (
-          <LinksSection
-            invites={invites}
-            reload={loadData}
-          />
+          <LinksSection invites={invites} reload={loadData} />
         )}
       </div>
     </div>
   );
 }
-
 function OverviewSection({
   overview,
   onRefresh,
@@ -693,46 +469,19 @@ function OverviewSection({
   onRefresh: () => Promise<void>;
 }) {
   const cards = [
-    {
-      label: "Total Users",
-      value: overview.users,
-      icon: Users,
-    },
-    {
-      label: "Active Users",
-      value: overview.activeUsers,
-      icon: ShieldCheck,
-    },
-    {
-      label: "Demand Leads",
-      value: overview.demand,
-      icon: Target,
-    },
-    {
-      label: "Supply Leads",
-      value: overview.supply,
-      icon: Target,
-    },
-    {
-      label: "SaaS Leads",
-      value: overview.saas,
-      icon: Store,
-    },
-    {
-      label: "Invites",
-      value: overview.invites,
-      icon: Link2,
-    },
+    { label: "Total Users", value: overview.users, icon: Users },
+    { label: "Active Users", value: overview.activeUsers, icon: ShieldCheck },
+    { label: "Demand Leads", value: overview.demand, icon: Target },
+    { label: "Supply Leads", value: overview.supply, icon: Target },
+    { label: "SaaS Leads", value: overview.saas, icon: Store },
+    { label: "Invites", value: overview.invites, icon: Link2 },
   ];
 
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-semibold">
-            Overview
-          </h2>
-
+          <h2 className="text-xl font-semibold">Overview</h2>
           <p className="text-sm text-[#777] mt-1">
             Current Opportunity Hub activity.
           </p>
@@ -756,19 +505,11 @@ function OverviewSection({
               className="rounded-xl border border-[#222] bg-[#111] p-4"
             >
               <div className="flex items-center justify-between">
-                <div className="text-xs text-[#777]">
-                  {card.label}
-                </div>
-
-                <Icon
-                  size={17}
-                  className="text-[#888]"
-                />
+                <div className="text-xs text-[#777]">{card.label}</div>
+                <Icon size={17} className="text-[#888]" />
               </div>
 
-              <div className="text-2xl font-semibold mt-3">
-                {card.value}
-              </div>
+              <div className="text-2xl font-semibold mt-3">{card.value}</div>
             </div>
           );
         })}
@@ -785,12 +526,7 @@ function UsersSection({
   users: AdminUser[];
   updateUser: (
     user: AdminUser,
-    action:
-      | "renew"
-      | "upgrade"
-      | "cancel"
-      | "deactivate"
-      | "activate",
+    action: "renew" | "upgrade" | "cancel" | "deactivate" | "activate",
     plan?: string
   ) => Promise<void>;
   loading: boolean;
@@ -798,10 +534,7 @@ function UsersSection({
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-semibold">
-          Users
-        </h2>
-
+        <h2 className="text-xl font-semibold">Users</h2>
         <p className="text-sm text-[#777] mt-1">
           Manage user plans and account status.
         </p>
@@ -839,14 +572,10 @@ function UsersSection({
 
                     <span
                       className={`px-2 py-1 rounded-md bg-black border border-[#333] text-xs ${
-                        user.active
-                          ? "text-[#00c98b]"
-                          : "text-red-400"
+                        user.active ? "text-[#00c98b]" : "text-red-400"
                       }`}
                     >
-                      {user.active
-                        ? "Active"
-                        : "Inactive"}
+                      {user.active ? "Active" : "Inactive"}
                     </span>
 
                     {user.status && (
@@ -857,84 +586,53 @@ function UsersSection({
                   </div>
 
                   <div className="text-xs text-[#666] mt-3">
-                    Trial:{" "}
-                    {dateText(user.trial_start)}{" "}
-                    →{" "}
+                    Trial: {dateText(user.trial_start)} →{" "}
                     {dateText(user.trial_end)}
                   </div>
 
                   <div className="text-xs text-[#666] mt-1">
-                    Subscription ends:{" "}
-                    {dateText(
-                      user.subscription_end
-                    )}
+                    Subscription ends: {dateText(user.subscription_end)}
                   </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2 lg:justify-end">
                   <button
-                    onClick={() =>
-                      updateUser(user, "renew")
-                    }
+                    onClick={() => updateUser(user, "renew")}
                     className="px-3 py-2 rounded-lg bg-[#1b1b1b] border border-[#333] text-xs"
                   >
                     Renew
                   </button>
 
                   <button
-                    onClick={() =>
-                      updateUser(
-                        user,
-                        "upgrade",
-                        "Premium"
-                      )
-                    }
+                    onClick={() => updateUser(user, "upgrade", "Premium")}
                     className="px-3 py-2 rounded-lg bg-[#1b1b1b] border border-[#333] text-xs"
                   >
                     Premium
                   </button>
 
                   <button
-                    onClick={() =>
-                      updateUser(
-                        user,
-                        "upgrade",
-                        "Gold"
-                      )
-                    }
+                    onClick={() => updateUser(user, "upgrade", "Gold")}
                     className="px-3 py-2 rounded-lg bg-white text-black text-xs font-semibold"
                   >
                     Gold
                   </button>
 
                   <button
-                    onClick={() =>
-                      updateUser(user, "cancel")
-                    }
+                    onClick={() => updateUser(user, "cancel")}
                     className="px-3 py-2 rounded-lg bg-[#1b1b1b] border border-[#333] text-xs text-yellow-400"
                   >
                     Cancel
                   </button>
 
                   <button
-                    onClick={() =>
-                      updateUser(
-                        user,
-                        "deactivate"
-                      )
-                    }
+                    onClick={() => updateUser(user, "deactivate")}
                     className="px-3 py-2 rounded-lg bg-[#1b1b1b] border border-[#333] text-xs text-red-400"
                   >
                     Deactivate
                   </button>
 
                   <button
-                    onClick={() =>
-                      updateUser(
-                        user,
-                        "activate"
-                      )
-                    }
+                    onClick={() => updateUser(user, "activate")}
                     className="px-3 py-2 rounded-lg bg-[#1b1b1b] border border-[#333] text-xs text-[#00c98b]"
                   >
                     Activate
@@ -947,7 +645,7 @@ function UsersSection({
       )}
     </div>
   );
-      }
+}
 function LeadsSection({
   leads,
   fetchRealLeads,
@@ -959,21 +657,16 @@ function LeadsSection({
   fetchRealLeads: () => Promise<void>;
   fetchingLeads: boolean;
   fetchResult: string;
-  fetchDiagnostics:
-    | LeadFetchDiagnostics
-    | null;
+  fetchDiagnostics: LeadFetchDiagnostics | null;
 }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold">
-            Real Lead Collection
-          </h2>
-
+          <h2 className="text-xl font-semibold">Real Lead Collection</h2>
           <p className="text-sm text-[#777] mt-1">
-            Fetch fresh Demand, Supply and SaaS
-            leads from the real lead collector.
+            Fetch fresh Demand, Supply and SaaS leads from the real lead
+            collector.
           </p>
         </div>
 
@@ -984,16 +677,9 @@ function LeadsSection({
         >
           <RefreshCw
             size={16}
-            className={
-              fetchingLeads
-                ? "animate-spin"
-                : ""
-            }
+            className={fetchingLeads ? "animate-spin" : ""}
           />
-
-          {fetchingLeads
-            ? "Fetching..."
-            : "Fetch Real Leads"}
+          {fetchingLeads ? "Fetching..." : "Fetch Real Leads"}
         </button>
       </div>
 
@@ -1005,9 +691,7 @@ function LeadsSection({
 
       {fetchDiagnostics && (
         <div className="space-y-3">
-          <h3 className="text-sm font-semibold">
-            Collector Diagnostics
-          </h3>
+          <h3 className="text-sm font-semibold">Collector Diagnostics</h3>
 
           <div className="rounded-xl border border-[#222] bg-[#111] p-4">
             <div className="text-sm font-semibold mb-3">
@@ -1016,44 +700,23 @@ function LeadsSection({
 
             <div className="grid grid-cols-3 gap-3">
               <div className="rounded-lg border border-[#222] bg-black p-3">
-                <div className="text-xs text-[#777]">
-                  Demand
-                </div>
-
+                <div className="text-xs text-[#777]">Demand</div>
                 <div className="text-xl font-semibold mt-1">
-                  {
-                    fetchDiagnostics
-                      .insertedByType
-                      .Demand
-                  }
+                  {fetchDiagnostics.insertedByType.Demand}
                 </div>
               </div>
 
               <div className="rounded-lg border border-[#222] bg-black p-3">
-                <div className="text-xs text-[#777]">
-                  Supply
-                </div>
-
+                <div className="text-xs text-[#777]">Supply</div>
                 <div className="text-xl font-semibold mt-1">
-                  {
-                    fetchDiagnostics
-                      .insertedByType
-                      .Supply
-                  }
+                  {fetchDiagnostics.insertedByType.Supply}
                 </div>
               </div>
 
               <div className="rounded-lg border border-[#222] bg-black p-3">
-                <div className="text-xs text-[#777]">
-                  SaaS
-                </div>
-
+                <div className="text-xs text-[#777]">SaaS</div>
                 <div className="text-xl font-semibold mt-1">
-                  {
-                    fetchDiagnostics
-                      .insertedByType
-                      .SaaS
-                  }
+                  {fetchDiagnostics.insertedByType.SaaS}
                 </div>
               </div>
             </div>
@@ -1065,95 +728,62 @@ function LeadsSection({
             </div>
 
             <div className="text-xs text-[#666] mb-4">
-              These numbers are combined across Demand,
-              Supply and SaaS by the current collector.
-              They are not shown as separate type results.
+              These numbers are combined across Demand, Supply and SaaS by the
+              current collector. They are not shown as separate type results.
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-xs">
-              <div className="text-[#777]">
-                Found
-              </div>
-              <div className="text-right">
-                {fetchDiagnostics.overall.found}
-              </div>
+              <div className="text-[#777]">Found</div>
+              <div className="text-right">{fetchDiagnostics.overall.found}</div>
 
-              <div className="text-[#777]">
-                Accepted
-              </div>
+              <div className="text-[#777]">Accepted</div>
               <div className="text-right">
                 {fetchDiagnostics.overall.accepted}
               </div>
 
-              <div className="text-[#777]">
-                Inserted
-              </div>
+              <div className="text-[#777]">Inserted</div>
               <div className="text-right">
                 {fetchDiagnostics.overall.inserted}
               </div>
 
-              <div className="text-[#777]">
-                Duplicate
-              </div>
+              <div className="text-[#777]">Duplicate</div>
               <div className="text-right">
                 {fetchDiagnostics.overall.duplicate}
               </div>
 
-              <div className="text-[#777]">
-                Stale
-              </div>
-              <div className="text-right">
-                {fetchDiagnostics.overall.stale}
-              </div>
+              <div className="text-[#777]">Stale</div>
+              <div className="text-right">{fetchDiagnostics.overall.stale}</div>
 
-              <div className="text-[#777]">
-                Wrong Type
-              </div>
+              <div className="text-[#777]">Wrong Type</div>
               <div className="text-right">
                 {fetchDiagnostics.overall.wrongType}
               </div>
 
-              <div className="text-[#777]">
-                No Contact
-              </div>
+              <div className="text-[#777]">No Contact</div>
               <div className="text-right">
                 {fetchDiagnostics.overall.noContact}
               </div>
 
-              <div className="text-[#777]">
-                No Skill
-              </div>
+              <div className="text-[#777]">No Skill</div>
               <div className="text-right">
                 {fetchDiagnostics.overall.noSkillMatch}
               </div>
 
-              <div className="text-[#777]">
-                Blocked
-              </div>
+              <div className="text-[#777]">Blocked</div>
               <div className="text-right">
                 {fetchDiagnostics.overall.blocked}
               </div>
 
-              <div className="text-[#777]">
-                Insert Errors
-              </div>
+              <div className="text-[#777]">Insert Errors</div>
               <div className="text-right">
                 {fetchDiagnostics.overall.insertErrors}
               </div>
 
-              {fetchDiagnostics.overall
-                .lastInsertError && (
+              {fetchDiagnostics.overall.lastInsertError && (
                 <>
-                  <div className="text-[#777]">
-                    Last Insert Error
-                  </div>
-
+                  <div className="text-[#777]">Last Insert Error</div>
                   <div className="text-right text-red-400 break-words col-span-1 md:col-span-3">
-                    {
-                      fetchDiagnostics
-                        .overall
-                        .lastInsertError
-                    }
+                    {fetchDiagnostics.overall.lastInsertError}
                   </div>
                 </>
               )}
@@ -1163,9 +793,7 @@ function LeadsSection({
       )}
 
       <div>
-        <h3 className="text-sm font-semibold mb-3">
-          Current Leads
-        </h3>
+        <h3 className="text-sm font-semibold mb-3">Current Leads</h3>
 
         {leads.length === 0 ? (
           <div className="rounded-xl border border-[#222] bg-[#111] p-5 text-sm text-[#777]">
@@ -1181,17 +809,12 @@ function LeadsSection({
                 <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-sm font-semibold">
-                      {lead.title ||
-                        lead.client_name ||
-                        "Untitled lead"}
+                      {lead.title || lead.client_name || "Untitled lead"}
                     </div>
 
                     <div className="text-xs text-[#888] mt-1">
-                      {lead.skill_needed ||
-                        "—"}{" "}
-                      {lead.country
-                        ? `· ${lead.country}`
-                        : ""}
+                      {lead.skill_needed || "—"}{" "}
+                      {lead.country ? `· ${lead.country}` : ""}
                     </div>
 
                     {lead.description && (
@@ -1201,12 +824,8 @@ function LeadsSection({
                     )}
 
                     <div className="text-xs text-[#666] mt-3">
-                      {lead.source ||
-                        "Unknown source"}{" "}
-                      ·{" "}
-                      {dateText(
-                        lead.created_at
-                      )}
+                      {lead.source || "Unknown source"} ·{" "}
+                      {dateText(lead.created_at)}
                     </div>
                   </div>
                 </div>
@@ -1236,21 +855,17 @@ function SimpleSection({
           {title}
         </h2>
 
-        <p className="text-sm text-[#777] mt-1">
-          {text}
-        </p>
+        <p className="text-sm text-[#777] mt-1">{text}</p>
       </div>
 
       <div className="rounded-xl border border-[#222] bg-[#111] p-5">
         <div className="text-sm text-[#aaa]">
-          This section is available in the
-          admin dashboard.
+          This section is available in the admin dashboard.
         </div>
       </div>
     </div>
   );
 }
-
 function LinksSection({
   invites,
   reload,
@@ -1258,91 +873,67 @@ function LinksSection({
   invites: Invite[];
   reload: () => Promise<void>;
 }) {
-  const [email, setEmail] =
-    useState("");
+  const [email, setEmail] = useState("");
+  const [plan, setPlan] = useState("Basic");
+  const [creating, setCreating] = useState(false);
+  const [inviteUrl, setInviteUrl] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-  const [plan, setPlan] =
-    useState("Basic");
-
-  const [creating, setCreating] =
-    useState(false);
-
-  const [inviteUrl, setInviteUrl] =
-    useState("");
-
-  const [copied, setCopied] =
-    useState(false);
-
-  const [error, setError] =
-    useState("");
+  function buildInviteUrl(token: string) {
+    return `${window.location.origin}/invite-register/${encodeURIComponent(token)}`;
+  }
 
   async function createInvite() {
     try {
       setCreating(true);
       setError("");
       setInviteUrl("");
-      setCopied(false);
+      setCopiedId(null);
 
-      const data =
-        await adminRequest(
-          "create_invite",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              email: email.trim(),
-              plan,
-            }),
-          }
-        );
+      const data = await adminRequest("create_invite", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "create_invite",
+          email: email.trim(),
+          plan,
+        }),
+      });
 
-      setInviteUrl(
+      const returnedUrl =
+        data.invite_url ||
         data.inviteUrl ||
-          data.url ||
-          ""
-      );
+        data.url ||
+        (data.invite?.token ? buildInviteUrl(data.invite.token) : "");
 
+      setInviteUrl(returnedUrl);
       setEmail("");
-
       await reload();
     } catch (err: any) {
-      setError(
-        err?.message ||
-          "Failed to create referral link."
-      );
+      setError(err?.message || "Failed to create referral link.");
     } finally {
       setCreating(false);
     }
   }
 
-  async function copyInvite() {
-    if (!inviteUrl) {
-      return;
-    }
+  async function copyText(text: string, id: string) {
+    if (!text) return;
 
     try {
-      await navigator.clipboard.writeText(
-        inviteUrl
-      );
-
-      setCopied(true);
-
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
       window.setTimeout(() => {
-        setCopied(false);
+        setCopiedId((current) => (current === id ? null : current));
       }, 2000);
     } catch {
-      setError(
-        "Could not copy the referral URL."
-      );
+      setError("Could not copy the referral URL.");
     }
   }
 
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-semibold">
-          Referral Links
-        </h2>
-
+        <h2 className="text-xl font-semibold">Referral Links</h2>
         <p className="text-sm text-[#777] mt-1">
           Create valid invite and referral links.
         </p>
@@ -1356,84 +947,50 @@ function LinksSection({
 
       <div className="rounded-xl border border-[#222] bg-[#111] p-4 space-y-4">
         <div>
-          <label className="block text-xs text-[#777] mb-2">
-            Email
-          </label>
-
+          <label className="block text-xs text-[#777] mb-2">Email</label>
           <input
             type="email"
             value={email}
-            onChange={(event) =>
-              setEmail(
-                event.target.value
-              )
-            }
+            onChange={(event) => setEmail(event.target.value)}
             placeholder="user@example.com"
             className="w-full rounded-lg border border-[#333] bg-black px-3 py-3 text-sm text-white outline-none"
           />
         </div>
 
         <div>
-          <label className="block text-xs text-[#777] mb-2">
-            Plan
-          </label>
-
+          <label className="block text-xs text-[#777] mb-2">Plan</label>
           <select
             value={plan}
-            onChange={(event) =>
-              setPlan(
-                event.target.value
-              )
-            }
+            onChange={(event) => setPlan(event.target.value)}
             className="w-full rounded-lg border border-[#333] bg-black px-3 py-3 text-sm text-white outline-none"
           >
-            <option value="Basic">
-              Basic
-            </option>
-
-            <option value="Premium">
-              Premium
-            </option>
-
-            <option value="Gold">
-              Gold
-            </option>
+            <option value="Basic">Basic</option>
+            <option value="Premium">Premium</option>
+            <option value="Gold">Gold</option>
           </select>
         </div>
 
         <button
           onClick={createInvite}
-          disabled={
-            creating ||
-            !email.trim()
-          }
+          disabled={creating || !email.trim()}
           className="w-full rounded-lg bg-white text-black py-3 text-sm font-semibold disabled:opacity-50"
         >
-          {creating
-            ? "Creating..."
-            : "Create Referral Link"}
+          {creating ? "Creating..." : "Create Referral Link"}
         </button>
 
         {inviteUrl && (
           <div className="rounded-lg border border-[#333] bg-black p-3">
-            <div className="text-xs text-[#777] mb-2">
-              Referral URL
-            </div>
-
+            <div className="text-xs text-[#777] mb-2">Referral URL</div>
             <div className="flex items-center gap-2">
               <div className="flex-1 text-xs text-white break-all">
                 {inviteUrl}
               </div>
-
               <button
-                onClick={copyInvite}
-                className="shrink-0 p-2 rounded-lg border border-[#333] bg-[#111]"
+                onClick={() => copyText(inviteUrl, "new")}
+                className="shrink-0 flex items-center gap-1 px-3 py-2 rounded-lg border border-[#333] bg-[#111] text-xs"
               >
-                {copied ? (
-                  <Check size={15} />
-                ) : (
-                  <Copy size={15} />
-                )}
+                {copiedId === "new" ? <Check size={14} /> : <Copy size={14} />}
+                {copiedId === "new" ? "Copied" : "Copy"}
               </button>
             </div>
           </div>
@@ -1441,57 +998,61 @@ function LinksSection({
       </div>
 
       <div className="rounded-xl border border-[#222] bg-[#111] p-4">
-        <h3 className="text-sm font-semibold">
-          Existing Referral Links
-        </h3>
+        <h3 className="text-sm font-semibold">Existing Referral Links</h3>
 
         <div className="mt-3 space-y-2">
           {invites.length === 0 ? (
-            <div className="text-sm text-[#777]">
-              No referral links found.
-            </div>
+            <div className="text-sm text-[#777]">No referral links found.</div>
           ) : (
-            invites.map((invite) => (
-              <div
-                key={invite.id}
-                className="rounded-lg border border-[#222] bg-black p-3"
-              >
-                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
-                  <div>
-                    <div className="text-sm">
-                      {invite.email}
+            invites.map((invite) => {
+              const fullUrl = buildInviteUrl(invite.token);
+
+              return (
+                <div
+                  key={invite.id}
+                  className="rounded-lg border border-[#222] bg-black p-3"
+                >
+                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm">{invite.email}</div>
+                      <div className="text-xs text-[#777] mt-1">
+                        Plan: {invite.plan}
+                      </div>
+                      <div className="text-xs text-[#aaa] mt-1 break-all">
+                        {fullUrl}
+                      </div>
                     </div>
 
-                    <div className="text-xs text-[#777] mt-1">
-                      Plan: {invite.plan}
-                    </div>
-
-                    <div className="text-xs text-[#666] mt-1 break-all">
-                      Token: {invite.token}
-                    </div>
-                  </div>
-
-                  <div className="text-xs">
-                    {invite.used_at ? (
-                      <span className="text-[#777]">
-                        Used{" "}
-                        {dateText(
-                          invite.used_at
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={() => copyText(fullUrl, invite.id)}
+                        className="flex items-center gap-1 px-3 py-2 rounded-lg border border-[#333] bg-[#111] text-xs"
+                      >
+                        {copiedId === invite.id ? (
+                          <Check size={14} />
+                        ) : (
+                          <Copy size={14} />
                         )}
-                      </span>
-                    ) : (
-                      <span className="text-[#00c98b]">
-                        Available
-                      </span>
-                    )}
+                        {copiedId === invite.id ? "Copied" : "Copy Link"}
+                      </button>
+
+                      <div className="text-xs">
+                        {invite.used_at ? (
+                          <span className="text-[#777]">
+                            Used {dateText(invite.used_at)}
+                          </span>
+                        ) : (
+                          <span className="text-[#00c98b]">Available</span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
     </div>
   );
-                      }
-  
+}
