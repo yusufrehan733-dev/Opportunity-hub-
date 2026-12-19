@@ -389,4 +389,4 @@ export default async function handler(req: any, res: any) {
       error: error?.message || "Admin API failed.",
     });
   }
-                          }
+}
