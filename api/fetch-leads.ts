@@ -25,7 +25,7 @@ const SUPABASE_SERVICE_ROLE_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '';
 const SEARLO_API_KEY = process.env.SEARLO_API_KEY || '';
 
-async function fetchWithTimeout(input: string, init: RequestInit = {}, ms = 8000): Promise<Response> {
+async function fetchWithTimeout(input: string, init: RequestInit = {}, ms = 4500): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
@@ -34,6 +34,7 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}, ms = 8000
     clearTimeout(timer);
   }
 }
+
 const BLOCKED_DOMAINS = [
   'quora.com', 'preply.com', 'wyzant.com', 'superprof.com', 'teacheron.com',
   'upwork.com', 'fiverr.com', 'linkedin.com', 'indeed.com', 'glassdoor.com',
@@ -60,7 +61,7 @@ const JOB_BOARD_NOISE_REGEX =
   /\b(now hiring|hiring now|jobs hiring|browse \d+\+|open positions|1-click apply|apply early|work from home jobs|contract to hire|1099|required experience and qualifications|become a virtual assistant|best freelance .+ for hire|vetted freelance|agency|agencies|staffing|recruiting)\b/i;
 
 const DEMAND_BUYER_INTENT_REGEX =
-  /\b(looking for|need a|need an|need help|need someone|seeking|recommend|suggest|suggestions|required|anyone know|searching for|want to hire|trying to find|looking to hire|hiring|searching|in need of|where to find)\b/i;
+  /\b(looking for|need a|need an|need help|need someone|seeking|recommend|suggest|suggestions|required|anyone know|searching for|want to hire|trying to find|looking to hire|hiring|searching|in need of|where to find|willing to pay|looking to pay|budget|\[task\])\b/i;
 
 const OFF_NICHE_NOISE_REGEX =
   /\b(fitness|gym|puregym|magic: the gathering|mtg|vtuber|vroid|crypto|forex|onlyfans|adult|casino|betting|poker|gaming|world of warcraft|esports|software engineer|devops|kubernetes|rust developer|solidity|web3)\b/i;
@@ -169,6 +170,106 @@ const DEMAND_QUERIES: { label: string; query: string }[] = [
   { label: 'Bluesky Direct Posts', query: 'site:bsky.app/profile ("looking for a tutor" OR "need a freelancer" OR "recommend a tutor" OR "need a designer")' },
 ];
 
+async function runSingleDemandQuery(
+  item: { label: string; query: string },
+  nowMs: number,
+  cutoffMs: number,
+  strictFreshness: boolean,
+  nicheFilter: string,
+  countryFilter: string,
+  seenUrls: Set<string>,
+  droppedByReason: Record<string, number>,
+  sourceCounts: Record<string, number>,
+  leads: LeadRecord[],
+  undatedFallback: LeadRecord[],
+  warnings: string[]
+): Promise<number> {
+  try {
+    const url = new URL('https://api.searlo.tech/api/v1/search/web');
+    url.searchParams.set('q', item.query);
+    url.searchParams.set('num', '20');
+
+    const res = await fetchWithTimeout(url.toString(), {
+      headers: { 'x-api-key': SEARLO_API_KEY, Authorization: `Bearer ${SEARLO_API_KEY}` },
+    }, 4500);
+    if (!res.ok) {
+      const errText = (await res.text().catch(() => '')).slice(0, 220);
+      warnings.push(`Searlo HTTP ${res.status} [${item.label}]: ${errText || 'no body'}`);
+      return 0;
+    }
+
+    const data = await res.json();
+    const hits: any[] = data?.organic || data?.results || data?.data?.results || data?.items || [];
+
+    for (const hit of hits) {
+      const link = String(hit.link || hit.url || '');
+      if (!link || seenUrls.has(link) || leads.length >= MAX_DEMAND_LEADS) continue;
+      seenUrls.add(link);
+
+      const title = String(hit.title || '').trim();
+      const snippet = String(hit.snippet || hit.description || hit.content || '').trim();
+      const combined = `${title} ${snippet}`.trim();
+      if (!combined) continue;
+
+      const platform = safeDomain(link);
+      const isFacebook = platform.includes('facebook.com') || platform.includes('fb.com');
+
+      if (
+        isBlockedUrl(link) ||
+        SELLER_SPAM_REGEX.test(combined) ||
+        JOB_BOARD_NOISE_REGEX.test(combined) ||
+        SOUTH_ASIA_NOISE_REGEX.test(combined) ||
+        (isFacebook && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))
+      ) {
+        droppedByReason.blocked_or_spam += 1; continue;
+      }
+      if (!DEMAND_BUYER_INTENT_REGEX.test(combined)) { droppedByReason.low_buyer_intent += 1; continue; }
+
+      const classified = classifyNicheAndSkill(combined);
+      if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) { droppedByReason.niche_or_country += 1; continue; }
+
+      const country = inferCountry(combined);
+      if (countryFilter && country.toLowerCase() !== countryFilter.toLowerCase()) { droppedByReason.niche_or_country += 1; continue; }
+
+      const rawDate = hit.date || hit.published_at || hit.publishedAt || hit.timestamp || snippet.match(/\b(\d+\s*(?:min|minute|hr|hour|day)s?\s*ago)\b/i)?.[1] || null;
+      const parsedDate = parseRelativeOrAbsoluteDate(rawDate, nowMs);
+      const sourceLabel = platform.includes('reddit.com')
+        ? 'Reddit (Searlo)'
+        : platform.includes('x.com') || platform.includes('twitter.com')
+        ? 'X (Searlo)'
+        : platform.includes('threads.net')
+        ? 'Threads (Searlo)'
+        : platform.includes('bsky.app')
+        ? 'Bluesky (Searlo)'
+        : isFacebook
+        ? 'Facebook (Searlo)'
+        : 'Searlo Web';
+
+      const record: LeadRecord = {
+        title: title.slice(0, 180) || `${classified.skill} request`, description: snippet.slice(0, 500),
+        lead_type: 'Demand', country, location: country, source: sourceLabel, platform,
+        source_url: link, contact_url: link, contact_email: extractEmail(combined),
+        contact_name: sourceLabel, name: sourceLabel, skill: classified.skill, skill_needed: classified.skill,
+        category: classified.niche, niche: classified.niche, tags: [...classified.tags, 'demand', 'buyer-intent'],
+        status: 'New', published_at: (parsedDate || new Date(nowMs)).toISOString(),
+      };
+
+      if (strictFreshness) {
+        if (!parsedDate) { droppedByReason.missing_date += 1; if (undatedFallback.length < MAX_DEMAND_LEADS) undatedFallback.push(record); continue; }
+        if (parsedDate.getTime() < cutoffMs) { droppedByReason.stale_snippet += 1; continue; }
+      }
+
+      sourceCounts[sourceLabel] = (sourceCounts[sourceLabel] || 0) + 1;
+      leads.push(record);
+    }
+
+    return hits.length;
+  } catch (err: any) {
+    warnings.push(`Searlo error [${item.label}]: ${err?.message || 'unknown'}`);
+    return 0;
+  }
+}
+
 async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, countryFilter: string, warnings: string[]) {
   const nowMs = Date.now();
   const cutoffMs = nowMs - ROLLING_WINDOW_MS;
@@ -186,89 +287,20 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
     return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
   }
 
-  for (const item of DEMAND_QUERIES) {
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < DEMAND_QUERIES.length; i += BATCH_SIZE) {
     if (leads.length >= MAX_DEMAND_LEADS) break;
-    queriesExecuted += 1;
-    try {
-      const url = new URL('https://api.searlo.tech/api/v1/search/web');
-      url.searchParams.set('q', item.query);
-      url.searchParams.set('num', '20');
-
-      const res = await fetchWithTimeout(url.toString(), {
-        headers: { 'x-api-key': SEARLO_API_KEY, Authorization: `Bearer ${SEARLO_API_KEY}` },
-      }, 8000);
-      if (!res.ok) {
-        const errText = (await res.text().catch(() => '')).slice(0, 220);
-        warnings.push(`Searlo HTTP ${res.status} [${item.label}]: ${errText || 'no body'}`);
-        continue;
-      }
-
-      const data = await res.json();
-      const hits: any[] = data?.organic || data?.results || data?.data?.results || data?.items || [];
-      rawHitsCount += hits.length;
-
-      for (const hit of hits) {
-        const link = String(hit.link || hit.url || '');
-        if (!link || seenUrls.has(link) || leads.length >= MAX_DEMAND_LEADS) continue;
-        seenUrls.add(link);
-
-        const title = String(hit.title || '').trim();
-        const snippet = String(hit.snippet || hit.description || hit.content || '').trim();
-        const combined = `${title} ${snippet}`.trim();
-        if (!combined) continue;
-
-        const platform = safeDomain(link);
-        const isFacebook = platform.includes('facebook.com') || platform.includes('fb.com');
-
-        if (
-          isBlockedUrl(link) ||
-          SELLER_SPAM_REGEX.test(combined) ||
-          JOB_BOARD_NOISE_REGEX.test(combined) ||
-          SOUTH_ASIA_NOISE_REGEX.test(combined) ||
-          (isFacebook && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))
-        ) {
-          droppedByReason.blocked_or_spam += 1; continue;
-        }
-        if (!DEMAND_BUYER_INTENT_REGEX.test(combined)) { droppedByReason.low_buyer_intent += 1; continue; }
-
-        const classified = classifyNicheAndSkill(combined);
-        if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) { droppedByReason.niche_or_country += 1; continue; }
-
-        const country = inferCountry(combined);
-        if (countryFilter && country.toLowerCase() !== countryFilter.toLowerCase()) { droppedByReason.niche_or_country += 1; continue; }
-
-        const rawDate = hit.date || hit.published_at || hit.publishedAt || hit.timestamp || snippet.match(/\b(\d+\s*(?:min|minute|hr|hour|day)s?\s*ago)\b/i)?.[1] || null;
-        const parsedDate = parseRelativeOrAbsoluteDate(rawDate, nowMs);
-        const sourceLabel = platform.includes('reddit.com')
-          ? 'Reddit (Searlo)'
-          : platform.includes('x.com') || platform.includes('twitter.com')
-          ? 'X (Searlo)'
-          : platform.includes('threads.net')
-          ? 'Threads (Searlo)'
-          : platform.includes('bsky.app')
-          ? 'Bluesky (Searlo)'
-          : isFacebook
-          ? 'Facebook (Searlo)'
-          : 'Searlo Web';
-
-        const record: LeadRecord = {
-          title: title.slice(0, 180) || `${classified.skill} request`, description: snippet.slice(0, 500),
-          lead_type: 'Demand', country, location: country, source: sourceLabel, platform,
-          source_url: link, contact_url: link, contact_email: extractEmail(combined),
-          contact_name: sourceLabel, name: sourceLabel, skill: classified.skill, skill_needed: classified.skill,
-          category: classified.niche, niche: classified.niche, tags: [...classified.tags, 'demand', 'buyer-intent'],
-          status: 'New', published_at: (parsedDate || new Date(nowMs)).toISOString(),
-        };
-
-        if (strictFreshness) {
-          if (!parsedDate) { droppedByReason.missing_date += 1; if (undatedFallback.length < MAX_DEMAND_LEADS) undatedFallback.push(record); continue; }
-          if (parsedDate.getTime() < cutoffMs) { droppedByReason.stale_snippet += 1; continue; }
-        }
-
-        sourceCounts[sourceLabel] = (sourceCounts[sourceLabel] || 0) + 1;
-        leads.push(record);
-      }
-    } catch (err: any) { warnings.push(`Searlo error [${item.label}]: ${err?.message || 'unknown'}`); }
+    const batch = DEMAND_QUERIES.slice(i, i + BATCH_SIZE);
+    queriesExecuted += batch.length;
+    const counts = await Promise.all(
+      batch.map((item) =>
+        runSingleDemandQuery(
+          item, nowMs, cutoffMs, strictFreshness, nicheFilter, countryFilter,
+          seenUrls, droppedByReason, sourceCounts, leads, undatedFallback, warnings
+        )
+      )
+    );
+    rawHitsCount += counts.reduce((sum, n) => sum + n, 0);
   }
 
   if (strictFreshness && leads.length === 0 && undatedFallback.length > 0) {
@@ -280,6 +312,7 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
   }
   return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
 }
+
 async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warnings: string[]): Promise<LeadRecord[]> {
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
