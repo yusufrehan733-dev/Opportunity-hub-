@@ -55,13 +55,13 @@ const FB_SOUTH_ASIA_EXCLUDE_REGEX =
   /\b(pakistan|pakistani|lahore|karachi|islamabad|rawalpindi|pkr|india|indian|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|inr|bangladesh|dhaka|chittagong|bdt)\b/i;
 
 const SELLER_SPAM_REGEX =
-  /\b(i am a tutor|i am a teacher|i offer tutoring|we are a tutoring agency|book a free trial|dm me for classes|register now|enroll now|our institute|our academy|whatsapp me for|hire me|available for hire|my portfolio)\b/i;
+  /(\[for hire\]|\[offer\]|\bfor hire\b|\blooking for (students|clients|work|a job|job|projects|gigs|opportunities|part-time|full-time)\b|\bi am a tutor\b|\bi am a teacher\b|\bi offer tutoring\b|\bi offer\b|\bwe are a tutoring agency\b|\bbook a free trial\b|\bdm me for classes\b|\bregister now\b|\benroll now\b|\bour institute\b|\bour academy\b|\bwhatsapp me for\b|\bhire me\b|\bavailable for hire\b|\bmy portfolio\b|\bmy rates\b|\bi can help you\b|\bi can teach\b)/i;
 
 const JOB_BOARD_NOISE_REGEX =
   /\b(now hiring|hiring now|jobs hiring|browse \d+\+|open positions|1-click apply|apply early|work from home jobs|contract to hire|1099|required experience and qualifications|become a virtual assistant|best freelance .+ for hire|vetted freelance|agency|agencies|staffing|recruiting)\b/i;
 
 const DEMAND_BUYER_INTENT_REGEX =
-  /\b(looking for|need a|need an|need help|need someone|seeking|recommend|suggest|suggestions|required|anyone know|searching for|want to hire|trying to find|looking to hire|hiring|searching|in need of|where to find|willing to pay|looking to pay|budget|\[task\])\b/i;
+  /\b(looking for|need a|need an|need help|need someone|seeking|recommend|recommendations?|suggest|suggestions?|required|anyone know|know any|does anyone|searching for|want to hire|trying to find|looking to hire|hiring|searching|in need of|where to find|where can i find|where do i find|willing to pay|looking to pay|budget|\[task\])\b/i;
 
 const OFF_NICHE_NOISE_REGEX =
   /\b(fitness|gym|puregym|magic: the gathering|mtg|vtuber|vroid|crypto|forex|onlyfans|adult|casino|betting|poker|gaming|world of warcraft|esports|software engineer|devops|kubernetes|rust developer|solidity|web3)\b/i;
@@ -142,27 +142,30 @@ function safeDomain(url: string): string {
 }
 
 const DEMAND_QUERIES: { label: string; query: string }[] = [
-  { label: 'Quran Tutor', query: 'looking for Quran tutor online' },
-  { label: 'Arabic Tutor', query: 'need Arabic tutor or teacher' },
-  { label: 'Islamic Studies', query: 'Islamic studies tutor required' },
-  { label: 'ESL Tutor', query: 'looking for English ESL IELTS tutor' },
-  { label: 'Math Tutor', query: 'need math physics chemistry tutor' },
-  { label: 'GCSE Tutor', query: 'looking for GCSE A-level tutor' },
-  { label: 'Copywriter', query: 'hiring freelance copywriter or writer' },
-  { label: 'Designer & Video', query: 'looking for graphic designer or video editor' },
-  { label: 'Virtual Assistant', query: 'virtual assistant required remote' },
-  { label: 'X.com Tutors', query: 'site:x.com ("looking for a tutor" OR "need a tutor" OR "recommend a tutor") ("DM" OR "email" OR "message me")' },
-  { label: 'X.com Freelance', query: 'site:x.com ("looking for a freelancer" OR "need a developer" OR "need a designer" OR "hiring a") ("DM" OR "email" OR "reply")' },
+  { label: 'Quran Tutor', query: '"looking for Quran tutor" OR "need a Quran tutor" -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Arabic Tutor', query: '"need Arabic tutor" OR "looking for Arabic tutor" -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Islamic Studies', query: '"Islamic studies tutor required" OR "looking for Islamic studies teacher" -"[For Hire]" -"for hire"' },
+  { label: 'ESL Tutor', query: '"looking for English tutor" OR "need ESL tutor" OR "need IELTS tutor" -"[For Hire]" -"for hire"' },
+  { label: 'Math Tutor', query: '"need math tutor" OR "looking for math tutor" OR "need physics tutor" -"[For Hire]" -"for hire"' },
+  { label: 'GCSE Tutor', query: '"looking for GCSE tutor" OR "need A-level tutor" -"[For Hire]" -"for hire"' },
+  { label: 'Copywriter', query: '"hiring copywriter" OR "looking for a copywriter" OR "need a writer" -"[For Hire]" -"for hire"' },
+  { label: 'Designer & Video', query: '"looking for a graphic designer" OR "need a video editor" -"[For Hire]" -"for hire"' },
+  { label: 'Virtual Assistant', query: '"need a virtual assistant" OR "looking for a virtual assistant" -"[For Hire]" -"for hire"' },
+  { label: 'X.com Tutors', query: 'site:x.com ("looking for a tutor" OR "need a tutor" OR "recommend a tutor") ("DM" OR "email" OR "message me") -"for hire"' },
+  { label: 'X.com Freelance', query: 'site:x.com ("looking for a freelancer" OR "need a developer" OR "need a designer" OR "hiring a") ("DM" OR "email" OR "reply") -"for hire"' },
   { label: 'Reddit r/tutoring', query: 'site:reddit.com/r/tutoring ("looking for" OR "need a tutor" OR "hiring") -"[For Hire]" -"offering"' },
   { label: 'Reddit r/slavelabour', query: 'site:reddit.com/r/slavelabour "[Task]" ("developer" OR "design" OR "video" OR "tutor" OR "website" OR "Excel") -"[Offer]"' },
-  { label: 'Reddit r/DesignJobs', query: 'site:reddit.com/r/DesignJobs "[Hiring]"' },
-  { label: 'Reddit r/freelance_forhire', query: 'site:reddit.com/r/freelance_forhire "[Hiring]"' },
-  { label: 'Threads Direct', query: 'site:threads.net ("looking for a tutor" OR "need a freelancer" OR "recommend a tutor")' },
-  { label: 'Reddit r/forhire Hiring', query: 'site:reddit.com/r/forhire "[Hiring]" ("tutor" OR "writer" OR "designer" OR "editor" OR "assistant")' },
-  { label: 'Reddit r/HireaWriter', query: 'site:reddit.com/r/HireaWriter ("Hiring" OR "looking for writer" OR "need copywriter")' },
-  { label: 'Reddit r/freelWriters', query: 'site:reddit.com/r/freelWriters ("looking for" OR "hiring" OR "need a writer")' },
-  { label: 'Reddit r/learnprogramming Tutor', query: 'site:reddit.com/r/learnprogramming ("looking for a tutor" OR "willing to pay" OR "hire tutor")' },
-  { label: 'Bluesky Direct Posts', query: 'site:bsky.app/profile ("looking for a tutor" OR "need a freelancer" OR "recommend a tutor" OR "need a designer")' },
+  { label: 'Reddit r/DesignJobs', query: 'site:reddit.com/r/DesignJobs "[Hiring]" -"[For Hire]"' },
+  { label: 'Reddit r/freelance_forhire', query: 'site:reddit.com/r/freelance_forhire "[Hiring]" -"[For Hire]"' },
+  { label: 'Threads Direct', query: 'site:threads.net ("looking for a tutor" OR "need a freelancer" OR "recommend a tutor") -"for hire"' },
+  { label: 'Reddit r/forhire Hiring', query: 'site:reddit.com/r/forhire "[Hiring]" -"[For Hire]" ("tutor" OR "writer" OR "designer" OR "editor" OR "assistant")' },
+  { label: 'Reddit r/HireaWriter', query: 'site:reddit.com/r/HireaWriter "[Hiring]" -"[For Hire]"' },
+  { label: 'Reddit r/freelWriters', query: 'site:reddit.com/r/freelWriters ("looking for a writer" OR "hiring" OR "need a writer") -"[For Hire]"' },
+  { label: 'Reddit r/learnprogramming Tutor', query: 'site:reddit.com/r/learnprogramming ("looking for a tutor" OR "willing to pay" OR "hire tutor") -"[For Hire]"' },
+  { label: 'Bluesky Direct Posts', query: 'site:bsky.app/profile ("looking for a tutor" OR "need a freelancer" OR "recommend a tutor" OR "need a designer") -"for hire"' },
+  { label: 'Recs Tutor', query: '("can anyone recommend" OR "please suggest" OR "where to find") ("tutor" OR "Quran teacher" OR "Arabic teacher" OR "math tutor") -"[For Hire]" -"for hire"' },
+  { label: 'Recs Freelance', query: '("any recommendations" OR "suggest a good" OR "where can I find") ("copywriter" OR "video editor" OR "graphic designer" OR "virtual assistant") -"[For Hire]" -"for hire"' },
+  { label: 'X.com Recs', query: 'site:x.com ("recommend a" OR "anyone know a" OR "suggest a") ("tutor" OR "designer" OR "video editor" OR "writer" OR "VA") -"for hire"' },
 ];
 async function runSingleDemandQuery(
   item: { label: string; query: string },
