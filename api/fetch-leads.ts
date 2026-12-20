@@ -142,7 +142,6 @@ function safeDomain(url: string): string {
 }
 
 const DEMAND_QUERIES: { label: string; query: string }[] = [
-  // --- Existing working Demand queries (untouched) ---
   { label: 'Quran Tutor', query: 'looking for Quran tutor online' },
   { label: 'Arabic Tutor', query: 'need Arabic tutor or teacher' },
   { label: 'Islamic Studies', query: 'Islamic studies tutor required' },
@@ -152,8 +151,6 @@ const DEMAND_QUERIES: { label: string; query: string }[] = [
   { label: 'Copywriter', query: 'hiring freelance copywriter or writer' },
   { label: 'Designer & Video', query: 'looking for graphic designer or video editor' },
   { label: 'Virtual Assistant', query: 'virtual assistant required remote' },
-
-  // --- First batch of added direct-source Demand queries ---
   { label: 'X.com Tutors', query: 'site:x.com ("looking for a tutor" OR "need a tutor" OR "recommend a tutor") ("DM" OR "email" OR "message me")' },
   { label: 'X.com Freelance', query: 'site:x.com ("looking for a freelancer" OR "need a developer" OR "need a designer" OR "hiring a") ("DM" OR "email" OR "reply")' },
   { label: 'Reddit r/tutoring', query: 'site:reddit.com/r/tutoring ("looking for" OR "need a tutor" OR "hiring") -"[For Hire]" -"offering"' },
@@ -161,15 +158,12 @@ const DEMAND_QUERIES: { label: string; query: string }[] = [
   { label: 'Reddit r/DesignJobs', query: 'site:reddit.com/r/DesignJobs "[Hiring]"' },
   { label: 'Reddit r/freelance_forhire', query: 'site:reddit.com/r/freelance_forhire "[Hiring]"' },
   { label: 'Threads Direct', query: 'site:threads.net ("looking for a tutor" OR "need a freelancer" OR "recommend a tutor")' },
-
-  // --- Extra direct-contact Demand sources (reply/DM/email enabled) ---
   { label: 'Reddit r/forhire Hiring', query: 'site:reddit.com/r/forhire "[Hiring]" ("tutor" OR "writer" OR "designer" OR "editor" OR "assistant")' },
   { label: 'Reddit r/HireaWriter', query: 'site:reddit.com/r/HireaWriter ("Hiring" OR "looking for writer" OR "need copywriter")' },
   { label: 'Reddit r/freelWriters', query: 'site:reddit.com/r/freelWriters ("looking for" OR "hiring" OR "need a writer")' },
   { label: 'Reddit r/learnprogramming Tutor', query: 'site:reddit.com/r/learnprogramming ("looking for a tutor" OR "willing to pay" OR "hire tutor")' },
   { label: 'Bluesky Direct Posts', query: 'site:bsky.app/profile ("looking for a tutor" OR "need a freelancer" OR "recommend a tutor" OR "need a designer")' },
 ];
-
 async function runSingleDemandQuery(
   item: { label: string; query: string },
   nowMs: number,
@@ -312,11 +306,13 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
   }
   return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
 }
-
 async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warnings: string[]): Promise<LeadRecord[]> {
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
-    }
+  void nicheFilter;
+  void countryFilter;
+  void warnings;
+  void seenUrls;
   return leads.slice(0, MAX_SUPPLY_LEADS);
 }
 
@@ -353,7 +349,6 @@ async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<
   }
   return leads.slice(0, MAX_SAAS_LEADS);
 }
-
 async function syncLeadsToSupabase(leads: LeadRecord[], warnings: string[]): Promise<number> {
   if (!leads.length || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return 0;
   try {
