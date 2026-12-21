@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 
+const ADMIN_EMAIL = "logicguild733@gmail.com";
+
 type AdminSection =
   | "overview"
   | "users"
@@ -94,8 +96,9 @@ async function adminRequest(action: string, options: RequestInit = {}) {
     data: { session },
   } = await supabase.auth.getSession();
 
-  if (!session?.access_token) {
-    throw new Error("Admin session not found.");
+  const callerEmail = (session?.user?.email || "").trim().toLowerCase();
+  if (!session?.access_token || callerEmail !== ADMIN_EMAIL) {
+    throw new Error("Admin access denied.");
   }
 
   const response = await fetch(`/api/admin?action=${action}`, {
@@ -108,15 +111,12 @@ async function adminRequest(action: string, options: RequestInit = {}) {
   });
 
   const text = await response.text();
-
   let data: any;
 
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error(
-      `Admin API returned ${response.status} instead of JSON.`
-    );
+    throw new Error(`Admin API returned ${response.status} instead of JSON.`);
   }
 
   if (!response.ok) {
@@ -127,20 +127,16 @@ async function adminRequest(action: string, options: RequestInit = {}) {
 }
 
 function dateText(value?: string | null) {
-  if (!value) {
-    return "—";
-  }
-
+  if (!value) return "—";
   const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
+  if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString();
 }
 export default function Admin() {
   const navigate = useNavigate();
+
+  const [authChecking, setAuthChecking] = useState(true);
+  const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(false);
 
   const [section, setSection] = useState<AdminSection>("overview");
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -162,7 +158,55 @@ export default function Admin() {
   const [fetchDiagnostics, setFetchDiagnostics] =
     useState<LeadFetchDiagnostics | null>(null);
 
+  useEffect(() => {
+    let active = true;
+
+    async function verifyAdmin() {
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        const email = (user?.email || "").trim().toLowerCase();
+
+        if (!active) return;
+
+        if (email !== ADMIN_EMAIL) {
+          setIsAuthorizedAdmin(false);
+          setAuthChecking(false);
+          navigate("/dashboard", { replace: true });
+          return;
+        }
+
+        setIsAuthorizedAdmin(true);
+        setAuthChecking(false);
+      } catch {
+        if (!active) return;
+        setIsAuthorizedAdmin(false);
+        setAuthChecking(false);
+        navigate("/dashboard", { replace: true });
+      }
+    }
+
+    void verifyAdmin();
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const email = (session?.user?.email || "").trim().toLowerCase();
+      if (email !== ADMIN_EMAIL) {
+        setIsAuthorizedAdmin(false);
+        navigate("/dashboard", { replace: true });
+      } else {
+        setIsAuthorizedAdmin(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [navigate]);
+
   async function loadData() {
+    if (!isAuthorizedAdmin) return;
     try {
       setLoading(true);
       setError("");
@@ -222,6 +266,7 @@ export default function Admin() {
   }
 
   async function fetchRealLeads() {
+    if (!isAuthorizedAdmin) return;
     try {
       setFetchingLeads(true);
       setFetchResult("");
@@ -232,7 +277,8 @@ export default function Admin() {
         data: { session },
       } = await supabase.auth.getSession();
 
-      if (!session?.access_token) {
+      const callerEmail = (session?.user?.email || "").trim().toLowerCase();
+      if (!session?.access_token || callerEmail !== ADMIN_EMAIL) {
         throw new Error("Admin session not found.");
       }
 
@@ -245,7 +291,6 @@ export default function Admin() {
       });
 
       const text = await response.text();
-
       let data: any;
 
       try {
@@ -310,6 +355,7 @@ export default function Admin() {
     action: "renew" | "upgrade" | "cancel" | "deactivate" | "activate",
     plan?: string
   ) {
+    if (!isAuthorizedAdmin) return;
     try {
       setError("");
 
@@ -330,8 +376,23 @@ export default function Admin() {
   }
 
   useEffect(() => {
-    void loadData();
-  }, [section]);
+    if (isAuthorizedAdmin) {
+      void loadData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthorizedAdmin, section]);
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-black text-white flex items-center justify-center p-6 text-sm text-[#888]">
+        Verifying admin access...
+      </div>
+    );
+  }
+
+  if (!isAuthorizedAdmin) {
+    return null;
+  }
 
   const sections: {
     id: AdminSection;
@@ -354,7 +415,7 @@ export default function Admin() {
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <button
-                onClick={() => navigate("/dashboard")}
+                onClick={() => navigate("/dashboard/admin")}
                 className="p-2 rounded-lg border border-[#333] bg-[#111]"
               >
                 <ArrowLeft size={17} />
@@ -461,6 +522,7 @@ export default function Admin() {
     </div>
   );
 }
+
 function OverviewSection({
   overview,
   onRefresh,
@@ -866,6 +928,7 @@ function SimpleSection({
     </div>
   );
 }
+
 function LinksSection({
   invites,
   reload,
