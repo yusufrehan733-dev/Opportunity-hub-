@@ -335,7 +335,7 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
     const link = (j.url || '').trim();
     if (!link || seenUrls.has(link) || isBlockedUrl(link)) return;
     const combined = `${j.title} ${j.company} ${j.geo} ${j.description}`.trim();
-    if (!combined || SELLER_SPAM_REGEX.test(combined)) return;
+    if (!combined) return;
     const classified = classifySupplyStrict(combined, nicheFilter);
     if (!classified) return;
     const country = mapJobGeoToCountry(j.geo, combined);
@@ -402,6 +402,8 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
     console.log('WORQNOW_SUMMARY', JSON.stringify({ queries: WORQNOW_SUPPLY_QUERIES.length, rawCount, kept: buckets.worqnow.length }));
   } else warnings.push('WORQNOW_API_KEY is missing in environment variables.');
 
+  console.log('SUPPLY_BUCKETS', JSON.stringify({ himalayas: buckets.himalayas.length, jobicy: buckets.jobicy.length, remotefirst: buckets.remotefirst.length, worqnow: buckets.worqnow.length }));
+
   const merged: LeadRecord[] = [], keys = Object.keys(buckets) as Array<keyof typeof buckets>;
   let idx = 0;
   while (merged.length < MAX_SUPPLY_LEADS) {
@@ -412,57 +414,100 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
   }
   return merged;
 }
+const BLUESKY_SAAS_QUERIES = [
+  'invoice OR invoicing OR billing', 'CRM OR "lead tracking" OR pipeline',
+  'scheduling OR booking OR calendar', 'analytics OR dashboard OR reporting',
+  'automation OR workflow OR Zapier', 'AI OR copilot OR assistant',
+  'freelance OR agency OR client', 'marketing OR email OR newsletter',
+  'project management OR tasks OR Kanban', 'inventory OR POS OR ecommerce',
+];
 
-const SAAS_QUERIES = ['arabic quran tutor', 'english esl tutor', 'math physics chemistry tutor', 'copywriter designer'];
 async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<LeadRecord[]> {
-  const leads: LeadRecord[] = [], seenUrls = new Set<string>();
-  for (const q of SAAS_QUERIES) {
+  const leads: LeadRecord[] = [], seenUris = new Set<string>(), nowIso = new Date().toISOString();
+  for (let i = 0; i < BLUESKY_SAAS_QUERIES.length; i += 2) {
     if (leads.length >= MAX_SAAS_LEADS) break;
-    try {
-      const r = await fetchWithTimeout(`https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${encodeURIComponent(q)}&limit=25`, {}, 6000);
-      if (!r.ok) continue;
-      for (const a of (await r.json())?.actors || []) {
-        const handle = a?.handle || '', profileUrl = `https://bsky.app/profile/${handle}`;
-        if (!handle || seenUrls.has(profileUrl)) continue;
-        const displayName = a?.displayName || handle, bio = String(a?.description || '').trim();
-        const classified = classifyNicheAndSkill(`${displayName} ${bio}`);
-        if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) continue;
-        seenUrls.add(profileUrl);
-        leads.push({ title: `${displayName} — ${bio.slice(0, 120) || classified.skill}`.slice(0, 180), description: bio.slice(0, 500) || displayName, lead_type: 'SaaS', country: 'Global / Remote', location: 'Global / Remote', source: 'Bluesky', platform: 'bsky.app', source_url: profileUrl, contact_url: profileUrl, contact_email: extractEmail(bio), contact_name: displayName, name: displayName, skill: classified.skill, skill_needed: classified.skill, category: classified.niche, niche: classified.niche, tags: [...classified.tags, 'saas', 'bluesky-creator'], status: 'New', published_at: new Date().toISOString() });
-        if (leads.length >= MAX_SAAS_LEADS) break;
-      }
-    } catch (e: any) { warnings.push(`Bluesky error [${q}]: ${e?.message || 'unknown'}`); }
+    const batch = BLUESKY_SAAS_QUERIES.slice(i, i + 2);
+    await Promise.all(batch.map(async (q) => {
+      try {
+        const u = new URL('https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts');
+        u.searchParams.set('q', q); u.searchParams.set('limit', '25');
+        const r = await fetchWithTimeout(u.toString(), {}, 4500);
+        if (!r.ok) { warnings.push(`Bluesky HTTP ${r.status} [${q}]`); return; }
+        const posts: any[] = (await r.json())?.posts || [];
+        for (const p of posts) {
+          if (leads.length >= MAX_SAAS_LEADS) break;
+          const uri = String(p?.uri || '');
+          if (!uri || seenUris.has(uri)) continue;
+          seenUris.add(uri);
+          const text = String(p?.record?.text || '').trim();
+          if (!text || OFF_NICHE_NOISE_REGEX.test(text.toLowerCase())) continue;
+          const handle = String(p?.author?.handle || 'bluesky.user');
+          const rkey = uri.split('/').pop() || '';
+          const webUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : `https://bsky.app/profile/${handle}`;
+          const classified = classifyNicheAndSkill(text) || { niche: 'Digital, Creative & Admin' as NicheName, skill: 'SaaS Workflow', tags: ['saas', 'productivity'] };
+          if (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase()) continue;
+          leads.push({
+            title: text.slice(0, 180), description: text.slice(0, 500), lead_type: 'SaaS',
+            country: inferCountry(text), location: 'Global / Remote', source: 'Bluesky', platform: 'bsky.app',
+            source_url: webUrl, contact_url: webUrl, contact_email: extractEmail(text),
+            contact_name: p?.author?.displayName || handle, name: p?.author?.displayName || handle,
+            skill: classified.skill, skill_needed: classified.skill, category: classified.niche, niche: classified.niche,
+            tags: [...classified.tags, 'saas', 'bluesky'], status: 'New',
+            published_at: p?.record?.createdAt || p?.indexedAt || nowIso,
+          });
+        }
+      } catch (e: any) { warnings.push(`Bluesky error [${q}]: ${e?.message || 'unknown'}`); }
+    }));
   }
-  return leads.slice(0, MAX_SAAS_LEADS);
-}
-
-async function syncLeadsToSupabase(leads: LeadRecord[], warnings: string[]): Promise<number> {
-  if (!leads.length || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return 0;
-  try {
-    const { data, error } = await createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY).from('leads').upsert(leads, { onConflict: 'source_url', ignoreDuplicates: false }).select('id');
-    if (error) { warnings.push(`Supabase upsert error: ${error.message}`); return 0; }
-    return data?.length ?? leads.length;
-  } catch (e: any) { warnings.push(`Supabase exception: ${e?.message || 'unknown'}`); return 0; }
+  return leads;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache'); res.setHeader('Expires', '0');
-  try {
-    const body = typeof req.body === 'string' ? (() => { try { return req.body ? JSON.parse(req.body) : {}; } catch { return {}; } })() : (req.body || {});
-    const leadType = String(req.query.leadType || body.leadType || 'ALL').toUpperCase();
-    const country = String(req.query.country || body.country || '').trim();
-    const niche = String(req.query.niche || body.niche || '').trim();
-    const strictFreshness = String(req.query.strictFreshness ?? body.strictFreshness ?? 'true').toLowerCase() !== 'false';
-    const warnings: string[] = [];
-    const demandResult = leadType === 'ALL' || leadType === 'DEMAND' ? await fetchDemandLeads(strictFreshness, niche, country, warnings) : { leads: [] as LeadRecord[], queriesExecuted: 0, rawHitsCount: 0, droppedByReason: {}, sourceCounts: {}, rollingCutoffIso: new Date(Date.now() - ROLLING_WINDOW_MS).toISOString() };
-    const supplyLeads = leadType === 'ALL' || leadType === 'SUPPLY' ? await fetchSupplyLeads(niche, country, warnings) : [];
-    const saasLeads = leadType === 'ALL' || leadType === 'SAAS' ? await fetchSaasLeads(niche, warnings) : [];
-    const combinedDemand = demandResult.leads.slice(0, MAX_DEMAND_LEADS), combinedSupply = supplyLeads.slice(0, MAX_SUPPLY_LEADS), combinedSaas = saasLeads.slice(0, MAX_SAAS_LEADS);
-    const combinedLeads = [...combinedDemand, ...combinedSupply, ...combinedSaas];
-    const upsertedCount = await syncLeadsToSupabase(combinedLeads, warnings);
-    console.log('FETCH_LEADS_DIAGNOSTICS', JSON.stringify({ demandCount: combinedDemand.length, supplyCount: combinedSupply.length, saasCount: combinedSaas.length, rawHitsCount: demandResult.rawHitsCount, sourceCounts: demandResult.sourceCounts, droppedByReason: demandResult.droppedByReason, warningsCount: warnings.length }));
-    return res.status(200).json({ ok: true, leadType, country, niche, strictFreshness, demandCount: combinedDemand.length, supplyCount: combinedSupply.length, saasCount: combinedSaas.length, totalReturned: combinedLeads.length, upsertedCount, queriesExecuted: demandResult.queriesExecuted, rawHitsCount: demandResult.rawHitsCount, diagnostics: { sourceCounts: demandResult.sourceCounts, droppedByReason: demandResult.droppedByReason, rollingCutoffIso: demandResult.rollingCutoffIso, strictFreshness }, warnings, leads: combinedLeads });
-  } catch (e: any) { return res.status(500).json({ ok: false, error: e?.message || 'Unhandled error in fetch-leads' }); }
+  if (req.method !== 'POST' && req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+  const body = typeof req.body === 'string' ? (() => { try { return JSON.parse(req.body); } catch { return {}; } })() : (req.body || {});
+  const rawType = String(body.leadType || body.type || req.query?.leadType || 'ALL').toUpperCase();
+  const nicheFilter = String(body.niche || req.query?.niche || '').trim();
+  const countryFilter = String(body.country || req.query?.country || '').trim();
+  const strictFreshness = body.strictFreshness !== false && String(req.query?.strictFreshness || 'true') !== 'false';
+  const warnings: string[] = [];
+
+  const runDemand = rawType === 'ALL' || rawType === 'DEMAND';
+  const runSupply = rawType === 'ALL' || rawType === 'SUPPLY';
+  const runSaas = rawType === 'ALL' || rawType === 'SAAS';
+
+  const [demandRes, supplyLeads, saasLeads] = await Promise.all([
+    runDemand ? fetchDemandLeads(strictFreshness, nicheFilter, countryFilter, warnings) : Promise.resolve({ leads: [] as LeadRecord[], queriesExecuted: 0, rawHitsCount: 0, droppedByReason: {}, sourceCounts: {}, rollingCutoffIso: new Date(Date.now() - ROLLING_WINDOW_MS).toISOString() }),
+    runSupply ? fetchSupplyLeads(nicheFilter, countryFilter, warnings) : Promise.resolve([] as LeadRecord[]),
+    runSaas ? fetchSaasLeads(nicheFilter, warnings) : Promise.resolve([] as LeadRecord[]),
+  ]);
+
+  const combined = [...demandRes.leads, ...supplyLeads, ...saasLeads];
+  let upsertedCount = 0;
+
+  if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY && combined.length > 0) {
+    try {
+      const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+      for (let i = 0; i < combined.length; i += 100) {
+        const batch = combined.slice(i, i + 100);
+        const { error } = await supabase.from('leads').upsert(batch, { onConflict: 'source_url', ignoreDuplicates: false });
+        if (error) warnings.push(`Supabase upsert error: ${error.message}`);
+        else upsertedCount += batch.length;
+      }
+    } catch (e: any) { warnings.push(`Supabase client error: ${e?.message || 'unknown'}`); }
+  } else if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) warnings.push('Supabase credentials missing; skipping DB upsert.');
+
+  const diagnostics = {
+    demandCount: demandRes.leads.length, supplyCount: supplyLeads.length, saasCount: saasLeads.length,
+    upsertedCount, queriesExecuted: demandRes.queriesExecuted, rawHitsCount: demandRes.rawHitsCount,
+    rollingCutoffIso: demandRes.rollingCutoffIso, sourceCounts: demandRes.sourceCounts,
+    droppedByReason: demandRes.droppedByReason, warningsCount: warnings.length,
+  };
+  console.log('FETCH_LEADS_DIAGNOSTICS', JSON.stringify(diagnostics));
+  console.log('FETCH_LEADS_WARNINGS', JSON.stringify(warnings));
+
+  return res.status(200).json({
+    ok: true, demandCount: demandRes.leads.length, supplyCount: supplyLeads.length,
+    saasCount: saasLeads.length, totalFetched: combined.length, upsertedCount,
+    diagnostics, warnings, leads: combined,
+  });
 }
