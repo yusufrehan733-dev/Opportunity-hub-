@@ -19,7 +19,7 @@ const MAX_DEMAND_LEADS = 200;
 const MAX_SUPPLY_LEADS = 100;
 const MAX_SAAS_LEADS = 100;
 const ROLLING_WINDOW_MS = 72 * 60 * 60 * 1000;
-const DEMAND_UNDATED_TOPUP_TARGET = 25;
+const DEMAND_UNDATED_TOPUP_TARGET = 0;
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '';
@@ -31,6 +31,11 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}, ms = 4500
   const timer = setTimeout(() => controller.abort(), ms);
   try { return await fetch(input, { ...init, signal: controller.signal }); } finally { clearTimeout(timer); }
 }
+
+const DEMAND_ALLOWED_PLATFORMS = [
+  'reddit.com', 'x.com', 'twitter.com', 'threads.net', 'bsky.app', 'facebook.com', 'fb.com',
+];
+const STALE_SNIPPET_YEAR_REGEX = /\b(201\d|2020|2021|2022|2023|2024|2025)\b|\b\d+\s*(y|yr|yrs|year|years|mo|mos|month|months)\s*ago\b/i;
 
 const BLOCKED_DOMAINS = [
   'quora.com', 'preply.com', 'wyzant.com', 'superprof.com', 'teacheron.com',
@@ -63,12 +68,12 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     if (/\btajweed\b/.test(lower)) skill = 'Tajweed';
     else if (/\b(tafseer|tafsir)\b/.test(lower)) skill = 'Tafseer';
     else if (/\bhadith\b/.test(lower)) skill = 'Hadith';
-    else if (/\b(quran|quraan|hifz)\b/.test(lower)) skill = 'Quran Tutor';
+    else if (/\b(quran|quraan|hifz)\b/.test(lower)) skill = 'Quran';
     else if (/\b(sharia|fiqh|usul\s*al-?din|asulu\s*din)\b/.test(lower)) skill = 'Sharia and Law';
     else if (/\b(islamiyat|islamic studies|islamic sciences)\b/.test(lower)) skill = 'Islamic Sciences';
     return { niche: 'Languages & Islamic Studies', skill, tags: ['islamic-sciences', 'arabic', 'quran', 'tajweed', 'tafseer', 'hadith', 'sharia'] };
   }
-  if (/\b(chinese|mandarin|french|german|pashto|punjabi|spanish|turkish|urdu|english tutor|esl|ielts|toefl|english teacher|spoken english|language tutor|interpreter|translator)\b/.test(lower)) {
+  if (/\b(chinese|mandarin|french|german|pashto|punjabi|spanish|turkish|urdu|english tutor|esl|ielts|toefl|english teacher|spoken english|language tutor|interpreter|translator|translation)\b/.test(lower)) {
     let skill = 'English';
     if (/\b(chinese|mandarin)\b/.test(lower)) skill = 'Chinese';
     else if (/\bfrench\b/.test(lower)) skill = 'French';
@@ -80,11 +85,12 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     else if (/\burdu\b/.test(lower)) skill = 'Urdu';
     return { niche: 'Languages & Islamic Studies', skill, tags: ['spoken-languages', skill.toLowerCase(), 'translation'] };
   }
-  if (/\b(social research|child psychology|sharia and law|law tutor|law school|lsat|bar exam|legal|economics|microeconomics|macroeconomics|accounting|business studies|psychology|sociology|geography|anthropology|world history|history|political science|statistics)\b/.test(lower)) {
+  if (/\b(social research|child psychology|sharia and law|law tutor|law school|law writing|lsat|bar exam|legal|economics|microeconomics|macroeconomics|accounting|business studies|psychology|sociology|geography|anthropology|world history|history|political science|statistics)\b/.test(lower)) {
     let skill = 'Science & Academics';
     if (/\bsocial research\b/.test(lower)) skill = 'Social Research';
     else if (/\bchild psychology\b/.test(lower)) skill = 'Child Psychology';
-    else if (/\b(sharia.*law|law)\b/.test(lower)) skill = 'Sharia and Law';
+    else if (/\b(sharia.*law)\b/.test(lower)) skill = 'Sharia and Law';
+    else if (/\blaw\b/.test(lower)) skill = 'Law';
     else if (/\beconomics\b/.test(lower)) skill = 'Economics';
     else if (/\baccounting\b/.test(lower)) skill = 'Accounting';
     else if (/\bbusiness studies\b/.test(lower)) skill = 'Business Studies';
@@ -97,11 +103,11 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     else if (/\bstatistics\b/.test(lower)) skill = 'Statistics';
     return { niche: 'Sciences, Math & Humanities', skill, tags: ['science-academics', 'humanities', 'social-sciences', skill.toLowerCase().replace(/\s+/g, '-')] };
   }
-  if (/\b(early mathematics|homework help|preschool teaching|reading skills|writing skills|algebra|calculus|geometry|math|maths|physics|chemistry|biology|science|general subject|computer science|gk|general knowledge)\b/.test(lower)) {
+  if (/\b(early mathematics|homework help|preschool teaching|preschool|reading skills|writing skills|algebra|calculus|geometry|math|maths|physics|chemistry|biology|science subject|science|general subject|computer science|gk|general knowledge)\b/.test(lower)) {
     let skill = 'Science';
     if (/\bearly mathematics\b/.test(lower)) skill = 'Early Mathematics';
     else if (/\bhomework help\b/.test(lower)) skill = 'Homework Help';
-    else if (/\bpreschool teaching\b/.test(lower)) skill = 'Preschool Teaching';
+    else if (/\bpreschool\b/.test(lower)) skill = 'Preschool Teaching';
     else if (/\breading skills\b/.test(lower)) skill = 'Reading Skills';
     else if (/\bwriting skills\b/.test(lower)) skill = 'Writing Skills';
     else if (/\balgebra\b/.test(lower)) skill = 'Algebra';
@@ -116,7 +122,7 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     else if (/\b(gk|general knowledge)\b/.test(lower)) skill = 'GK';
     return { niche: 'Sciences, Math & Humanities', skill, tags: ['mathematics', 'children-learning', 'science-academics', skill.toLowerCase().replace(/\s+/g, '-')] };
   }
-  if (/\b(artificial intelligence|ai automation|ai content creation|ai prompt engineering|chatgpt consulting|no-code development|no code|calligraphy|digital art|drawing|sketching|watercolor painting|canva|graphic design|react|seo|shopify|ui\/ux|web development|wordpress|content writing|copywriting|customer support|email marketing|lead generation|project management|social media management|virtual assistant|business coach|career coach|executive coach|interview coach|leadership coach|life coach|study coach|art & craft|canvas painting|children learning)\b/.test(lower)) {
+  if (/\b(artificial intelligence|ai automation|ai content creation|ai prompt engineering|chatgpt consulting|no-code development|no code|art & craft|calligraphy|canvas painting|digital art|drawing|sketching|watercolor painting|canva|graphic design|react|seo|shopify|ui\/ux|web development|wordpress|content writing|copywriting|customer support|email marketing|lead generation|project management|social media management|virtual assistant|business coach|career coach|executive coach|interview coach|leadership coach|life coach|study coach)\b/.test(lower)) {
     let skill = 'Digital Skills';
     if (/\bai automation\b/.test(lower)) skill = 'AI Automation';
     else if (/\bai content creation\b/.test(lower)) skill = 'AI Content Creation';
@@ -125,10 +131,12 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     else if (/\bartificial intelligence\b/.test(lower)) skill = 'Artificial Intelligence';
     else if (/\bno-?code\b/.test(lower)) skill = 'No-Code Development';
     else if (/\bcalligraphy\b/.test(lower)) skill = 'Calligraphy';
+    else if (/\bcanvas painting\b/.test(lower)) skill = 'Canvas Painting';
     else if (/\bdigital art\b/.test(lower)) skill = 'Digital Art';
     else if (/\bdrawing\b/.test(lower)) skill = 'Drawing';
     else if (/\bsketching\b/.test(lower)) skill = 'Sketching';
     else if (/\bwatercolor painting\b/.test(lower)) skill = 'Watercolor Painting';
+    else if (/\bart & craft\b/.test(lower)) skill = 'Art & Craft';
     else if (/\bcanva\b/.test(lower)) skill = 'Canva Design';
     else if (/\bgraphic design\b/.test(lower)) skill = 'Graphic Design';
     else if (/\breact\b/.test(lower)) skill = 'React';
@@ -145,7 +153,13 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     else if (/\bproject management\b/.test(lower)) skill = 'Project Management';
     else if (/\bsocial media\b/.test(lower)) skill = 'Social Media Management';
     else if (/\bvirtual assistant\b/.test(lower)) skill = 'Virtual Assistant';
-    else if (/\bcoach\b/.test(lower)) skill = 'Professional Coaching';
+    else if (/\bbusiness coach\b/.test(lower)) skill = 'Business Coach';
+    else if (/\bcareer coach\b/.test(lower)) skill = 'Career Coach';
+    else if (/\bexecutive coach\b/.test(lower)) skill = 'Executive Coach';
+    else if (/\binterview coach\b/.test(lower)) skill = 'Interview Coach';
+    else if (/\bleadership coach\b/.test(lower)) skill = 'Leadership Coach';
+    else if (/\blife coach\b/.test(lower)) skill = 'Life Coach';
+    else if (/\bstudy coach\b/.test(lower)) skill = 'Study Coach';
     return { niche: 'Digital, Creative & Admin', skill, tags: ['digital-skills', 'creative-skills', skill.toLowerCase().replace(/[^a-z0-9]+/g, '-')] };
   }
   return null;
@@ -198,22 +212,22 @@ function safeDomain(url: string): string {
 }
 
 const DEMAND_QUERIES: { label: string; query: string }[] = [
-  { label: 'Quran, Tajweed & Hifz', query: '("looking for" OR "need a" OR "recommend" OR "suggest" OR "where to find") ("Quran tutor" OR "Tajweed" OR "Tafseer" OR "Hadith" OR "Hifz" OR "Islamic studies") -"[For Hire]" -"for hire" -"offering" -"hire me" -"free trial"' },
-  { label: 'Arabic & Sharia', query: '("looking for" OR "need a" OR "recommend" OR "suggest" OR "where to find") ("Arabic tutor" OR "Sharia" OR "Fiqh" OR "Aqeedah" OR "Islamiyat") -"[For Hire]" -"for hire" -"offering" -"hire me" -"free trial"' },
-  { label: 'Spoken Languages', query: '("looking for" OR "need a" OR "recommend" OR "suggest" OR "where to find") ("English tutor" OR "ESL" OR "Urdu" OR "French" OR "Spanish" OR "German" OR "Turkish" OR "Chinese" OR "Pashto" OR "Punjabi") -"[For Hire]" -"for hire" -"offering" -"hire me" -"free trial"' },
-  { label: 'Math & Science', query: '("looking for" OR "need a" OR "recommend" OR "suggest" OR "where to find") ("math tutor" OR "algebra" OR "calculus" OR "geometry" OR "physics" OR "chemistry" OR "biology" OR "statistics" OR "GK") -"[For Hire]" -"for hire" -"offering" -"hire me" -"free trial"' },
-  { label: 'Humanities & Social', query: '("looking for" OR "need a" OR "recommend" OR "suggest" OR "where to find") ("sociology" OR "psychology" OR "child psychology" OR "social research" OR "anthropology" OR "geography" OR "world history" OR "economics" OR "political science") -"[For Hire]" -"for hire" -"offering" -"hire me" -"free trial"' },
-  { label: 'Law & Business', query: '("looking for" OR "need a" OR "recommend" OR "suggest" OR "where to find") ("law tutor" OR "accounting" OR "business studies" OR "computer science") -"[For Hire]" -"for hire" -"offering" -"hire me" -"free trial"' },
-  { label: 'Kids & Early Learning', query: '("looking for" OR "need a" OR "recommend" OR "suggest" OR "where to find") ("homework help" OR "preschool" OR "early math" OR "reading tutor" OR "writing skills") -"[For Hire]" -"for hire" -"offering" -"hire me" -"free trial"' },
-  { label: 'Art & Craft', query: '("looking for" OR "need a" OR "recommend" OR "suggest" OR "where to find") ("calligraphy" OR "canvas painting" OR "watercolor" OR "digital art" OR "drawing tutor" OR "sketching") -"[For Hire]" -"for hire" -"offering" -"hire me" -"free trial"' },
-  { label: 'AI & No-Code', query: '("looking for" OR "need a" OR "hiring" OR "recommend" OR "where to find") ("AI automation" OR "prompt engineering" OR "ChatGPT consulting" OR "artificial intelligence" OR "no-code") -"[For Hire]" -"for hire" -"offering" -"hire me"' },
-  { label: 'Digital & Tech', query: '("looking for" OR "need a" OR "hiring" OR "recommend" OR "where to find") ("Canva" OR "graphic designer" OR "React" OR "SEO" OR "Shopify" OR "UI/UX" OR "WordPress" OR "web developer") -"[For Hire]" -"for hire" -"offering" -"hire me"' },
-  { label: 'Writing & Admin', query: '("looking for" OR "need a" OR "hiring" OR "recommend" OR "where to find") ("copywriter" OR "content writer" OR "virtual assistant" OR "email marketing" OR "lead generation" OR "project management" OR "social media manager") -"[For Hire]" -"for hire" -"offering" -"hire me"' },
-  { label: 'Coaching', query: '("looking for" OR "recommend a" OR "suggest a" OR "need a") ("business coach" OR "career coach" OR "executive coach" OR "interview coach" OR "leadership coach" OR "life coach" OR "study coach") -"[For Hire]" -"for hire" -"offering" -"hire me"' },
-  { label: 'Gulf & Nordics Buyers', query: '("looking for" OR "need a" OR "recommend") ("UAE" OR "Dubai" OR "Qatar" OR "Saudi" OR "Kuwait" OR "Oman" OR "Bahrain" OR "Sweden" OR "Norway" OR "Denmark" OR "Finland") (tutor OR teacher OR freelancer) -"[For Hire]" -"for hire"' },
-  { label: 'X.com Recs', query: 'site:x.com ("recommend a" OR "anyone know a" OR "suggest a" OR "where can I find" OR "looking for a") ("tutor" OR "designer" OR "video editor" OR "writer" OR "VA") -"for hire" -"offering" -"hire me"' },
+  { label: 'Quran & Islamic - West', query: '(site:reddit.com OR site:x.com OR site:threads.net OR site:facebook.com) ("looking for" OR "need a" OR "recommend" OR "kids class") ("Quran tutor" OR "Tajweed" OR "Tafseer" OR "Hifz" OR "Hadith" OR "Islamic studies") ("USA" OR "UK" OR "Canada" OR "Australia") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Quran & Islamic - Gulf', query: '(site:reddit.com OR site:x.com OR site:threads.net OR site:facebook.com) ("looking for" OR "need a" OR "recommend" OR "kids class") ("Quran tutor" OR "Tajweed" OR "Tafseer" OR "Arabic tutor" OR "Sharia" OR "Islamiyat") ("UAE" OR "Dubai" OR "Qatar" OR "Saudi" OR "Kuwait" OR "Oman" OR "Bahrain") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Languages & Translation', query: '(site:reddit.com OR site:x.com OR site:threads.net OR site:facebook.com) ("looking for" OR "need a" OR "recommend") ("Arabic tutor" OR "Urdu" OR "English tutor" OR "ESL" OR "French" OR "Spanish" OR "German" OR "Turkish" OR "Chinese" OR "Pashto" OR "Punjabi" OR "translation") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Math & Science - Global', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "need a" OR "recommend") ("math tutor" OR "algebra" OR "calculus" OR "geometry" OR "physics" OR "chemistry" OR "biology" OR "statistics" OR "GK") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Humanities, Law & Social', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "need a" OR "recommend") ("sociology" OR "social research" OR "psychology" OR "child psychology" OR "anthropology" OR "geography" OR "world history" OR "economics" OR "political science" OR "law tutor" OR "law writing") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Accounting, Business & CS', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "need a" OR "recommend") ("accounting tutor" OR "business studies" OR "computer science tutor") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Kids & Early Learning', query: '(site:reddit.com OR site:x.com OR site:threads.net OR site:facebook.com) ("looking for" OR "need a" OR "recommend") ("homework help" OR "preschool" OR "early math" OR "reading tutor" OR "writing skills" OR "kids class") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Art & Craft', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "need a" OR "recommend") ("calligraphy" OR "canvas painting" OR "watercolor" OR "digital art" OR "drawing tutor" OR "sketching") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'AI & No-Code', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "need a" OR "hiring" OR "recommend") ("AI automation" OR "AI content" OR "prompt engineering" OR "ChatGPT consulting" OR "no-code") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Digital, Design & Web', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "need a" OR "hiring" OR "recommend") ("Canva" OR "graphic designer" OR "React" OR "SEO" OR "Shopify" OR "UI/UX" OR "WordPress" OR "web developer") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Writing & Admin', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "need a" OR "hiring" OR "recommend") ("copywriter" OR "content writer" OR "virtual assistant" OR "customer support" OR "email marketing" OR "lead generation" OR "project manager" OR "social media manager") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Coaching', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "recommend a" OR "need a") ("business coach" OR "career coach" OR "executive coach" OR "interview coach" OR "leadership coach" OR "life coach" OR "study coach") -"[For Hire]" -"for hire" -"offering"' },
+  { label: 'Nordics Buyers', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for" OR "need a" OR "recommend") ("Sweden" OR "Norway" OR "Denmark" OR "Finland") ("tutor" OR "teacher" OR "freelancer" OR "translator") -"[For Hire]" -"for hire"' },
+  { label: 'South Asia Local Buyers', query: '(site:reddit.com OR site:x.com) ("looking for" OR "need a" OR "recommend") ("Pakistan" OR "India" OR "Bangladesh") ("tutor" OR "teacher" OR "freelancer") -"[For Hire]" -"for hire" -"offering"' },
   { label: 'Reddit r/tutoring', query: 'site:reddit.com/r/tutoring ("looking for" OR "need a tutor" OR "hiring" OR "willing to pay") -"[For Hire]" -"offering" -"for hire"' },
-  { label: 'Reddit r/slavelabour', query: 'site:reddit.com/r/slavelabour "[Task]" ("developer" OR "design" OR "video" OR "tutor" OR "website" OR "Excel") -"[Offer]"' },
+  { label: 'Reddit r/slavelabour', query: 'site:reddit.com/r/slavelabour "[Task]" ("developer" OR "design" OR "tutor" OR "website" OR "writing") -"[Offer]"' },
   { label: 'Reddit r/DesignJobs', query: 'site:reddit.com/r/DesignJobs "[Hiring]" -"[For Hire]"' },
   { label: 'Reddit r/forhire Hiring', query: 'site:reddit.com/r/forhire "[Hiring]" -"[For Hire]" ("tutor" OR "writer" OR "designer" OR "editor" OR "assistant")' },
   { label: 'Threads Direct', query: 'site:threads.net ("looking for a tutor" OR "need a freelancer" OR "recommend a tutor" OR "where to find") -"for hire" -"offering" -"hire me"' },
@@ -227,7 +241,8 @@ async function runSingleDemandQuery(
 ): Promise<number> {
   try {
     const url = new URL('https://api.searlo.tech/api/v1/search/web');
-    url.searchParams.set('q', item.query);
+    const afterDate = new Date(cutoffMs).toISOString().slice(0, 10);
+    url.searchParams.set('q', `${item.query} after:${afterDate}`);
     url.searchParams.set('num', '20');
     const res = await fetchWithTimeout(url.toString(), { headers: { 'x-api-key': SEARLO_API_KEY, Authorization: `Bearer ${SEARLO_API_KEY}` } }, 4500);
     if (!res.ok) {
@@ -246,9 +261,17 @@ async function runSingleDemandQuery(
       if (!combined) continue;
       const platform = safeDomain(link);
       const isFacebook = platform.includes('facebook.com') || platform.includes('fb.com');
-      const isInstagram = platform.includes('instagram.com');
-      if (isBlockedUrl(link) || SELLER_SPAM_REGEX.test(combined) || JOB_BOARD_NOISE_REGEX.test(combined) || ((isFacebook || isInstagram) && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))) {
-        droppedByReason.blocked_or_spam += 1; continue;
+      const isAllowedDemandPlatform = DEMAND_ALLOWED_PLATFORMS.some((d) => platform.includes(d));
+      if (
+        !isAllowedDemandPlatform ||
+        isBlockedUrl(link) ||
+        STALE_SNIPPET_YEAR_REGEX.test(combined) ||
+        SELLER_SPAM_REGEX.test(combined) ||
+        JOB_BOARD_NOISE_REGEX.test(combined) ||
+        (isFacebook && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))
+      ) {
+        droppedByReason.blocked_or_spam += 1;
+        continue;
       }
       if (!DEMAND_BUYER_INTENT_REGEX.test(combined)) { droppedByReason.low_buyer_intent += 1; continue; }
       const classified = classifyNicheAndSkill(combined);
@@ -257,7 +280,7 @@ async function runSingleDemandQuery(
       if (countryFilter && country.toLowerCase() !== countryFilter.toLowerCase()) { droppedByReason.niche_or_country += 1; continue; }
       const rawDate = hit.date || hit.published_at || hit.publishedAt || hit.timestamp || snippet.match(/\b(\d+\s*(?:min|minute|hr|hour|day)s?\s*ago)\b/i)?.[1] || null;
       const parsedDate = parseRelativeOrAbsoluteDate(rawDate, nowMs);
-      const sourceLabel = platform.includes('reddit.com') ? 'Reddit (Searlo)' : platform.includes('x.com') || platform.includes('twitter.com') ? 'X (Searlo)' : platform.includes('threads.net') ? 'Threads (Searlo)' : platform.includes('bsky.app') ? 'Bluesky (Searlo)' : isFacebook ? 'Facebook (Searlo)' : isInstagram ? 'Instagram (Searlo)' : 'Searlo Web';
+      const sourceLabel = platform.includes('reddit.com') ? 'Reddit (Searlo)' : platform.includes('x.com') || platform.includes('twitter.com') ? 'X (Searlo)' : platform.includes('threads.net') ? 'Threads (Searlo)' : platform.includes('bsky.app') ? 'Bluesky (Searlo)' : isFacebook ? 'Facebook (Searlo)' : 'Searlo Web';
       const record: LeadRecord = {
         title: title.slice(0, 180) || `${classified.skill} request`, description: snippet.slice(0, 500), lead_type: 'Demand',
         country, location: country, source: sourceLabel, platform, source_url: link, contact_url: link,
@@ -292,9 +315,8 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
     const counts = await Promise.all(batch.map((item) => runSingleDemandQuery(item, nowMs, cutoffMs, strictFreshness, nicheFilter, countryFilter, seenUrls, droppedByReason, sourceCounts, leads, undatedFallback, warnings)));
     rawHitsCount += counts.reduce((sum, n) => sum + n, 0);
   }
-  if (strictFreshness && undatedFallback.length > 0 && leads.length < DEMAND_UNDATED_TOPUP_TARGET) {
+  if (strictFreshness && DEMAND_UNDATED_TOPUP_TARGET > 0 && undatedFallback.length > 0 && leads.length < DEMAND_UNDATED_TOPUP_TARGET) {
     const topup = undatedFallback.slice(0, DEMAND_UNDATED_TOPUP_TARGET - leads.length);
-    warnings.push(`Topped up Demand with ${topup.length} undated buyer hits (no timestamps in snippets).`);
     for (const r of topup) { sourceCounts[r.source] = (sourceCounts[r.source] || 0) + 1; leads.push(r); }
   }
   return { leads, queriesExecuted, rawHitsCount, droppedByReason, sourceCounts, rollingCutoffIso };
@@ -493,7 +515,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
       for (let i = 0; i < combined.length; i += 100) {
         const batch = combined.slice(i, i + 100);
-        const { error } = await supabase.from('leads').upsert(batch, { onConflict: 'source_url', ignoreDuplicates: false });
+        const { error } = await supabase.from('leads').upsert(batch, { onConflict: 'source_url', ignoreDuplicates: true });
         if (error) warnings.push(`Supabase upsert error: ${error.message}`);
         else upsertedCount += batch.length;
       }
