@@ -39,11 +39,14 @@ const BLOCKED_DOMAINS = [
   'google.com', 'youtube.com', 'youtu.be', 'ziprecruiter.com', 'jobleads.com', 'seek.com', 'remotejobs.io',
   'themomproject.com', 'avilava.com', 'virtustant.com', 'thevirtualgurus.com', 'vavavirtual.com',
   'eslcafe.com', 'livelingua.com', 'findtutors.co.uk', 'tutorful.co.uk', 'universitytutor.com', 'upchieve.org',
+  'collinsdictionary.com', 'dictionary.com', 'merriam-webster.com', 'cambridge.org',
+  'wordreference.com', 'spanishdict.com', 'linguee.com', 'reverso.net', 'wikipedia.org',
+  'kuttab.com', 'homequrantutor.com',
 ];
-const BLOCKED_URL_PATH_REGEX = /(\/goto\?url=|\/jobs?(\/|$)|\/careers?(\/|$)|\/projects?(\/|$)|\/company\/|\/hire-)/i;
+const BLOCKED_URL_PATH_REGEX = /(\/goto\?url=|\/jobs?(\/|$)|\/careers?(\/|$)|\/projects?(\/|$)|\/company\/|\/hire-|\/dictionary\/|\/translation\/)/i;
 const FB_SOUTH_ASIA_EXCLUDE_REGEX = /\b(pakistan|pakistani|lahore|karachi|islamabad|rawalpindi|pkr|india|indian|delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|inr|bangladesh|dhaka|chittagong|bdt)\b/i;
 const SELLER_SPAM_REGEX = /(\[for hire\]|\[offer\]|\bfor hire\b|\bopen to work\b|\bavailable for (hire|work|projects|gigs|clients)\b|\blooking for (students|clients|work|a job|job|projects|gigs|opportunities|part-time|full-time|new clients|learners)\b|\bi am a (tutor|teacher|freelancer|writer|designer|developer|va|coach|translator|editor)\b|\bi('m| am) (teaching|tutoring|offering|providing|freelancing)\b|\bi (offer|provide|teach|tutor|design|write|edit|manage)\b|\bwe (offer|provide|teach|tutor|hire out)\b|\bwe are a (tutoring|recruiting|staffing|marketing|design|dev)?\s*(agency|company|institute|academy|team|studio)\b|\btutoring agency\b|\bbook a (free )?trial\b|\bfree demo\b|\bdm me for (classes|details|services|rates|prices|info)\b|\bregister now\b|\benroll now\b|\badmission(s)? open\b|\bour institute\b|\bour academy\b|\bwhatsapp me\b|\bhire me\b|\bmy portfolio\b|\bmy rates\b|\bi can help you\b|\bi can teach\b|\bservices available\b|\bget in touch for\b|\bcheck out my\b|\bsubscribe\b|\bsign up\b)/i;
-const JOB_BOARD_NOISE_REGEX = /\b(now hiring|hiring now|jobs hiring|browse \d+\+|open positions|1-click apply|apply early|work from home jobs|contract to hire|1099|required experience and qualifications|become a virtual assistant|best freelance .+ for hire|vetted freelance|agency|agencies|staffing|recruiting)\b/i;
+const JOB_BOARD_NOISE_REGEX = /\b(now hiring|hiring now|we'?re hiring|jobs hiring|browse \d+\+|open positions|1-click apply|apply early|apply to teach|teach .+ online and earn|join .+ to teach|teacher required|minimum matric|work from home jobs|contract to hire|1099|required experience and qualifications|become a virtual assistant|best freelance .+ for hire|vetted freelance|agency|agencies|staffing|recruiting)\b/i;
 const DEMAND_BUYER_INTENT_REGEX = /\b(looking for|need a|need an|need help|need someone|seeking|recommend|recommendations?|suggest|suggestions?|required|anyone know|know any|does anyone|searching for|want to hire|trying to find|looking to hire|hiring|in need of|where to find|where can i find|where do i find|willing to pay|looking to pay|my budget|\[task\])\b/i;
 const OFF_NICHE_NOISE_REGEX = /\b(fitness|gym|puregym|magic: the gathering|mtg|vtuber|vroid|crypto|forex|onlyfans|adult|casino|betting|poker|gaming|world of warcraft|esports|devops|kubernetes|rust developer|solidity|web3)\b/i;
 
@@ -243,7 +246,8 @@ async function runSingleDemandQuery(
       if (!combined) continue;
       const platform = safeDomain(link);
       const isFacebook = platform.includes('facebook.com') || platform.includes('fb.com');
-      if (isBlockedUrl(link) || SELLER_SPAM_REGEX.test(combined) || JOB_BOARD_NOISE_REGEX.test(combined) || (isFacebook && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))) {
+      const isInstagram = platform.includes('instagram.com');
+      if (isBlockedUrl(link) || SELLER_SPAM_REGEX.test(combined) || JOB_BOARD_NOISE_REGEX.test(combined) || ((isFacebook || isInstagram) && FB_SOUTH_ASIA_EXCLUDE_REGEX.test(combined))) {
         droppedByReason.blocked_or_spam += 1; continue;
       }
       if (!DEMAND_BUYER_INTENT_REGEX.test(combined)) { droppedByReason.low_buyer_intent += 1; continue; }
@@ -253,7 +257,7 @@ async function runSingleDemandQuery(
       if (countryFilter && country.toLowerCase() !== countryFilter.toLowerCase()) { droppedByReason.niche_or_country += 1; continue; }
       const rawDate = hit.date || hit.published_at || hit.publishedAt || hit.timestamp || snippet.match(/\b(\d+\s*(?:min|minute|hr|hour|day)s?\s*ago)\b/i)?.[1] || null;
       const parsedDate = parseRelativeOrAbsoluteDate(rawDate, nowMs);
-      const sourceLabel = platform.includes('reddit.com') ? 'Reddit (Searlo)' : platform.includes('x.com') || platform.includes('twitter.com') ? 'X (Searlo)' : platform.includes('threads.net') ? 'Threads (Searlo)' : platform.includes('bsky.app') ? 'Bluesky (Searlo)' : isFacebook ? 'Facebook (Searlo)' : 'Searlo Web';
+      const sourceLabel = platform.includes('reddit.com') ? 'Reddit (Searlo)' : platform.includes('x.com') || platform.includes('twitter.com') ? 'X (Searlo)' : platform.includes('threads.net') ? 'Threads (Searlo)' : platform.includes('bsky.app') ? 'Bluesky (Searlo)' : isFacebook ? 'Facebook (Searlo)' : isInstagram ? 'Instagram (Searlo)' : 'Searlo Web';
       const record: LeadRecord = {
         title: title.slice(0, 180) || `${classified.skill} request`, description: snippet.slice(0, 500), lead_type: 'Demand',
         country, location: country, source: sourceLabel, platform, source_url: link, contact_url: link,
