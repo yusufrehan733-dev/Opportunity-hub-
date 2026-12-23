@@ -32,7 +32,7 @@ interface LeadRecord {
 const MAX_DEMAND_LEADS = 120;
 const MAX_SUPPLY_LEADS = 80;
 const MAX_SAAS_LEADS = 80;
-const ROLLING_WINDOW_MS = 72 * 60 * 60 * 1000;
+const ROLLING_WINDOW_MS = 72 * 60 * 60 * 1000; // 72-hour freshness window
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '';
@@ -60,7 +60,7 @@ const DEMAND_ALLOWED_PLATFORMS = [
 ];
 
 const STALE_SNIPPET_YEAR_REGEX =
-  /\b(201\d|2020|2021|2022|2023|2024|2025)\b|\b\d+\s*(y|yr|yrs|year|years|mo|mos|month|months)\s*ago\b/i;
+  /\b(201\d|2020|2021|2022|2023|2024|2025)\b|\b\d+\s*(y|yr|yrs|year|years|mo|mos|month|months|w|wk|wks|week|weeks)\s*ago\b/i;
 
 const BLOCKED_DOMAINS = [
   'quora.com', 'preply.com', 'wyzant.com', 'superprof.com', 'teacheron.com',
@@ -76,8 +76,14 @@ const BLOCKED_URL_PATH_REGEX =
 const CHATTER_NOISE_REGEX =
   /\b(article|articles|essay|analysis|opinion|thread|blog|newsletter|substack|book|books|favorite book|reading|self[- ]?help|psychology|evolutionary psychology|deception|master'?s|phd|undergraduate|volunteering|research year|cv feedback|podcast|movie|song)\b/i;
 
+const MARRIAGE_NOISE_REGEX =
+  /\b(wife|husband|spouse|marriage|matrimony|rishta|nikah|proposal|serious connection|long[- ]?term|relocating|open to relocating|m\s*\|\s*\d+|f\s*\|\s*\d+|\b\d{2}\s*[mf]\b|looking for a (bride|groom|partner|man|woman))\b/i;
+
 const TEACHER_GROUP_NOISE_REGEX =
   /\b(teachers?\s+(group|community|network|forum)|fellow teachers|for teachers|academy|institute|free trial|trial class|reserve your spot|admissions? open)\b/i;
+
+const ADS_SCAM_NOISE_REGEX =
+  /\b(crypto|forex|casino|betting|poker|onlyfans|adult|gaming|esports|fitness|gym|devops|kubernetes|web3|passive income|make money fast|telegram group|whatsapp group|sponsored|advertisement|promo code|discount code|giveaway|scam)\b/i;
 
 const SELLER_SPAM_REGEX =
   /(\[for hire\]|\[offer\]|\bfor hire\b|\bopen to work\b|\bavailable for (hire|work|projects|gigs|clients)\b|\blooking for (students|clients|work|a job|job|projects|gigs)\b|\bi am a (tutor|teacher|freelancer|writer|designer|developer|va|coach|translator|editor)\b|\bdm me for (classes|details|services|rates|prices)\b|\bwhatsapp me\b|\bhire me\b)/i;
@@ -86,10 +92,10 @@ const STRICT_BUYER_INTENT_REGEX =
   /\b(looking for a|need a|need an|searching for a|want to hire|trying to find a|looking to hire|hiring|in need of a|willing to pay|my budget|\[task\]|\[hiring\])\b/i;
 
 const BUYER_SERVICE_ANCHOR_REGEX =
-  /\b(tutor|teacher|coach|writer|copywriter|designer|developer|editor|translator|interpreter|va|virtual assistant|classes|lessons|session|freelancer|agency|seo|shopify|wordpress|react|canva|quran|tajweed|tafseer|arabic|math|physics|chemistry|biology)\b/i;
+  /\b(tutor|teacher|coach|writer|copywriter|designer|developer|editor|translator|interpreter|va|virtual assistant|classes|lessons|session|freelancer|agency|seo|shopify|wordpress|react|canva|quran|tajweed|tafseer|arabic|math|physics|chemistry|biology|english|urdu|french|spanish|german|turkish|chinese|economics|accounting|law)\b/i;
 
-const OFF_NICHE_NOISE_REGEX =
-  /\b(fitness|gym|crypto|forex|onlyfans|adult|casino|betting|poker|gaming|esports|devops|kubernetes|web3)\b/i;
+const SAAS_PROVIDER_INTENT_REGEX =
+  /(\[for hire\]|\[offer\]|\bfor hire\b|\bopen to work\b|\bavailable for (hire|work|clients|students|projects|gigs)\b|\blooking for (students|clients|new clients|work|projects|gigs)\b|\bi am a (tutor|teacher|freelancer|writer|designer|developer|va|coach|translator|editor)\b|\bi offer (online|private|1-on-1|freelance)?\s*(classes|lessons|tutoring|services|coaching)\b|\baccepting (new )?(students|clients)\b|\bbook a (free )?(trial|call|session)\b|\bi teach\b)/i;
 
 function isBareFacebookGroup(url: string): boolean {
   const lower = (url || '').toLowerCase();
@@ -112,7 +118,7 @@ function isDirectSocialPostUrl(url: string): boolean {
   return false;
 }
 
-function isBlockedUrl(url: string): boolean {
+function isBlockedDemandUrl(url: string): boolean {
   const lower = (url || '').toLowerCase();
   return (
     isBareFacebookGroup(lower) ||
@@ -121,9 +127,18 @@ function isBlockedUrl(url: string): boolean {
   );
 }
 
+function hasAnyNoise(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    ADS_SCAM_NOISE_REGEX.test(lower) ||
+    MARRIAGE_NOISE_REGEX.test(lower) ||
+    CHATTER_NOISE_REGEX.test(lower)
+  );
+}
+
 function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string; tags: string[] } | null {
   const lower = text.toLowerCase();
-  if (OFF_NICHE_NOISE_REGEX.test(lower)) return null;
+  if (ADS_SCAM_NOISE_REGEX.test(lower)) return null;
 
   if (/\b(quran|tajweed|tafseer|hifz|hadith|islamiyat|islamic|sharia|fiqh|arabic)\b/.test(lower)) {
     const skill =
@@ -147,7 +162,7 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     return { niche: 'Languages & Islamic Studies', skill, tags: ['spoken-languages', skill.toLowerCase()] };
   }
 
-  if (/\b(math|algebra|calculus|geometry|physics|chemistry|biology|statistics|economics|accounting|law|sociology|history|computer science)\b/.test(lower)) {
+  if (/\b(math|algebra|calculus|geometry|physics|chemistry|biology|statistics|economics|accounting|law|sociology|history|computer science|finance)\b/.test(lower)) {
     const skill =
       /\balgebra\b/.test(lower) ? 'Algebra' :
       /\bcalculus\b/.test(lower) ? 'Calculus' :
@@ -162,7 +177,7 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
     return { niche: 'Sciences, Math & Humanities', skill, tags: ['academics', skill.toLowerCase().replace(/\s+/g, '-')] };
   }
 
-  if (/\b(ai|automation|prompt|chatgpt|canva|graphic design|react|seo|shopify|ui\/ux|web dev|wordpress|copywriting|content writing|virtual assistant|customer support|email marketing|lead generation|project management|social media|coach)\b/.test(lower)) {
+  if (/\b(ai|automation|prompt|chatgpt|canva|graphic design|react|seo|shopify|ui\/ux|web dev|wordpress|copywriting|content writing|virtual assistant|customer support|email marketing|lead generation|project management|social media|coach|marketing|sales|developer|designer|writer|editor|tutor|teacher|instructor)\b/.test(lower)) {
     const skill =
       /\bshopify\b/.test(lower) ? 'Shopify' :
       /\bwordpress\b/.test(lower) ? 'WordPress' :
@@ -174,7 +189,8 @@ function classifyNicheAndSkill(text: string): { niche: NicheName; skill: string;
       /\bcopywriting\b/.test(lower) ? 'Copywriting' :
       /\bcontent writing\b/.test(lower) ? 'Content Writing' :
       /\bvirtual assistant\b/.test(lower) ? 'Virtual Assistant' :
-      /\bcoach\b/.test(lower) ? 'Career Coach' : 'Web Development';
+      /\bcoach\b/.test(lower) ? 'Career Coach' :
+      /\b(tutor|teacher|instructor)\b/.test(lower) ? 'Online Tutoring' : 'Web Development';
     return { niche: 'Digital, Creative & Admin', skill, tags: ['digital-skills', skill.toLowerCase().replace(/[^a-z0-9]+/g, '-')] };
   }
 
@@ -191,10 +207,13 @@ function inferCountry(text: string): string {
   if (/\b(saudi|riyadh|jeddah)\b/.test(lower)) return 'Saudi Arabia';
   if (/\b(kuwait|oman|bahrain)\b/.test(lower)) return 'United Arab Emirates';
   if (/\b(australia|sydney|melbourne)\b/.test(lower)) return 'Australia';
+  if (/\b(germany|berlin|munich)\b/.test(lower)) return 'Germany';
+  if (/\b(france|paris)\b/.test(lower)) return 'France';
   if (/\b(sweden|norway|denmark|finland)\b/.test(lower)) return 'Sweden';
   if (/\b(pakistan|lahore|karachi|islamabad|rawalpindi)\b/.test(lower)) return 'Pakistan';
   if (/\b(india|delhi|mumbai|bangalore)\b/.test(lower)) return 'India';
   if (/\b(bangladesh|dhaka)\b/.test(lower)) return 'Bangladesh';
+  if (/\b(europe|eu)\b/.test(lower)) return 'Europe';
   return 'Global / Remote';
 }
 
@@ -210,6 +229,12 @@ function parseRelativeOrAbsoluteDate(raw: string | undefined | null, nowMs: numb
   return new Date(nowMs - qty * mult);
 }
 
+function isFreshWithinWindow(date: Date | null, nowMs: number, strictFreshness: boolean): boolean {
+  if (!date) return !strictFreshness;
+  const cutoffMs = nowMs - ROLLING_WINDOW_MS;
+  return date.getTime() >= cutoffMs && date.getTime() <= nowMs + 60 * 60 * 1000;
+}
+
 function extractEmail(text: string): string | null {
   const match = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
   return match ? match[0].toLowerCase() : null;
@@ -223,14 +248,14 @@ function safeDomain(url: string): string {
   }
 }
 const DEMAND_QUERIES = [
-  { label: 'Reddit Tutoring', query: 'site:reddit.com/r/tutoring ("looking for a tutor" OR "need a tutor" OR "hiring") -"[For Hire]" -"offering" -"book" -"article"' },
-  { label: 'Reddit ForHire', query: 'site:reddit.com/r/forhire "[Hiring]" -"[For Hire]" -"article" -"book"' },
+  { label: 'Reddit Tutoring', query: 'site:reddit.com/r/tutoring ("looking for a tutor" OR "need a tutor" OR "hiring") -"[For Hire]" -"offering" -"book" -"article" -"marriage" -"wife"' },
+  { label: 'Reddit ForHire', query: 'site:reddit.com/r/forhire "[Hiring]" -"[For Hire]" -"article" -"book" -"marriage"' },
   { label: 'Reddit DesignJobs', query: 'site:reddit.com/r/DesignJobs "[Hiring]" -"[For Hire]" -"article"' },
   { label: 'Reddit SlaveLabour', query: 'site:reddit.com/r/slavelabour "[Task]" -"[Offer]" -"article"' },
-  { label: 'X Buyer Requests', query: 'site:x.com ("looking for a tutor" OR "need a developer" OR "need a designer" OR "hiring a VA") -"for hire" -"book" -"article" -"psychology"' },
-  { label: 'Threads Buyer Requests', query: 'site:threads.net ("looking for a tutor" OR "need a freelancer" OR "hiring") -"for hire" -"book" -"article"' },
-  { label: 'Quran & Arabic Buyers', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for a" OR "need a") ("Quran tutor" OR "Tajweed" OR "Arabic tutor") -"academy" -"free trial" -"book"' },
-  { label: 'FB Direct Posts Only', query: 'site:facebook.com/groups/*/posts ("looking for" OR "need a") ("tutor" OR "teacher" OR "designer" OR "writer") -"academy" -"trial"' },
+  { label: 'X Buyer Requests', query: 'site:x.com ("looking for a tutor" OR "need a developer" OR "need a designer" OR "hiring a VA") -"for hire" -"book" -"article" -"psychology" -"marriage"' },
+  { label: 'Threads Buyer Requests', query: 'site:threads.net ("looking for a tutor" OR "need a freelancer" OR "hiring") -"for hire" -"book" -"article" -"marriage"' },
+  { label: 'Quran & Arabic Buyers', query: '(site:reddit.com OR site:x.com OR site:threads.net) ("looking for a" OR "need a") ("Quran tutor" OR "Tajweed" OR "Arabic tutor") -"academy" -"free trial" -"book" -"marriage" -"wife" -"husband" -"nikah" -"rishta" -"matrimony"' },
+  { label: 'FB Direct Posts Only', query: 'site:facebook.com/groups/*/posts ("looking for" OR "need a") ("tutor" OR "teacher" OR "designer" OR "writer") -"academy" -"trial" -"marriage" -"rishta"' },
 ];
 
 async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, countryFilter: string, warnings: string[]) {
@@ -243,10 +268,10 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
   const droppedByReason: Record<string, number> = {
     blocked_or_spam: 0,
     not_direct_post: 0,
-    chatter_or_group: 0,
+    noise_or_marriage: 0,
     no_buyer_intent: 0,
     niche_or_country: 0,
-    stale_snippet: 0,
+    stale_post: 0,
   };
 
   if (!SEARLO_API_KEY) {
@@ -279,7 +304,7 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
         seenUrls.add(link);
 
         const platform = safeDomain(link);
-        if (!DEMAND_ALLOWED_PLATFORMS.some((d) => platform.includes(d)) || isBlockedUrl(link)) {
+        if (!DEMAND_ALLOWED_PLATFORMS.some((d) => platform.includes(d)) || isBlockedDemandUrl(link)) {
           droppedByReason.blocked_or_spam += 1;
           continue;
         }
@@ -293,12 +318,16 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
         const combined = `${title} ${snippet}`.trim();
         if (!combined) continue;
 
-        if (STALE_SNIPPET_YEAR_REGEX.test(combined) || SELLER_SPAM_REGEX.test(combined)) {
+        if (STALE_SNIPPET_YEAR_REGEX.test(combined)) {
+          droppedByReason.stale_post += 1;
+          continue;
+        }
+        if (SELLER_SPAM_REGEX.test(combined)) {
           droppedByReason.blocked_or_spam += 1;
           continue;
         }
-        if (CHATTER_NOISE_REGEX.test(combined) || TEACHER_GROUP_NOISE_REGEX.test(combined)) {
-          droppedByReason.chatter_or_group += 1;
+        if (hasAnyNoise(combined) || TEACHER_GROUP_NOISE_REGEX.test(combined)) {
+          droppedByReason.noise_or_marriage += 1;
           continue;
         }
         if (!STRICT_BUYER_INTENT_REGEX.test(combined) || !BUYER_SERVICE_ANCHOR_REGEX.test(combined)) {
@@ -318,10 +347,9 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
           continue;
         }
 
-        const rawDate = hit.date || hit.published_at || null;
-        const parsedDate = parseRelativeOrAbsoluteDate(rawDate, nowMs);
+        const parsedDate = parseRelativeOrAbsoluteDate(hit.date || hit.published_at || null, nowMs);
         if (strictFreshness && parsedDate && parsedDate.getTime() < cutoffMs) {
-          droppedByReason.stale_snippet += 1;
+          droppedByReason.stale_post += 1;
           continue;
         }
 
@@ -342,6 +370,7 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
           lead_type: 'Demand',
           country,
           location: country,
+        
           source: sourceLabel,
           platform,
           source_url: link,
@@ -362,7 +391,6 @@ async function fetchDemandLeads(strictFreshness: boolean, nicheFilter: string, c
       warnings.push(`Searlo error [${item.label}]: ${err?.message || 'timeout'}`);
     }
   }
-
   return { leads, sourceCounts, droppedByReason, rollingCutoffIso: new Date(cutoffMs).toISOString() };
 }
 function parseRssItems(xml: string) {
@@ -377,10 +405,15 @@ function parseRssItems(xml: string) {
     .filter((i) => i.title && i.link);
 }
 
-async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warnings: string[]): Promise<LeadRecord[]> {
+async function fetchSupplyLeads(
+  strictFreshness: boolean,
+  nicheFilter: string,
+  countryFilter: string,
+  warnings: string[]
+): Promise<LeadRecord[]> {
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
 
   const pushJob = (j: {
     title: string;
@@ -394,16 +427,16 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
   }) => {
     if (leads.length >= MAX_SUPPLY_LEADS) return;
     const link = (j.url || '').trim();
-    if (!link || seenUrls.has(link) || isBlockedUrl(link)) return;
-    const combined = `${j.title} ${j.company} ${j.geo} ${j.description}`.toLowerCase();
-    if (OFF_NICHE_NOISE_REGEX.test(combined) || CHATTER_NOISE_REGEX.test(combined)) return;
+    if (!link || seenUrls.has(link)) return;
+    const combined = `${j.title} ${j.company} ${j.geo} ${j.description}`.trim();
+    if (!combined || hasAnyNoise(combined)) return;
 
-    const classified = classifyNicheAndSkill(combined) || {
-      niche: 'Digital, Creative & Admin' as NicheName,
-      skill: 'Virtual Assistant',
-      tags: ['supply', 'remote-job'],
-    };
-    if (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase()) return;
+    const parsedDate = parseRelativeOrAbsoluteDate(j.publishedAt || null, nowMs);
+    if (!isFreshWithinWindow(parsedDate, nowMs, strictFreshness)) return;
+
+    // Strict Country + Skill logic (zero off-niche fallback)
+    const classified = classifyNicheAndSkill(combined);
+    if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) return;
 
     const country = inferCountry(`${j.geo} ${combined}`);
     if (countryFilter && country !== 'Global / Remote' && country.toLowerCase() !== countryFilter.toLowerCase()) return;
@@ -411,7 +444,7 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
     seenUrls.add(link);
     leads.push({
       title: (j.title || `${classified.skill} opening`).slice(0, 180),
-      description: (j.description || `${j.company} remote role`).slice(0, 500),
+      description: (j.description || `${j.company} institutional role`).slice(0, 500),
       lead_type: 'Supply',
       country,
       location: j.geo || country,
@@ -428,7 +461,7 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
       niche: classified.niche,
       tags: [...classified.tags, 'supply'],
       status: 'New',
-      published_at: j.publishedAt || nowIso,
+      published_at: (parsedDate || new Date(nowMs)).toISOString(),
     });
   };
 
@@ -446,6 +479,7 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
           geo: Array.isArray(j.locationRestrictions) ? j.locationRestrictions.join(', ') : 'Remote',
           source: 'Himalayas',
           platform: 'himalayas.app',
+          publishedAt: j.pubDate || j.createdAt || undefined,
         });
       }
     } else warnings.push(`Himalayas HTTP ${r.status}`);
@@ -467,6 +501,7 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
           geo: Array.isArray(j.jobGeo) ? j.jobGeo.join(', ') : String(j.jobGeo || 'Remote'),
           source: 'Jobicy',
           platform: 'jobicy.com',
+          publishedAt: j.pubDate || undefined,
         });
       }
     } else warnings.push(`Jobicy HTTP ${r.status}`);
@@ -487,6 +522,7 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
           geo: 'Remote',
           source: 'RemoteFirstJobs',
           platform: 'remotefirstjobs.com',
+          publishedAt: item.pubDate || undefined,
         });
       }
     } else warnings.push(`RemoteFirstJobs HTTP ${r.status}`);
@@ -496,7 +532,7 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
 
   // 4. WorqNow
   if (WORQNOW_API_KEY) {
-    for (const q of ['online tutor', 'english teacher', 'quran teacher', 'virtual assistant']) {
+    for (const q of ['online tutor', 'english teacher', 'quran teacher', 'virtual assistant', 'math teacher']) {
       try {
         const u = new URL('https://api.worqnow.ai/api/v1/search');
         u.searchParams.set('query', q);
@@ -521,6 +557,7 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
             geo: String(j.job_country || j.location || 'Remote'),
             source: 'WorqNow',
             platform: 'worqnow.ai',
+            publishedAt: j.job_posted_at_datetime_utc || j.posted_at || undefined,
           });
         }
       } catch (e: any) {
@@ -534,11 +571,23 @@ async function fetchSupplyLeads(nicheFilter: string, countryFilter: string, warn
   return leads;
 }
 
-async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<LeadRecord[]> {
+async function fetchSaasLeads(
+  strictFreshness: boolean,
+  nicheFilter: string,
+  countryFilter: string,
+  warnings: string[]
+): Promise<LeadRecord[]> {
   const leads: LeadRecord[] = [];
-  const seenUris = new Set<string>();
-  const nowIso = new Date().toISOString();
-  const queries = ['invoice tool', 'CRM software', 'scheduling app', 'workflow automation', 'lead generation tool'];
+  const seenUrls = new Set<string>();
+  const nowMs = Date.now();
+  const queries = [
+    'looking for clients',
+    'looking for students',
+    'online tutor',
+    'accepting clients',
+    'for hire',
+    'i teach',
+  ];
 
   for (const q of queries) {
     if (leads.length >= MAX_SAAS_LEADS) break;
@@ -546,43 +595,41 @@ async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<
       const u = new URL('https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts');
       u.searchParams.set('q', q);
       u.searchParams.set('limit', '25');
+      u.searchParams.set('sort', 'latest');
       const r = await fetchWithTimeout(u.toString(), {}, 4500);
       if (!r.ok) {
-        warnings.push(`Bluesky HTTP ${r.status} [${q}]`);
+        warnings.push(`Bluesky SaaS HTTP ${r.status} [${q}]`);
         continue;
       }
       const posts: any[] = (await r.json())?.posts || [];
       for (const p of posts) {
         if (leads.length >= MAX_SAAS_LEADS) break;
         const uri = String(p?.uri || '');
-        if (!uri || seenUris.has(uri)) continue;
-        seenUris.add(uri);
-
         const text = String(p?.record?.text || '').trim();
-        if (
-          !text ||
-          OFF_NICHE_NOISE_REGEX.test(text.toLowerCase()) ||
-          CHATTER_NOISE_REGEX.test(text.toLowerCase())
-        ) {
-          continue;
-        }
+        if (!uri || !text || hasAnyNoise(text) || !SAAS_PROVIDER_INTENT_REGEX.test(text)) continue;
+
+        const parsedDate = parseRelativeOrAbsoluteDate(p?.record?.createdAt || p?.indexedAt || null, nowMs);
+        if (!isFreshWithinWindow(parsedDate, nowMs, strictFreshness)) continue;
+
+        // Strict Country + Skill logic (zero off-niche fallback)
+        const classified = classifyNicheAndSkill(text);
+        if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) continue;
+
+        const country = inferCountry(text);
+        if (countryFilter && country !== 'Global / Remote' && country.toLowerCase() !== countryFilter.toLowerCase()) continue;
 
         const handle = String(p?.author?.handle || 'bluesky.user');
         const rkey = uri.split('/').pop() || '';
         const webUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : `https://bsky.app/profile/${handle}`;
-        const classified = classifyNicheAndSkill(text) || {
-          niche: 'Digital, Creative & Admin' as NicheName,
-          skill: 'SaaS Workflow',
-          tags: ['saas'],
-        };
-        if (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase()) continue;
+        if (seenUrls.has(webUrl)) continue;
+        seenUrls.add(webUrl);
 
         leads.push({
           title: text.slice(0, 180),
           description: text.slice(0, 500),
           lead_type: 'SaaS',
-          country: inferCountry(text),
-          location: 'Global / Remote',
+          country,
+          location: country,
           source: 'Bluesky',
           platform: 'bsky.app',
           source_url: webUrl,
@@ -594,13 +641,13 @@ async function fetchSaasLeads(nicheFilter: string, warnings: string[]): Promise<
           skill_needed: classified.skill,
           category: classified.niche,
           niche: classified.niche,
-          tags: [...classified.tags, 'saas'],
+          tags: [...classified.tags, 'saas', 'provider'],
           status: 'New',
-          published_at: p?.record?.createdAt || p?.indexedAt || nowIso,
+          published_at: (parsedDate || new Date(nowMs)).toISOString(),
         });
       }
     } catch (e: any) {
-      warnings.push(`Bluesky error [${q}]: ${e?.message || 'timeout'}`);
+      warnings.push(`Bluesky SaaS error [${q}]: ${e?.message || 'timeout'}`);
     }
   }
 
@@ -637,8 +684,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     runDemand
       ? fetchDemandLeads(strictFreshness, nicheFilter, countryFilter, warnings)
       : Promise.resolve({ leads: [] as LeadRecord[], sourceCounts: {}, droppedByReason: {}, rollingCutoffIso: '' }),
-    runSupply ? fetchSupplyLeads(nicheFilter, countryFilter, warnings) : Promise.resolve([] as LeadRecord[]),
-    runSaas ? fetchSaasLeads(nicheFilter, warnings) : Promise.resolve([] as LeadRecord[]),
+    runSupply ? fetchSupplyLeads(strictFreshness, nicheFilter, countryFilter, warnings) : Promise.resolve([] as LeadRecord[]),
+    runSaas ? fetchSaasLeads(strictFreshness, nicheFilter, countryFilter, warnings) : Promise.resolve([] as LeadRecord[]),
   ]);
 
   const combined = [...demandRes.leads, ...supplyLeads, ...saasLeads];
