@@ -102,8 +102,8 @@ const STRICT_BUYER_INTENT_REGEX =
 const BUYER_SERVICE_ANCHOR_REGEX =
   /\b(tutor|teacher|coach|writer|copywriter|designer|developer|editor|translator|interpreter|va|virtual assistant|classes|lessons|session|freelancer|agency|seo|shopify|wordpress|react|canva|quran|tajweed|tafseer|arabic|math|physics|chemistry|biology|english|urdu|french|spanish|german|turkish|chinese|economics|accounting|law)\b/i;
 
-const SAAS_PROVIDER_INTENT_REGEX =
-  /(\[for hire\]|\[offer\]|\bfor hire\b|\bopen to work\b|\bopen slots?\b|\baccepting (new )?(students|clients|commissions|bookings)\b|\bavailable for (hire|work|clients|students|projects|gigs)\b|\blooking for (students|clients|new clients|work|projects|gigs)\b|\bi (am a|teach|tutor|offer|design|build|write|coach)\b|\b(online|private|1-on-1|freelance)\s+(classes|lessons|tutoring|services|coaching)\b|\bdm (me )?(for|to book)\b|\bbook a (free )?(trial|call|session)\b)/i;
+const SAAS_BIO_PROVIDER_REGEX =
+  /\b(tutor|teacher|instructor|coach|freelancer|freelance|consultant|copywriter|designer|developer|editor|translator|virtual assistant|va|1-on-1|private lessons|online classes|dm for|book a call|accepting clients|open for work)\b/i;
 
 function isBareFacebookGroup(url: string): boolean {
   const lower = (url || '').toLowerCase();
@@ -264,6 +264,18 @@ function safeDomain(url: string): string {
   } catch {
     return 'web';
   }
+}
+
+function collectBlueskyLabelValues(raw: any): string {
+  const labels = [
+    ...(Array.isArray(raw?.labels) ? raw.labels : []),
+    ...(Array.isArray(raw?.post?.labels) ? raw.post.labels : []),
+    ...(Array.isArray(raw?.author?.labels) ? raw.author.labels : []),
+    ...(Array.isArray(raw?.post?.author?.labels) ? raw.post.author.labels : []),
+  ];
+  return labels
+    .map((l: any) => (typeof l === 'string' ? l : String(l?.val || l?.label || '')))
+    .join(' ');
 }
 const DEMAND_QUERIES = [
   { label: 'Reddit Tutoring', query: 'site:reddit.com/r/tutoring ("looking for a tutor" OR "need a tutor" OR "hiring") -"[For Hire]" -"offering" -"book" -"article" -"marriage" -"wife"' },
@@ -584,18 +596,6 @@ async function fetchSupplyLeads(
   return leads;
 }
 
-function collectBlueskyLabelValues(raw: any): string {
-  const labels = [
-    ...(Array.isArray(raw?.labels) ? raw.labels : []),
-    ...(Array.isArray(raw?.post?.labels) ? raw.post.labels : []),
-    ...(Array.isArray(raw?.author?.labels) ? raw.author.labels : []),
-    ...(Array.isArray(raw?.post?.author?.labels) ? raw.post.author.labels : []),
-  ];
-  return labels
-    .map((l: any) => (typeof l === 'string' ? l : String(l?.val || l?.label || '')))
-    .join(' ');
-}
-
 async function fetchSaasLeads(
   strictFreshness: boolean,
   nicheFilter: string,
@@ -605,131 +605,121 @@ async function fetchSaasLeads(
   const leads: LeadRecord[] = [];
   const seenUrls = new Set<string>();
   const nowMs = Date.now();
+  const actorMap = new Map<string, any>();
 
-  const pushProviderPost = (p: any) => {
-    if (leads.length >= MAX_SAAS_LEADS) return;
-    const uri = String(p?.uri || p?.post?.uri || '');
-    const text = String(p?.record?.text || p?.post?.record?.text || '').trim();
-    const author = p?.author || p?.post?.author || {};
-    const handle = String(author?.handle || 'bluesky.user');
-    const displayName = String(author?.displayName || handle);
-    const labelVals = collectBlueskyLabelValues(p);
+  const bioTerms = [
+    'quran teacher',
+    'tajweed tutor',
+    'arabic tutor',
+    'english teacher',
+    'ielts tutor',
+    'math tutor',
+    'physics tutor',
+    'freelance designer',
+    'freelance developer',
+    'copywriter',
+    'virtual assistant',
+    'career coach',
+  ];
 
-    if (!uri || !text) return;
-    if (hasAnyNoise(text, `${handle} ${displayName} ${labelVals} ${uri}`)) return;
-    if (!SAAS_PROVIDER_INTENT_REGEX.test(text)) return;
+  // 1. Free Bluesky bio/actor discovery
+  for (const term of bioTerms) {
+    if (actorMap.size >= 120) break;
+    try {
+      const u = new URL('https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors');
+      u.searchParams.set('q', term);
+      u.searchParams.set('limit', '15');
+      const r = await fetchWithTimeout(u.toString(), {}, 4500);
+      if (!r.ok) {
+        warnings.push(`Bluesky searchActors HTTP ${r.status} [${term}]`);
+        continue;
+      }
+      const actors: any[] = (await r.json())?.actors || [];
+      for (const a of actors) {
+        const handle = String(a?.handle || '').trim();
+        if (handle && !actorMap.has(handle)) actorMap.set(handle, a);
+      }
+    } catch (e: any) {
+      warnings.push(`Bluesky searchActors error [${term}]: ${e?.message || 'timeout'}`);
+    }
+  }
 
-    const rawDate = p?.record?.createdAt || p?.post?.record?.createdAt || p?.indexedAt || p?.post?.indexedAt || null;
-    const parsedDate = parseRelativeOrAbsoluteDate(rawDate, nowMs);
-    if (!isFreshWithinWindow(parsedDate, nowMs, strictFreshness)) return;
+  // 2. Filter bios with NSFW/label guards + Country + Skill logic, then attach latest clean post
+  for (const [handle, actor] of actorMap.entries()) {
+    if (leads.length >= MAX_SAAS_LEADS) break;
 
-    const classified = classifyNicheAndSkill(`${text} ${displayName}`);
-    if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) return;
+    const displayName = String(actor?.displayName || handle).trim();
+    const bio = String(actor?.description || '').trim();
+    const labelVals = collectBlueskyLabelValues(actor);
+    const combinedBio = `${displayName} ${bio}`.trim();
 
-    const country = inferCountry(`${text} ${displayName}`);
-    if (countryFilter && country !== 'Global / Remote' && country.toLowerCase() !== countryFilter.toLowerCase()) return;
+    if (!bio || !SAAS_BIO_PROVIDER_REGEX.test(combinedBio)) continue;
+    if (hasAnyNoise(combinedBio, `${handle} ${labelVals} ${actor?.avatar || ''}`)) continue;
 
-    const rkey = uri.split('/').pop() || '';
-    const webUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : `https://bsky.app/profile/${handle}`;
-    if (seenUrls.has(webUrl)) return;
-    seenUrls.add(webUrl);
+    const classified = classifyNicheAndSkill(combinedBio);
+    if (!classified || (nicheFilter && classified.niche.toLowerCase() !== nicheFilter.toLowerCase())) continue;
+
+    const country = inferCountry(combinedBio);
+    if (countryFilter && country !== 'Global / Remote' && country.toLowerCase() !== countryFilter.toLowerCase()) continue;
+
+    let postUrl = `https://bsky.app/profile/${handle}`;
+    let publishedAt = new Date(nowMs).toISOString();
+    let latestPostText = '';
+
+    try {
+      const fu = new URL('https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed');
+      fu.searchParams.set('actor', handle);
+      fu.searchParams.set('limit', '5');
+      const fr = await fetchWithTimeout(fu.toString(), {}, 3500);
+      if (fr.ok) {
+        const feed: any[] = (await fr.json())?.feed || [];
+        const cleanItem = feed.find((item: any) => {
+          const post = item?.post;
+          const pText = String(post?.record?.text || '').trim();
+          const pLabels = collectBlueskyLabelValues(post);
+          return pText && !hasAnyNoise(pText, `${handle} ${pLabels} ${post?.uri || ''}`);
+        });
+
+        if (cleanItem?.post) {
+          const post = cleanItem.post;
+          const rkey = String(post?.uri || '').split('/').pop() || '';
+          if (rkey) postUrl = `https://bsky.app/profile/${handle}/post/${rkey}`;
+          latestPostText = String(post?.record?.text || '').trim();
+          const parsedDate = parseRelativeOrAbsoluteDate(post?.record?.createdAt || post?.indexedAt || null, nowMs);
+          if (!isFreshWithinWindow(parsedDate, nowMs, strictFreshness)) continue;
+          if (parsedDate) publishedAt = parsedDate.toISOString();
+        } else if (strictFreshness) {
+          continue;
+        }
+      }
+    } catch {
+      if (strictFreshness) continue;
+    }
+
+    if (seenUrls.has(postUrl)) continue;
+    seenUrls.add(postUrl);
 
     leads.push({
-      title: text.slice(0, 180),
-      description: text.slice(0, 500),
+      title: `${displayName} — ${classified.skill}`.slice(0, 180),
+      description: (latestPostText ? `${bio} | Latest: ${latestPostText}` : bio).slice(0, 500),
       lead_type: 'SaaS',
       country,
       location: country,
-      source: 'Bluesky',
+      source: 'Bluesky Bio',
       platform: 'bsky.app',
-      source_url: webUrl,
-      contact_url: webUrl,
-      contact_email: extractEmail(text),
+      source_url: postUrl,
+      contact_url: `https://bsky.app/profile/${handle}`,
+      contact_email: extractEmail(combinedBio),
       contact_name: displayName,
       name: displayName,
       skill: classified.skill,
       skill_needed: classified.skill,
       category: classified.niche,
       niche: classified.niche,
-      tags: [...classified.tags, 'saas', 'provider'],
+      tags: [...classified.tags, 'saas', 'bio-provider'],
       status: 'New',
-      published_at: (parsedDate || new Date(nowMs)).toISOString(),
+      published_at: publishedAt,
     });
-  };
-
-  // Tier 1: Free Bluesky public searchPosts focused on teachers, tutors & freelancers
-  let searchBlocked = false;
-  for (const q of [
-    'online teacher',
-    'quran teacher',
-    'english tutor',
-    'math tutor',
-    'freelance designer',
-    'freelance writer',
-    'accepting students',
-    'for hire',
-  ]) {
-    if (leads.length >= MAX_SAAS_LEADS || searchBlocked) break;
-    try {
-      const u = new URL('https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts');
-      u.searchParams.set('q', q);
-      u.searchParams.set('limit', '25');
-      u.searchParams.set('sort', 'latest');
-      const r = await fetchWithTimeout(u.toString(), {}, 4500);
-      if (r.status === 403 || r.status === 429) {
-        searchBlocked = true;
-        warnings.push(`Bluesky searchPosts ${r.status}; using free actor/feed fallback.`);
-        break;
-      }
-      if (!r.ok) {
-        warnings.push(`Bluesky searchPosts HTTP ${r.status} [${q}]`);
-        continue;
-      }
-      const posts: any[] = (await r.json())?.posts || [];
-      for (const p of posts) pushProviderPost(p);
-    } catch (e: any) {
-      warnings.push(`Bluesky searchPosts error [${q}]: ${e?.message || 'timeout'}`);
-    }
-  }
-
-  // Tier 2: Free Bluesky searchActors + getAuthorFeed fallback (skips adult-labeled accounts)
-  if (leads.length < 10) {
-    const actorHandles = new Set<string>();
-    for (const term of ['teacher', 'tutor', 'freelancer', 'designer', 'copywriter', 'developer']) {
-      try {
-        const u = new URL('https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors');
-        u.searchParams.set('q', term);
-        u.searchParams.set('limit', '10');
-        const r = await fetchWithTimeout(u.toString(), {}, 4000);
-        if (!r.ok) continue;
-        const actors: any[] = (await r.json())?.actors || [];
-        for (const a of actors) {
-          const handle = String(a?.handle || '');
-          const labelVals = collectBlueskyLabelValues(a);
-          if (!handle || hasAnyNoise(`${handle} ${a?.displayName || ''} ${a?.description || ''}`, labelVals)) {
-            continue;
-          }
-          actorHandles.add(handle);
-        }
-      } catch {
-        // ignore fallback actor search failure
-      }
-    }
-
-    for (const handle of Array.from(actorHandles).slice(0, 18)) {
-      if (leads.length >= MAX_SAAS_LEADS) break;
-      try {
-        const u = new URL('https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed');
-        u.searchParams.set('actor', handle);
-        u.searchParams.set('limit', '10');
-        const r = await fetchWithTimeout(u.toString(), {}, 4000);
-        if (!r.ok) continue;
-        const feed: any[] = (await r.json())?.feed || [];
-        for (const item of feed) pushProviderPost(item?.post);
-      } catch {
-        // ignore single-actor feed failure
-      }
-    }
   }
 
   return leads;
